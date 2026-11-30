@@ -105,15 +105,9 @@ require("fzf-lua").setup({
 		},
 	},
 })
-require('suit').setup({
-    input = {
-        border = 'rounded'
-    },
-    select = {
-        border = 'rounded',
-        max_width = 90,
-    }
-})
+-- vim.ui.input and vim.ui.select drawn with common.nvim's prompt and
+-- menu: completion kept on inputs, numbered and filterable selects.
+require('attire').setup()
 
 -- Which key
 local wk = require("which-key")

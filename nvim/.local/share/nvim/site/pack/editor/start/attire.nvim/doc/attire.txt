@@ -1,0 +1,69 @@
+*attire.txt*  vim.ui.input and vim.ui.select drawn with common.nvim
+
+==============================================================================
+CONTENTS                                                     *attire*
+
+  1. Setup ........................................... |attire-setup|
+  2. Input ........................................... |attire-input|
+  3. Select .......................................... |attire-select|
+  4. Highlights ...................................... |attire-highlights|
+
+Needs Neovim 0.10 or newer and common.nvim.
+
+==============================================================================
+1. SETUP                                                     *attire-setup*
+
+                                                             *attire.setup()*
+attire.setup({opts})
+    Replaces |vim.ui.input()| and |vim.ui.select()|. Nothing happens until
+    it is called.
+
+    {opts}:
+      input   false to leave |vim.ui.input()| as it is
+      select  false to leave |vim.ui.select()| as it is
+
+                                                             *attire.restore()*
+attire.restore()
+    Puts back what |vim.ui| held before |attire.setup()|.
+
+==============================================================================
+2. INPUT                                                     *attire-input*
+
+A one-line float with the prompt as its title, a trailing colon dropped.
+
+  default     on the line to start with
+  completion  any |:command-complete| spec, offered in a menu as it is
+              typed
+  highlight   colours the line as it is typed
+  secret      true draws the line as dots, with no completion (not part
+              of |vim.ui.input()|, passed by some plugins)
+
+<CR> confirms the line as typed, untrimmed. <Esc>, <C-c>, q in normal
+mode, or the cursor leaving the window cancels: the callback gets nil.
+
+==============================================================================
+3. SELECT                                                    *attire-select*
+
+Numbered rows under a filter line (common.menu).
+
+  j k          move
+  1 - 9        choose that row
+  <CR>         choose the selected row
+  /  i  a      filter: every word typed must match
+  <C-n> <C-p>  move while filtering
+  <Esc>        out of the filter, kept; on the rows, cancel
+  q  <C-c>     cancel
+
+A list of more than ten opens in the filter. `kind = "codeaction"` adds
+the name of each action's language server. An empty list answers nil at
+once, with a message.
+
+==============================================================================
+4. HIGHLIGHTS                                            *attire-highlights*
+
+  AttireSecret  the dots over a secret
+  AttireHint    the language server's name after a code action
+
+The rows use common.nvim's CommonMenu* groups.
+
+ vim:tw=78:ts=8:ft=help:norl:

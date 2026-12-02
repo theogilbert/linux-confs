@@ -12,6 +12,7 @@
 -- `M.buf` are its window and buffer while it is up.
 
 local pane = require("common.pane")
+local paste_watch = require("common.paste")
 local hl = require("common.hl")
 local bar = require("common.bar")
 
@@ -21,7 +22,6 @@ hl.define({
   CommonPromptBorder = { link = "Comment" },
   CommonPromptHint = { link = "Comment" },
   CommonPromptMark = { link = "Comment" },
-  CommonPromptPaste = { link = "Special" },
 })
 
 local M = {}
@@ -39,11 +39,9 @@ local away = false
 local whole = false
 
 local ns = vim.api.nvim_create_namespace("common_prompt")
-local paste_ns = vim.api.nvim_create_namespace("common_prompt_paste")
 
--- What a pasted text collapses to (`opts.paste`): the prompt's options
--- for it, and what each placeholder in the box stands for.
-local paste, pasted = nil, {}
+-- The long pastes collapsed in it (`opts.paste`, `common.paste`).
+local pasting = nil
 
 --- Puts `completeopt` back, closes the window and hands the cursor back.
 --- Safe twice: the second is the autocmd tidying after the key.
@@ -58,6 +56,10 @@ local function shut()
   end
   local w, b = M.win, M.buf
   M.win, M.buf, menu = nil, nil, nil
+  if pasting then
+    pasting.detach()
+    pasting = nil
+  end
   if w and vim.api.nvim_win_is_valid(w) then
     pcall(vim.api.nvim_win_close, w, true)
   end
@@ -94,14 +96,10 @@ function M.accept()
     text = vim.trim(table.concat(lines, "\n"))
     shown = text
     -- Each placeholder still whole, as what it stands for.
-    for _, p in ipairs(pasted) do
-      local a, b = text:find(p.shown, 1, true)
-      if a then
-        text = text:sub(1, a - 1) .. p.text .. text:sub(b + 1)
-      end
+    if pasting then
+      text = pasting.expand(text)
     end
   end
-  pasted = {}
   local said = answered
   answered, cancelled = nil, nil
   shut()
@@ -110,158 +108,6 @@ function M.accept()
       said(text, shown)
     end)
   end
-end
-
--- A paste into the prompt, whole (`vim.paste` hands a long one over in
--- parts): in place where it is short, as a placeholder otherwise.
-local streamed = nil
--- `lines` pasted over `range` (`{ row, col, end_row, end_col }`, 0-based,
--- end exclusive; the cursor, empty, for a paste not yet made): put
--- there as a placeholder where it is long. False where it is short and
--- left alone.
-local function collapse(lines, range)
-  lines = vim.deepcopy(lines)
-  if #lines > 1 and lines[#lines] == "" then
-    table.remove(lines)
-  end
-  local text = table.concat(lines, "\n")
-  if #lines <= paste.lines and #text <= paste.bytes then
-    return false
-  end
-  local n = #pasted + 1
-  local shown, stands = ("[Pasted text #%d +%d lines]"):format(n, #lines), text
-  if paste.file and #text > paste.file then
-    vim.fn.mkdir(paste.dir, "p")
-    local name = ("paste-%s-%d.txt"):format(os.date("%Y%m%d-%H%M%S"), n)
-    local path = paste.dir .. "/" .. name
-    if vim.fn.writefile(vim.split(text, "\n", { plain = true }), path) == 0 then
-      shown = ("[Pasted into %s +%d lines]"):format(name, #lines)
-      stands = ("[the pasted text, %d lines, is in the file %s]"):format(#lines, path)
-    end
-  end
-  table.insert(pasted, { shown = shown, text = stands })
-  local row, col, end_row, end_col = unpack(range)
-  vim.api.nvim_buf_set_text(M.buf, row, col, end_row, end_col, { shown })
-  vim.api.nvim_buf_set_extmark(M.buf, paste_ns, row, col, {
-    end_col = col + #shown,
-    hl_group = "CommonPromptPaste",
-  })
-  if M.win and vim.api.nvim_win_is_valid(M.win) then
-    local insert = vim.api.nvim_get_mode().mode:find("^i") ~= nil
-    vim.api.nvim_win_set_cursor(M.win, { row + 1, col + #shown - (insert and 0 or 1) })
-  end
-  return true
-end
-
--- Where a paste not yet made goes: at the cursor, after it in normal
--- mode.
-local function at_cursor()
-  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-  local line = vim.api.nvim_get_current_line()
-  if not vim.api.nvim_get_mode().mode:find("^i") and line ~= "" then
-    col = math.min(col + 1, #line)
-  end
-  return { row - 1, col, row - 1, col }
-end
-
--- Any other way text comes in -- `p`, `"+p`, `<C-r>+`, `:put`, the
--- mouse, a terminal that pastes as typing -- seen in what it leaves:
--- the box against what it held after the last change, nvim saying so
--- only once the keys waiting are done, so what `<C-r>` types a key at a
--- time is one insertion. One that adds more than typing does is
--- collapsed.
-local function watch(buf)
-  local function text()
-    return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-  end
-  local before = text()
-  -- Byte offset `i` of `s` (0-based) as a 0-based row and column.
-  local function pos(s, i)
-    local row, last = 0, 0
-    for nl in s:sub(1, i):gmatch("()\n") do
-      row, last = row + 1, nl
-    end
-    return row, i - last
-  end
-  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
-    buffer = buf,
-    callback = function()
-      if not paste or M.buf ~= buf then
-        return
-      end
-      local now = text()
-      local was = before
-      before = now
-      if #now <= #was then
-        return
-      end
-      local from = 0
-      local most = math.min(#was, #now)
-      while from < most and was:byte(from + 1) == now:byte(from + 1) do
-        from = from + 1
-      end
-      local tail = 0
-      while tail < most - from and was:byte(#was - tail) == now:byte(#now - tail) do
-        tail = tail + 1
-      end
-      local to = #now - tail
-      -- Whole lines put come with a line break before or after them:
-      -- left out, so the placeholder is a line of its own.
-      if now:sub(to, to) == "\n" and to - from > 1 then
-        to = to - 1
-      end
-      if now:sub(from + 1, from + 1) == "\n" and to - from > 1 then
-        from = from + 1
-      end
-      local added = now:sub(from + 1, to)
-      local lines = vim.split(added, "\n", { plain = true })
-      if #lines <= paste.lines and #added <= paste.bytes then
-        return
-      end
-      local row, col = pos(now, from)
-      local end_row, end_col = pos(now, to)
-      if collapse(lines, { row, col, end_row, end_col }) then
-        before = text()
-      end
-    end,
-  })
-end
-
--- Paste files older than `paste.keep` days, gone.
-local function tidy()
-  if not paste.keep or not vim.uv.fs_stat(paste.dir) then
-    return
-  end
-  local before = os.time() - paste.keep * 86400
-  for _, name in ipairs(vim.fn.readdir(paste.dir) or {}) do
-    local path = paste.dir .. "/" .. name
-    local stat = name:match("^paste%-.*%.txt$") and vim.uv.fs_stat(path)
-    if stat and stat.mtime.sec < before then
-      os.remove(path)
-    end
-  end
-end
-
-local plain_paste = vim.paste
-vim.paste = function(lines, phase)
-  if not (paste and M.buf and vim.api.nvim_get_current_buf() == M.buf) then
-    return plain_paste(lines, phase)
-  end
-  -- A long paste comes in parts split anywhere, mid-line too: joined
-  -- as they were.
-  if phase == 1 or phase == 2 then
-    streamed = (streamed or "") .. table.concat(lines, "\n")
-    return true
-  end
-  local all = lines
-  if phase == 3 then
-    all = vim.split((streamed or "") .. table.concat(lines, "\n"), "\n", { plain = true })
-  end
-  streamed = nil
-  if collapse(all, at_cursor()) then
-    return true
-  end
-  return plain_paste(all, -1)
 end
 
 --- Puts the menu up again, for candidates that changed since it opened
@@ -416,20 +262,6 @@ function M.open(opts, cb)
   answered = cb
   cancelled = opts.on_cancel
   whole = opts.multiline or false
-  pasted = {}
-  paste = nil
-  if whole and opts.paste then
-    paste = vim.tbl_extend("force", {
-      lines = 5,
-      bytes = 800,
-      file = 20000,
-      keep = 7,
-      dir = vim.fn.stdpath("cache") .. "/common/paste",
-    }, type(opts.paste) == "table" and opts.paste or {})
-    if paste.file then
-      pcall(tidy)
-    end
-  end
   local submit = keys_of(opts.submit, SUBMIT)
   local newline = whole and keys_of(opts.newline, NEWLINE) or {}
   back = pane.came_from()
@@ -443,8 +275,8 @@ function M.open(opts, cb)
   if opts.text and opts.text ~= "" then
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { opts.text })
   end
-  if paste then
-    watch(buf)
+  if whole and opts.paste then
+    pasting = paste_watch.attach(buf, type(opts.paste) == "table" and opts.paste or {})
   end
 
   local dock = opts.dock == true and vim.api.nvim_get_current_win() or opts.dock

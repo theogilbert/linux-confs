@@ -1,0 +1,242 @@
+-- A long paste shown collapsed where it is typed, `[Pasted text #1 +42
+-- lines]`, the text itself kept for the answer: the prompt's (`prompt`
+-- with `opts.paste`), and any buffer a plugin types prose into, over
+-- the rows it is typed in.
+--
+-- Any paste counts: the terminal's (over ssh too, where it arrives as
+-- `vim.paste`), `p`, `"+p`, `<C-r>+`, `:put`, the mouse, a terminal
+-- that pastes as typing. Those that are not `vim.paste` are seen in
+-- what they leave: the rows against what they held after the last
+-- change.
+
+local hl = require("common.hl")
+
+hl.define({
+  CommonPromptPaste = { link = "Special" },
+})
+
+local M = {}
+
+local ns = vim.api.nvim_create_namespace("common_prompt_paste")
+
+-- The buffers watched, by number: what `vim.paste` checks first.
+local attached = {}
+
+-- Paste files older than `keep` days, gone.
+local function tidy(o)
+  if not o.keep or not vim.uv.fs_stat(o.dir) then
+    return
+  end
+  local before = os.time() - o.keep * 86400
+  for _, name in ipairs(vim.fn.readdir(o.dir) or {}) do
+    local path = o.dir .. "/" .. name
+    local stat = name:match("^paste%-.*%.txt$") and vim.uv.fs_stat(path)
+    if stat and stat.mtime.sec < before then
+      os.remove(path)
+    end
+  end
+end
+
+--- Watches `buf` for long pastes, and collapses each into a
+--- placeholder. Returns a handle: `expand(text)` is `text` with each
+--- placeholder still in it as what it stands for, `detach()` stops.
+---
+--- `opts.lines`, `opts.bytes` -- past either, a paste is collapsed (5,
+---                              800)
+--- `opts.file`  -- bytes past which it is written to a file in
+---                 `opts.dir` instead, `[Pasted into paste-1.txt +900
+---                 lines]`, and the answer says where (20000; false for
+---                 never)
+--- `opts.keep`  -- days such a file is kept (7; false for always)
+--- `opts.dir`   -- where (stdpath("cache")/common/paste)
+--- `opts.rows`  -- `f()` -> first, last: the 0-based rows typed in,
+---                 nil where there are none any more; the whole buffer
+---                 if not given
+function M.attach(buf, opts)
+  local o = vim.tbl_extend("force", {
+    lines = 5,
+    bytes = 800,
+    file = 20000,
+    keep = 7,
+    dir = vim.fn.stdpath("cache") .. "/common/paste",
+  }, opts or {})
+  if o.file then
+    pcall(tidy, o)
+  end
+  local function rows()
+    if o.rows then
+      return o.rows()
+    end
+    return 0, vim.api.nvim_buf_line_count(buf) - 1
+  end
+
+  local handle = { pasted = {} }
+  local group = vim.api.nvim_create_augroup("common_paste_" .. buf, { clear = true })
+
+  -- The rows' text, and the first of them.
+  local function text()
+    local a, b = rows()
+    if not a then
+      return nil, nil
+    end
+    return table.concat(vim.api.nvim_buf_get_lines(buf, a, b + 1, false), "\n"), a
+  end
+  local before = text()
+
+  -- `lines` pasted over `range` (`{ row, col, end_row, end_col }`,
+  -- 0-based, end exclusive; the cursor, empty, for a paste not yet
+  -- made): put there as a placeholder where it is long. False where it
+  -- is short and left alone.
+  function handle.collapse(lines, range)
+    lines = vim.deepcopy(lines)
+    if #lines > 1 and lines[#lines] == "" then
+      table.remove(lines)
+    end
+    local all = table.concat(lines, "\n")
+    if #lines <= o.lines and #all <= o.bytes then
+      return false
+    end
+    local n = #handle.pasted + 1
+    local shown, stands = ("[Pasted text #%d +%d lines]"):format(n, #lines), all
+    if o.file and #all > o.file then
+      vim.fn.mkdir(o.dir, "p")
+      local name = ("paste-%s-%d.txt"):format(os.date("%Y%m%d-%H%M%S"), n)
+      local path = o.dir .. "/" .. name
+      if vim.fn.writefile(vim.split(all, "\n", { plain = true }), path) == 0 then
+        shown = ("[Pasted into %s +%d lines]"):format(name, #lines)
+        stands = ("[the pasted text, %d lines, is in the file %s]"):format(#lines, path)
+      end
+    end
+    table.insert(handle.pasted, { shown = shown, text = stands })
+    local row, col, end_row, end_col = unpack(range)
+    vim.api.nvim_buf_set_text(buf, row, col, end_row, end_col, { shown })
+    vim.api.nvim_buf_set_extmark(buf, ns, row, col, {
+      end_col = col + #shown,
+      hl_group = "CommonPromptPaste",
+    })
+    local win = vim.fn.bufwinid(buf)
+    if win ~= -1 and vim.api.nvim_get_current_buf() == buf then
+      local insert = vim.api.nvim_get_mode().mode:find("^i") ~= nil
+      vim.api.nvim_win_set_cursor(0, { row + 1, col + #shown - (insert and 0 or 1) })
+    end
+    before = text()
+    return true
+  end
+
+  -- Whether the cursor is in the rows typed in, for `vim.paste`.
+  function handle.here()
+    local a, b = rows()
+    local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+    return a ~= nil and row >= a and row <= b
+  end
+
+  -- Byte offset `i` of `s` (0-based) as a 0-based row and column.
+  local function pos(s, i)
+    local row, last = 0, 0
+    for nl in s:sub(1, i):gmatch("()\n") do
+      row, last = row + 1, nl
+    end
+    return row, i - last
+  end
+  -- Any other way text comes in, seen once the keys waiting are done,
+  -- so what `<C-r>` types a key at a time is one insertion. One that
+  -- adds more than typing does is collapsed.
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
+    group = group,
+    buffer = buf,
+    callback = function()
+      local now, first = text()
+      local was = before
+      before = now
+      if not now or not was or #now <= #was then
+        return
+      end
+      local from = 0
+      local most = math.min(#was, #now)
+      while from < most and was:byte(from + 1) == now:byte(from + 1) do
+        from = from + 1
+      end
+      local tail = 0
+      while tail < most - from and was:byte(#was - tail) == now:byte(#now - tail) do
+        tail = tail + 1
+      end
+      local to = #now - tail
+      -- Whole lines put come with a line break before or after them:
+      -- left out, so the placeholder is a line of its own.
+      if now:sub(to, to) == "\n" and to - from > 1 then
+        to = to - 1
+      end
+      if now:sub(from + 1, from + 1) == "\n" and to - from > 1 then
+        from = from + 1
+      end
+      local added = now:sub(from + 1, to)
+      local lines = vim.split(added, "\n", { plain = true })
+      if #lines <= o.lines and #added <= o.bytes then
+        return
+      end
+      local row, col = pos(now, from)
+      local end_row, end_col = pos(now, to)
+      handle.collapse(lines, { first + row, col, first + end_row, end_col })
+    end,
+  })
+
+  function handle.expand(s)
+    for _, p in ipairs(handle.pasted) do
+      local a, b = s:find(p.shown, 1, true)
+      if a then
+        s = s:sub(1, a - 1) .. p.text .. s:sub(b + 1)
+      end
+    end
+    return s
+  end
+
+  function handle.detach()
+    if attached[buf] == handle then
+      attached[buf] = nil
+    end
+    pcall(vim.api.nvim_del_augroup_by_id, group)
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    end
+  end
+
+  attached[buf] = handle
+  return handle
+end
+
+-- Where a paste not yet made goes: at the cursor, after it in normal
+-- mode.
+local function at_cursor()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  local line = vim.api.nvim_get_current_line()
+  if not vim.api.nvim_get_mode().mode:find("^i") and line ~= "" then
+    col = math.min(col + 1, #line)
+  end
+  return { row - 1, col, row - 1, col }
+end
+
+-- A paste into a buffer watched, whole: `vim.paste` hands a long one
+-- over in parts, split anywhere, mid-line too, joined as they were.
+local streamed = nil
+local plain_paste = vim.paste
+vim.paste = function(lines, phase)
+  local handle = attached[vim.api.nvim_get_current_buf()]
+  if not (handle and handle.here()) then
+    return plain_paste(lines, phase)
+  end
+  if phase == 1 or phase == 2 then
+    streamed = (streamed or "") .. table.concat(lines, "\n")
+    return true
+  end
+  local all = lines
+  if phase == 3 then
+    all = vim.split((streamed or "") .. table.concat(lines, "\n"), "\n", { plain = true })
+  end
+  streamed = nil
+  if handle.collapse(all, at_cursor()) then
+    return true
+  end
+  return plain_paste(all, -1)
+end
+
+return M

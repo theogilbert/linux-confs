@@ -1,0 +1,69 @@
+*ambactos.txt*  vim.ui.input and vim.ui.select drawn with common.nvim
+
+==============================================================================
+CONTENTS                                                            *ambactos*
+
+  1. Setup ........................................... |ambactos-setup|
+  2. Input ........................................... |ambactos-input|
+  3. Select .......................................... |ambactos-select|
+  4. Highlights ...................................... |ambactos-highlights|
+
+Needs Neovim 0.10 or newer and common.nvim.
+
+==============================================================================
+1. SETUP                                                      *ambactos-setup*
+
+                                                            *ambactos.setup()*
+ambactos.setup({opts})
+    Replaces |vim.ui.input()| and |vim.ui.select()|. Nothing happens until
+    it is called.
+
+    {opts}:
+      input   false to leave |vim.ui.input()| as it is
+      select  false to leave |vim.ui.select()| as it is
+
+                                                          *ambactos.restore()*
+ambactos.restore()
+    Puts back what |vim.ui| held before |ambactos.setup()|.
+
+==============================================================================
+2. INPUT                                                      *ambactos-input*
+
+A one-line float with the prompt as its title, a trailing colon dropped.
+
+  default     on the line to start with
+  completion  any |:command-complete| spec, offered in a menu as it is
+              typed
+  highlight   colours the line as it is typed
+  secret      true draws the line as dots, with no completion (not part
+              of |vim.ui.input()|, passed by some plugins)
+
+<CR> confirms the line as typed, untrimmed. <Esc>, <C-c>, q in normal
+mode, or the cursor leaving the window cancels: the callback gets nil.
+
+==============================================================================
+3. SELECT                                                    *ambactos-select*
+
+Numbered rows under a filter line (common.menu).
+
+  j k          move
+  1 - 9        choose that row
+  <CR>         choose the selected row
+  /  i  a      filter: every word typed must match
+  <C-n> <C-p>  move while filtering
+  <Esc>        out of the filter, kept; on the rows, cancel
+  q  <C-c>     cancel
+
+A list of more than ten opens in the filter. `kind = "codeaction"` adds
+the name of each action's language server. An empty list answers nil at
+once, with a message.
+
+==============================================================================
+4. HIGHLIGHTS                                            *ambactos-highlights*
+
+  AmbactosSecret  the dots over a secret
+  AmbactosHint    the language server's name after a code action
+
+The rows use common.nvim's CommonMenu* groups.
+
+ vim:tw=78:ts=8:ft=help:norl:

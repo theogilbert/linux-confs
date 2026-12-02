@@ -29,7 +29,10 @@ local M = {}
 M.win = nil
 M.buf = nil
 
--- root -> the form typed into for that project.
+-- The form typed into, by project -- and, for one filed from a thread,
+-- by project and thread: the follow-up to a conversation is its own
+-- issue, and opening it must neither take over nor be taken over by
+-- the one half-typed for the project at large.
 local kept = {}
 -- The window's own: the project, its form, and what the pickers choose
 -- from once the forge has said.
@@ -37,9 +40,9 @@ local state = nil
 -- Line (1-based) -> the field on it.
 local rows = {}
 
-local function form(root)
-  kept[root] = kept[root] or { title = "", description = "", labels = {}, assignees = {} }
-  return kept[root]
+local function form(slot)
+  kept[slot] = kept[slot] or { title = "", description = "", labels = {}, assignees = {} }
+  return kept[slot]
 end
 
 function M.close()
@@ -186,7 +189,7 @@ end
 
 --- Files it, and opens what was filed.
 local function submit()
-  local f, root = state.form, state.root
+  local f, root, slot, opts = state.form, state.root, state.slot, state.opts
   if f.title == "" then
     session.notify("an issue needs a title", vim.log.levels.WARN)
     return
@@ -201,32 +204,43 @@ local function submit()
   M.close()
   back()
   session.notify("filing it…")
-  glab.issue_create(root, {
-    title = f.title,
-    description = f.description,
-    labels = f.labels,
-    assignee_ids = #ids > 0 and ids or nil,
-  }, function(made, err)
-    if not made then
-      -- The window is gone and what was typed is not: `+` brings it
-      -- back to try again.
-      session.notify("could not file it: " .. tostring(err), vim.log.levels.ERROR)
-      return
+  glab.issue_create(
+    root,
+    vim.tbl_extend("force", opts.fields or {}, {
+      title = f.title,
+      description = f.description,
+      labels = f.labels,
+      assignee_ids = #ids > 0 and ids or nil,
+    }),
+    function(made, err)
+      if not made then
+        -- The window is gone and what was typed is not: `+` brings it
+        -- back to try again.
+        session.notify("could not file it: " .. tostring(err), vim.log.levels.ERROR)
+        return
+      end
+      kept[slot] = nil
+      session.notify(("filed #%d"):format(made.iid))
+      if opts.filed then
+        opts.filed(made)
+      end
+      -- The list was a list of what there is, and what was just filed is
+      -- what is being looked at now.
+      require("nemeton.issue_list").close()
+      require("nemeton.issue_cache").refresh_one(root, made.iid)
+      require("nemeton.issue").open(made.iid)
     end
-    kept[root] = nil
-    session.notify(("filed #%d"):format(made.iid))
-    -- The list was a list of what there is, and what was just filed is
-    -- what is being looked at now.
-    require("nemeton.issue_list").close()
-    require("nemeton.issue_cache").refresh_one(root, made.iid)
-    require("nemeton.issue").open(made.iid)
-  end)
+  )
 end
 
 --- The window. Everything typed into it before is still in it.
 ---
 --- `opts.description` is what a description that is still empty starts
---- as: the link and the lines of a selection it was filed from.
+--- as: the link and the lines of a selection it was filed from, or the
+--- conversation one is filed to follow up; `opts.title` the same for
+--- the title. `opts.slot` keeps the form apart from the project's own
+--- (see `kept`), `opts.fields` goes to the forge beside what was typed,
+--- and `opts.filed(issue)` is told once it is there.
 function M.open(opts)
   opts = opts or {}
   local root = session.root()
@@ -235,12 +249,18 @@ function M.open(opts)
     return
   end
   M.close()
-  local f = form(root)
+  local slot = opts.slot and (root .. "\0" .. opts.slot) or root
+  local f = form(slot)
+  if opts.title and f.title == "" then
+    f.title = opts.title
+  end
   if opts.description and vim.trim(f.description) == "" then
     f.description = opts.description
   end
   state = {
     root = root,
+    slot = slot,
+    opts = opts,
     form = f,
     labels = state and state.root == root and state.labels or nil,
     users = state and state.root == root and state.users or nil,
@@ -279,8 +299,8 @@ function M.open(opts)
     {
       k.discard,
       function()
-        kept[root] = nil
-        state.form = form(root)
+        kept[slot] = nil
+        state.form = form(slot)
         draw()
       end,
       "throw away what has been typed",

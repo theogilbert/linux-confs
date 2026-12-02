@@ -946,8 +946,9 @@ local GROUPS = {
 --- note. A list of strings, or of `{ text = ..., state = ..., line = ... }`
 --- where the caller knows what has become of each line -- "gone", or
 --- nothing at all for the line the file still has -- and which line
---- of the file it is now, drawn in front of it. `session.quoted` is
---- what works those out.
+--- of the file it is now, drawn in front of it -- and `covered`, for
+--- the lines the thread was written over rather than the context above
+--- them. `session.quoted` is what works those out.
 ---
 --- `opts.paint_was(was)` -- the painter for that quotation, handed the
 --- list whole, for the caller that can colour it better than
@@ -1180,12 +1181,13 @@ function M.render(thread, opts)
     -- them out, whether the file still has it and which line of the
     -- file it is now. A plain string is the caller that had nothing to
     -- compare against.
-    local texts, states, numbers = {}, {}, {}
+    local texts, states, numbers, covered = {}, {}, {}, {}
     local digits = 0
     for i, line in ipairs(opts.was) do
       texts[i] = type(line) == "table" and line.text or line
       states[i] = type(line) == "table" and line.state or nil
       numbers[i] = type(line) == "table" and line.line or nil
+      covered[i] = type(line) == "table" and line.covered or nil
       if numbers[i] and config.comments.quote_numbers ~= false then
         digits = math.max(digits, #tostring(numbers[i]))
       end
@@ -1203,18 +1205,30 @@ function M.render(thread, opts)
     local colours = (opts.paint_was and opts.paint_was(opts.was))
       or (opts.paint and opts.paint(texts))
       or {}
+    -- The lines the thread was written over, told from the context
+    -- above them by a bar inside the band, in the colour the code
+    -- window marks the same lines with while the thread is read: the
+    -- quotation and the gutter out there are one span said twice.
+    local span = config.comments.quote_span
+    span = span and span ~= "" and span or nil
+    local span_hl = thread.draft and "NemetonDraft"
+      or (thread.resolved and "NemetonResolved" or "NemetonSignOpen")
     local band, widest = {}, 0
     for i, text in ipairs(texts) do
       local hl = WAS[states[i]] or QUOTE
       for j, piece in ipairs(draw.pieces(text, colours[i], room)) do
         piece.band = hl
+        piece.covered = covered[i]
         piece.number = j == 1 and numbers[i] or nil
         table.insert(band, piece)
         widest = math.max(widest, vim.fn.strdisplaywidth(piece.text))
       end
     end
     for _, piece in ipairs(band) do
-      local line = { { rail[1], rail[2] }, { " ", piece.band } }
+      local line = {
+        { rail[1], rail[2] },
+        (span and piece.covered) and { span, { piece.band, span_hl } } or { " ", piece.band },
+      }
       if gutter > 0 then
         local n = piece.number and tostring(piece.number) or ""
         table.insert(line, { (" "):rep(digits - #n) .. n .. " ", { piece.band, "LineNr" } })
@@ -1582,6 +1596,29 @@ function M.flatten(rendered, first_row)
     table.insert(lines, text)
   end
   return lines, hls, refs
+end
+
+--- The title and description of an issue filed to follow up `thread`
+--- on `mr`, as GitLab's own "create issue to resolve thread" writes
+--- them: an issue that reads the same whichever of the two filed it is
+--- one nobody has to wonder about. `url` is the opening comment's link.
+function M.follow_up(mr, thread, url)
+  local first = thread.notes[1]
+  local others = #thread.notes - 1
+  local head = ("- [ ] @%s started a [discussion](%s):"):format(first.author, url)
+  if others > 0 then
+    head = head .. (" (+%d comment%s)"):format(others, others == 1 and "" or "s")
+  end
+  local quote = {}
+  for _, line in ipairs(vim.split(vim.trim(first.body), "\n", { plain = true })) do
+    table.insert(quote, line == "" and "    >" or ("    > " .. line))
+  end
+  local description = ("The following discussion from !%d should be addressed:\n\n%s\n\n%s"):format(
+    mr.iid,
+    head,
+    table.concat(quote, "\n")
+  )
+  return ('Follow-up from "%s"'):format(mr.title or ("!" .. mr.iid)), description
 end
 
 return M

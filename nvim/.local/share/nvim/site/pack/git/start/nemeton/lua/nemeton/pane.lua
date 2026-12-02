@@ -774,6 +774,8 @@ function M.open(at)
     -- The one verb here that is about the thread rather than about a
     -- comment in it: an argument is settled as a whole.
     { k.resolve, on_thread(edit.resolve), "resolve the thread, or reopen it" },
+    -- ...or hand it on: the forge's "create issue to resolve thread".
+    { k.issue, on_thread(edit.issue), "file an issue to follow the thread up, resolving it" },
     -- The comment under the cursor, not one picked out of a list: this
     -- window draws the whole conversation, so the reader is already
     -- pointing at the one they mean, and a picker offered to somebody

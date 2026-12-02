@@ -114,7 +114,7 @@ A review, end to end:
      `<leader>ms` there suggests a change instead.
   5. `<leader>md` -- the merge request itself: CI, approvals, size,
      how much conversation. `x` approves it from there.
-  6. `<leader>md` then `s` -- send everything you kept, as one review.
+  6. `<leader>md` then `gs` -- send everything you kept, as one review.
 
 ==============================================================================
 4. COMMANDS                                                 *nemeton-commands*
@@ -400,7 +400,7 @@ once in a review:
     notes = false       `t` on <leader>md -- every thread on it
     approve = false     `x` there
     jobs = false        `p` there
-    publish = false     `s` there
+    publish = false     `gs` there
     threads = false     |:Nemeton| `threads`
     toggle = false      |:Nemeton| `comments`
 
@@ -625,7 +625,7 @@ without its backticks, emphasis as weight, a table ruled
 |nemeton-markdown|.
 
     x               approve it, or take the approval back
-    s               send every comment kept unsent
+    gs              send every comment kept unsent
     t               every thread on it, whole
     a               everything that has happened to it
                     |nemeton-activity-window|
@@ -1102,7 +1102,7 @@ sits, how many answers there are and whether the line carries a second
 argument -- and `g?`, on the right.
 
 `g?` is the whole of what the header says about the keys, because there
-are thirteen of them and a header has room to name three. It prints them
+are sixteen of them and a header has room to name three. It prints them
 in a float, read out of the bindings themselves rather than out of a
 list written beside them: a help that is a second copy of the keymaps is
 a help that is wrong the first time one of them moves. `q` or `<Esc>`
@@ -1119,6 +1119,11 @@ enough.
     e               edit the comment under the cursor
     d               delete it, after asking
     x               resolve the thread, or reopen it
+    I               file an issue to follow the thread up, in the issue
+                    form filled the way GitLab's "create issue to
+                    resolve thread" fills it -- titled after the merge
+                    request, the opening comment quoted and linked --
+                    and resolve the thread as it is filed
     <C-]>           follow what is under the cursor |nemeton-follow|
     +               react to the comment under the cursor
     K               who reacted, when, what commit, where a link goes
@@ -1799,7 +1804,7 @@ query.
                                                               *nemeton-drafts*
 KEEPING IS THE DEFAULT. A comment you write becomes a GitLab draft note:
 it is drawn on its line in its own colour, with a pencil in the gutter,
-and it goes nowhere until `s` on `<leader>md` (`:Nemeton publish`) sends
+and it goes nowhere until `gs` on `<leader>md` (`:Nemeton publish`) sends
 every one of them at once. That is what submitting a review is -- and a
 comment posted the moment it is typed is a comment you cannot take back
 after reading the next file. It sits on that window beside the approval
@@ -2231,7 +2236,11 @@ anybody said about it: the band says "this is the file", the rule says
 where the file stops. Across the whole window in the pane and the
 every-thread window, a seam from edge to edge, and the width of the
 band in the peek float, which is sized to what is in it. `false` for
-the two bands to meet.
+the two bands to meet. The lines the thread was written over carry a
+bar inside the band where the context above them has a space --
+`comments.quote_span`, "▎" -- in the colour the gutter marks the same
+lines with out on the code, so the context reads as context. `false`
+for no bar.
 
 The quotation is the code as the thread saw it -- the revision the
 comment was written against -- and not what the file says now. A
@@ -2448,6 +2457,7 @@ COMMENTS                                             *nemeton-config-comments*
       quote_ground = 3,      -- ...and the code a thread is about
       quote_numbers = true,  -- ...under its line numbers
       quote_rule = "─",      -- ...and ruled off from the first note
+      quote_span = "▎",      -- ...with a bar on the lines it is about
       thread_rule = "─",     -- the rule between two threads in `c`
       settled_accent = "NemetonResolved", -- where a resolved one leans
       settled_lean = 0.5,    -- ...and how far
@@ -2605,8 +2615,9 @@ never side by side and the quotation is the one thing in the block that
 is not prose. `false` for the conversation's own ground under it, where
 what has become of each line is the only band the block carries. See
 |hl-NemetonQuote|. `quote_numbers` puts each line's number in front of
-it, and `quote_rule` is what is ruled under the block; `false` takes
-either away.
+it, `quote_rule` is what is ruled under the block, and `quote_span`
+what marks the lines the thread covers off from the context; `false`
+takes any of them away.
 
 `head_band` puts the head of each note on a band as well. Backgrounds
 are the one signal in these windows that cannot be stacked -- a thread

@@ -285,6 +285,47 @@ local function remove(thread, note, after)
   )
 end
 
+--- An issue to follow `thread` up, in the issue form with what the
+--- forge's own button fills it with -- the conversation quoted and
+--- linked -- and, where the thread is open, the thread resolved by the
+--- filing of it: handing an argument on to an issue is how it is
+--- settled, and the forge does both in the one call it is asked.
+function M.issue(thread)
+  local mr = session.current
+  if not (mr and thread and thread.notes and thread.notes[1]) then
+    session.notify("no thread here", vim.log.levels.WARN)
+    return
+  end
+  if in_flight(thread, nil) then
+    return
+  end
+  local url = require("nemeton.follow").note_link(thread.notes[1])
+  if thread.draft or not url then
+    session.notify(
+      thread.draft and "not sent yet — nothing on the forge to follow up"
+        or "no page to link to — the merge request has no url",
+      vim.log.levels.WARN
+    )
+    return
+  end
+  local title, description = threads.follow_up(mr, thread, url)
+  local resolves = thread.resolvable and not thread.resolved
+  require("nemeton.issue_create").open({
+    slot = thread.id,
+    title = title,
+    description = description,
+    fields = resolves and {
+      merge_request_to_resolve_discussions_of = mr.iid,
+      discussion_to_resolve = thread.id,
+    } or nil,
+    filed = resolves and function()
+      if session.current == mr then
+        session.refresh()
+      end
+    end or nil,
+  })
+end
+
 --- Picks one note out of a thread and hands it to `fn`, asking which
 --- when there is more than one to ask about.
 ---

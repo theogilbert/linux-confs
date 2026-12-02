@@ -774,6 +774,13 @@ return {
     -- says where the file stops. `false` for the two bands to meet.
     quote_rule = "─",
 
+    -- ...and what marks the lines the thread was written over, inside
+    -- the band where the context above them has a space: the context
+    -- is there to be read past, and the lines are the ones the comment
+    -- is about. In the colour the gutter marks them with out on the
+    -- code (`sign_span`). One cell wide; `false` for no mark.
+    quote_span = "▎",
+
     -- What the comments window rules between two threads, with where
     -- the one under it sits written into the rule -- `src/app.lua:3`,
     -- or "on the merge request". Each thread is drawn whole in there,
@@ -1212,8 +1219,10 @@ return {
       -- an approval is the merge request crossed off your list.
       approve = "x", -- approve it, or take the approval back
       -- The other verdict, and the one the whole review has been
-      -- written towards: sending it.
-      publish = "s", -- send every comment kept unsent
+      -- written towards: sending it. `gs` rather than `s`, which is the
+      -- key a jump plugin is most often given, and a window of prose is
+      -- a window it is used in.
+      publish = "gs", -- send every comment kept unsent
       -- `t` for threads, which is a motion given up: asked for, and
       -- the one motion a window of prose can most easily do without.
       comments = "t", -- every thread on it, whole
@@ -1362,6 +1371,11 @@ return {
       -- argument is settled as a whole. `x` because it crosses one off
       -- and because `r` and `R` are both spoken for.
       resolve = "x",
+      -- ...or settled by handing it on: an issue to follow it up, filled
+      -- the way the forge's "create issue to resolve thread" fills one,
+      -- and the thread resolved as it is filed. Capital, because it
+      -- opens a form rather than acting where the cursor is.
+      issue = "I",
       -- What the word under the cursor points at: a link, a commit, the
       -- person a comment is calling on. Vim's own key for "go to the
       -- thing under the cursor", doing what it has always done -- see

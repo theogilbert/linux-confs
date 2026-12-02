@@ -640,8 +640,9 @@ function M.quoted(thread, now, context, row)
       return nil
     end
     local out = {}
-    for n = math.max(row - threads.span(thread) - (context or 0), 1), math.min(row, #now) do
-      table.insert(out, { text = now[n], line = n })
+    local from = row - threads.span(thread)
+    for n = math.max(from - (context or 0), 1), math.min(row, #now) do
+      table.insert(out, { text = now[n], line = n, covered = n >= from })
     end
     return #out > 0 and out or nil
   end
@@ -655,7 +656,12 @@ function M.quoted(thread, now, context, row)
   local at = now and survived(lines, now) or {}
   for i, text in ipairs(was) do
     local n = at[lo + i - 1]
-    table.insert(out, { text = text, line = n, state = not n and "gone" or nil })
+    table.insert(out, {
+      text = text,
+      line = n,
+      state = not n and "gone" or nil,
+      covered = lo + i - 1 >= first,
+    })
   end
   return out
 end

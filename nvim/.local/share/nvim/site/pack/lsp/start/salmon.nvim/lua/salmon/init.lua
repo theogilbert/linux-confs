@@ -97,7 +97,7 @@ local function set_highlights()
 end
 
 function M.setup(opts)
-  M.config = vim.tbl_deep_extend("force", M.config, opts or {})
+  require("common.config").merge(M.config, opts, { name = "salmon" })
   set_highlights()
 end
 

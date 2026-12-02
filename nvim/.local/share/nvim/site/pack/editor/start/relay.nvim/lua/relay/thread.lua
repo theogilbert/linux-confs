@@ -204,6 +204,15 @@ function Thread:lists(name)
   return self:alive() and vim.tbl_contains(self.agent.info.commands or {}, name)
 end
 
+-- The side question in `text` relay answers itself: `/btw` where the
+-- agent has none.
+function Thread:aside_of(text)
+  local q = text:match("^%s*/btw%s+(.-)%s*$")
+  if q and not self:lists("btw") then
+    return q
+  end
+end
+
 -- `/btw` where the agent has none (copilot over ACP): a side question
 -- answered by a one-off request (`relay.backend`, no tools) with the
 -- conversation so far, and kept out of it -- never sent again, nor
@@ -298,8 +307,8 @@ function Thread:ask(question, section, attach, display, opts)
   if model and self:can_pick_model() then
     return self:model(model, section)
   end
-  local aside = question:match("^%s*/btw%s+(.-)%s*$")
-  if aside and not self:lists("btw") then
+  local aside = self:aside_of(question)
+  if aside then
     return self:aside(aside, section)
   end
   table.insert(self.sections, section)

@@ -720,10 +720,11 @@ end
 -- go back to with any key that starts typing in the answers
 -- (`M.resume`).
 --
--- `opts` is `{ label, origin, submit, newline, items, paste }`:
+-- `opts` is `{ label, origin, submit, newline, items, paste, refuse }`:
 -- `items(line)` the menu for the first line as typed (the agent's
 -- slash commands), and the column it replaces from; `paste` as
--- `common.paste` takes it, a long paste collapsed.
+-- `common.paste` takes it, a long paste collapsed; `refuse(text)` why
+-- what was typed cannot be sent yet, nil when it can.
 function M.draft(opts, on_text)
   -- What a question left unsent held, carried into this one rather
   -- than lost.
@@ -907,6 +908,14 @@ function M.draft(opts, on_text)
   local function finish(send)
     if done then
       return
+    end
+    -- Not to be sent yet (`opts.refuse` says why): kept, typed on.
+    if send and opts.refuse and vim.api.nvim_buf_is_valid(buf) then
+      local typed = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
+      local why = opts.refuse(pasting and pasting.expand(typed) or typed)
+      if why then
+        return notify.warn(why)
+      end
     end
     vim.cmd("stopinsert")
     local lines = close()

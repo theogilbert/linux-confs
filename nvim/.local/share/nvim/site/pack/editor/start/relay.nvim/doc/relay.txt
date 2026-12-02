@@ -143,9 +143,10 @@ The conversations of a project are kept between sessions, in
 back as they were. A reply to one picks it up by its id where the agent
 still has it (claude keeps its conversations, relay's too, under
 `~/.claude/projects`), and resends it to a new agent otherwise.
-Nothing is sent until then: the first |:RelayAsk|, |:RelayEdit| or
-slash command that would continue the latest asks whether to resume
-it, which may cost, or start a new conversation. Wiping the answers
+Nothing is sent until then: the first reply, |:RelayAsk|,
+|:RelayEdit|, |:RelaySend| or slash command that would continue one
+asks whether to resume it, which may cost, or start a new
+conversation. Wiping the answers
 buffer forgets them; `answer.persist = false` keeps nothing.
 
                                                                 *:RelayResume*
@@ -179,7 +180,9 @@ where it says (`3x`), or `/model <name>` straight to one.
 answers it itself (copilot over ACP): a one-off request to the
 backend's `cmd`, without tools, with the conversation so far. The
 answer is kept out of the conversation, never resent nor saved, and it
-can be asked while an answer is still coming. Each one sends the
+can be asked while an answer is still coming: the reply prompt opens
+then too, and anything else typed in it waits there until the answer
+is done. Each one sends the
 conversation again, so it costs.
 
 `/clear` goes to the agent where it clears on it (claude; an ACP agent

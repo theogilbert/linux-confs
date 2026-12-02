@@ -82,6 +82,7 @@ local function with_input(text, label, fn, draft)
       newline = config.keys.newline,
       items = command_items,
       paste = paste_options(),
+      refuse = draft.refuse,
     }, fn)
   end
   local ok, prompt_ui = pcall(require, "common.prompt")
@@ -167,34 +168,12 @@ local function post(th, text, shown, opts)
   end
 end
 
--- Asks the next question of thread `th`, under its last answer, as
--- `post` does once it is typed.
-local function follow_up(th, opts)
-  opts = opts or {}
-  if th:busy() then
-    return notify("still answering the last message", vim.log.levels.WARN)
-  end
-  with_input(nil, opts.title or "reply", function(text, shown)
-    post(th, text, shown, opts)
-  end, { after = th.last, label = opts.label })
-end
-
--- The conversation the next ask or edit goes to: the latest one in
--- the answers, while there is one.
-local function ongoing()
-  if not require("relay.session").spec() then
-    return nil
-  end
-  local th = require("relay.answer").latest_thread()
-  return th and not th.declined and th or nil
-end
-
--- Calls `go` once the conversation going is settled: one from before
--- nvim restarted is resumed only when the user says so, picking it up
--- sending it to the agent again, which costs; otherwise the next one
--- is a new conversation. Nothing, when the question is dismissed.
-local function settle(go)
-  local th = ongoing()
+-- Calls `go` once thread `th` is settled: one from before nvim
+-- restarted is resumed only when the user says so, picking it up
+-- sending it to the agent again, which costs; otherwise `fresh` (`go`
+-- without it) starts a new conversation. Nothing, when the question
+-- is dismissed.
+local function settle(th, go, fresh)
   if not (th and th.restored) then
     return go()
   end
@@ -204,7 +183,7 @@ local function settle(go)
       go()
     elseif choice == 1 then
       th.declined = true
-      go()
+      (fresh or go)()
     end
   end, {
     title = " relay ",
@@ -215,6 +194,35 @@ local function settle(go)
     },
     choices = { "&New conversation", "&Resume" },
   })
+end
+
+-- Asks the next question of thread `th`, under its last answer, as
+-- `post` does once it is typed. While it is still answering, the
+-- prompt opens all the same: what relay answers apart (`/btw`) goes,
+-- the rest waits in it.
+local function follow_up(th, opts)
+  opts = opts or {}
+  with_input(nil, opts.title or "reply", function(text, shown)
+    post(th, text, shown, opts)
+  end, {
+    after = th.last,
+    label = opts.label,
+    refuse = function(text)
+      if th:busy() and not th:aside_of(text) then
+        return "still answering the last message; /btw <question> can be asked meanwhile"
+      end
+    end,
+  })
+end
+
+-- The conversation the next ask or edit goes to: the latest one in
+-- the answers, while there is one.
+local function ongoing()
+  if not require("relay.session").spec() then
+    return nil
+  end
+  local th = require("relay.answer").latest_thread()
+  return th and not th.declined and th or nil
 end
 
 -- Rewrites lines `first`-`last` of the current buffer as `instruction`
@@ -239,7 +247,7 @@ function M.edit(first, last, instruction)
       return notify("still answering the last message", vim.log.levels.WARN)
     end
     if th and th.restored then
-      return settle(function()
+      return settle(th, function()
         M.edit(first, last, instruction)
       end)
     end
@@ -318,7 +326,7 @@ function M.ask(first, last, question)
     return notify("still answering the last message", vim.log.levels.WARN)
   end
   if going and going.restored then
-    return settle(function()
+    return settle(going, function()
       M.ask(first, last, question)
     end)
   end
@@ -383,7 +391,11 @@ function M.reply(section)
       vim.log.levels.WARN
     )
   end
-  follow_up(th)
+  settle(th, function()
+    follow_up(th)
+  end, function()
+    M.chat()
+  end)
 end
 
 -- Lines `first`-`last` of the current buffer as a reference and the
@@ -429,7 +441,7 @@ function M.chat(first, last, message)
       -- Neither `/clear` nor `/btw` picks the conversation up.
       local idle = vim.trim(text) == "/clear" or text:match("^%s*/btw%s")
       if going and going.restored and not idle then
-        return settle(function()
+        return settle(going, function()
           M.chat(nil, nil, text)
         end)
       end
@@ -481,7 +493,11 @@ function M.send(first, last)
       }
     end
     sel.title = "send · " .. sel.label
-    return follow_up(th, sel)
+    return settle(th, function()
+      follow_up(th, sel)
+    end, function()
+      M.chat(first, last)
+    end)
   end
   local terminal = require("relay.terminal")
   terminal.send(terminal.reference({

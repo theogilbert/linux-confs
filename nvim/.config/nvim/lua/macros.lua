@@ -14,7 +14,13 @@ vim.api.nvim_create_autocmd("TextYankPost", {
 
 
 
--- Flash and CurrentCursorLine are defined in highlights.lua
+-- Flash and CurrentCursorLine are defined in highlights.lua.
+--
+-- A new window copies the window-local options of the one it is split
+-- from, 'winhighlight' included: without the WinNew cleanup below, a
+-- window opened during the flash (a plugin's side pane, never entered)
+-- keeps the flash, and one opened from the current window keeps its
+-- cursorline colour.
 local FlashRule = "CursorLine:Flash"
 local CurrentCLRule = "CursorLine:CurrentCursorLine"
 
@@ -29,8 +35,7 @@ local function set_winhl_rule(win, rule)
         return  -- Rule already present
     end
 
-    local flash = prev .. (prev ~= "" and "," or "") .. rule
-    vim.wo[win].winhighlight = flash
+    vim.wo[win].winhighlight = prev .. (prev ~= "" and "," or "") .. rule
 end
 
 local function clear_winhl_rule(win, rule)
@@ -39,14 +44,28 @@ local function clear_winhl_rule(win, rule)
     end
 
     local prev = vim.wo[win].winhighlight
+    if not string.find(prev, rule, 1, true) then
+        return
+    end
 
-    local new_rule = string.gsub(prev, rule, "")
-    new_rule = string.gsub(new_rule, "^,", "")
-    new_rule = string.gsub(new_rule, ",$", "")
-    new_rule = string.gsub(new_rule, ",,", ",")
-    vim.wo[win].winhighlight = new_rule
+    local kept = {}
+    for part in string.gmatch(prev, "[^,]+") do
+        if part ~= rule then
+            table.insert(kept, part)
+        end
+    end
+    vim.wo[win].winhighlight = table.concat(kept, ",")
 end
 
+-- A window just made starts with neither rule: WinNew runs with it as
+-- the current window, before WinEnter adds them back if it is entered.
+vim.api.nvim_create_autocmd("WinNew", {
+    callback = function()
+        local win = vim.api.nvim_get_current_win()
+        clear_winhl_rule(win, FlashRule)
+        clear_winhl_rule(win, CurrentCLRule)
+    end,
+})
 
 vim.api.nvim_create_autocmd({"VimEnter", "WinEnter"}, {
     callback = function()

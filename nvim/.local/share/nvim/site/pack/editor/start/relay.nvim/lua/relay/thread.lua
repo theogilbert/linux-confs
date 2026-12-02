@@ -318,10 +318,9 @@ function Thread:ask(question, section, attach, display, opts)
     on_tool = section.tool,
     on_tool_done = function(id, result)
       section.tool_done(id, result)
-      -- A file it may have written is read again where it is open.
-      if self.mode ~= "read" or (opts or {}).edits then
-        M.refresh()
-      end
+      -- A file it may have written is read again where it is open:
+      -- in read-only mode too, an agent having ways round it.
+      M.refresh()
     end,
     on_done = function(err, text, meta)
       if err then

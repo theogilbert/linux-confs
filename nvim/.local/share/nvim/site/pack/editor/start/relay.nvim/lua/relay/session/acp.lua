@@ -90,8 +90,13 @@ function Session:update(u)
     return
   end
   if u.sessionUpdate == "current_mode_update" then
+    self.agent_mode_id = u.currentModeId
     self.info.agent_mode = self:mode_name(u.currentModeId)
     require("relay.session").changed()
+    return
+  end
+  if u.sessionUpdate == "config_option_update" then
+    self:manual(u.configOptions)
     return
   end
   if u.sessionUpdate == "available_commands_update" then
@@ -506,28 +511,45 @@ function Session:mode_name(id)
   return id
 end
 
--- relay's read-only and ask, then the agent's own modes where it has
--- any, as `agent:<id>`.
 -- An ACP agent clears where it listed a `clear` command.
 function Session:can_clear()
   return vim.tbl_contains(self.info.commands or {}, "clear")
 end
 
+-- relay's read-only and ask, then the agent's own modes where it has
+-- any, as `agent:<id>`: all but the one it started in, which relay's
+-- own put it back in.
 function Session:modes()
   local list = require("relay.permission").modes("acp")
   for _, m in ipairs(self.agent_modes or {}) do
-    if not unasking(m) then
+    if not unasking(m) and m.id ~= self.home then
       table.insert(list, { id = "agent:" .. m.id, name = m.name or m.id })
     end
   end
   return list
 end
 
+-- Tells the agent to go to its own mode `id`.
+function Session:switch(id)
+  self:request("session/set_mode", { sessionId = self.id, modeId = id }, function(err)
+    if not err then
+      self.agent_mode_id = id
+      self.info.agent_mode = self:mode_name(id)
+      require("relay.session").changed()
+    end
+  end)
+end
+
+-- relay's own mode takes the agent back to the one it started in, so
+-- read-only after Plan is read-only as a new conversation has it.
 function Session:set_mode(id)
   local agent = id:match("^agent:(.+)$")
   if not agent then
     self.info.mode = id
     self.info.picked = id
+    if self.id and self.home and self.agent_mode_id ~= self.home then
+      self:switch(self.home)
+    end
     require("relay.session").changed()
     return true
   end
@@ -540,12 +562,7 @@ function Session:set_mode(id)
   if not self.id then
     return false
   end
-  self:request("session/set_mode", { sessionId = self.id, modeId = agent }, function(err)
-    if not err then
-      self.info.agent_mode = self:mode_name(agent)
-      require("relay.session").changed()
-    end
-  end)
+  self:switch(agent)
   return true
 end
 
@@ -707,25 +724,40 @@ function M.start(cmd, opts)
   return self
 end
 
+-- copilot's own permissions (`allow_all`) put back to asking whenever
+-- they are not: a trusted folder starts it approving by itself, Allow
+-- All or Assisted, and then relay is never asked and its mode holds
+-- nothing.
+function Session:manual(options)
+  for _, o in ipairs(type(options) == "table" and options or {}) do
+    if type(o) == "table" and o.id == "allow_all" and o.currentValue ~= "off" and self.id then
+      self:request(
+        "session/set_config_option",
+        { sessionId = self.id, configId = "allow_all", value = "off" },
+        function() end
+      )
+    end
+  end
+end
+
 -- What `session/new` or `session/load` said of the agent: its own
 -- modes and models, where it has them.
 function Session:opened(result)
   local modes = type(result.modes) == "table" and result.modes or {}
   self.agent_modes = type(modes.availableModes) == "table" and modes.availableModes or nil
   if modes.currentModeId then
+    self.agent_mode_id = modes.currentModeId
     self.info.agent_mode = self:mode_name(modes.currentModeId)
   end
-  -- Started in a mode that does not ask (left so from the agent's own
-  -- interface): back to one that does, or nothing relay decides holds.
+  -- The mode relay's own go back to: the one it started in, or, where
+  -- that does not ask (left so from the agent's own interface), one
+  -- that does, as nothing relay decides holds otherwise.
+  self.home = modes.currentModeId
   for _, m in ipairs(self.agent_modes or {}) do
     local fallback = self:asking_mode()
     if m.id == modes.currentModeId and unasking(m) and fallback then
-      self:request("session/set_mode", { sessionId = self.id, modeId = fallback }, function(err)
-        if not err then
-          self.info.agent_mode = self:mode_name(fallback)
-          require("relay.session").changed()
-        end
-      end)
+      self.home = fallback
+      self:switch(fallback)
     end
   end
   local models = type(result.models) == "table" and result.models or {}
@@ -754,6 +786,7 @@ function Session:opened(result)
       self.model_option = true
     end
   end
+  self:manual(result.configOptions)
   require("relay.session").changed()
   self:ready(nil)
 end

@@ -357,9 +357,14 @@ ask.permissions         The mode a conversation starts in: what else the
                         `"auto"` (its auto mode decides) ask you what
                         they do not settle; an agent without them asks
                         as `"ask"`. An ACP agent's own modes follow as
-                        `agent:<id>`, except one that runs every tool
-                        without asking (copilot's Autopilot); an agent
-                        started in it is put back in one that asks.
+                        `agent:<id>`, except the one it started in,
+                        which `"read"` and `"ask"` put it back in, and
+                        one that runs every tool without asking
+                        (copilot's Autopilot); an agent started in it
+                        is put back in one that asks. copilot's own
+                        permissions (Allow All or Assisted, as in a
+                        folder you trusted) are set back to Manual, so
+                        that every tool is asked of relay.
                         Questions come one at a time, and stopping the
                         answer withdraws the one open. claude itself
                         lets harmless read-only commands (`echo`, `ls`)

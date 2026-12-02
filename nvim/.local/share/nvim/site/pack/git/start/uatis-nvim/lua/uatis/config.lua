@@ -29,6 +29,9 @@ return {
     offer = { "HEAD", { "main", "origin/main" }, { "develop", "origin/develop" } },
     -- How many recent commits the revision prompt completes over.
     prompt_commits = 1000,
+    -- Measure a review from `merge-base(base, HEAD)` instead of the
+    -- base's tip, until `<leader>gp` chooses otherwise for a repository.
+    fork_point = false,
     -- Where a chosen base and subtree are kept between sessions. `true`
     -- for `stdpath("state")/uatis/base.json`, a string for that path,
     -- `false` to remember nothing.
@@ -63,6 +66,10 @@ return {
       conflicts = "<leader>gx",
       -- Name who last wrote each line of this buffer, or stop.
       blame = "<leader>gi",
+      -- From Visual mode, take the lines as region A, or as region B
+      -- compared against A. From Normal mode, end the comparison in this
+      -- buffer, or drop the A waiting for B.
+      region = "<leader>gy",
     },
     -- Inside the changed-file list.
     pane = {
@@ -135,6 +142,13 @@ return {
       quit = "q",
       -- Jump to the matching row in the file.
       jump = "<CR>",
+    },
+    -- In region B's buffer and region A's window, while two selections
+    -- are compared (`:UatisRegion`).
+    region = {
+      -- End the comparison. Lent to B's buffer only while it lasts, and
+      -- given back after.
+      quit = "q",
     },
     -- In a buffer while its blame is on.
     blame = {

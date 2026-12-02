@@ -634,6 +634,53 @@ function M.blame()
   require("uatis.blame").toggle(vim.api.nvim_get_current_buf())
 end
 
+--- Two selections compared: `:'<,'>UatisRegion` takes the lines as A
+--- where none is held and as B, compared against A, where one is.
+--- `cancel` ends the comparison in this buffer, else drops the A
+--- waiting for B. See `region.lua`.
+---   opts   { line1, line2, arg } as a command hands them over
+function M.region(opts)
+  local region = require("uatis.region")
+  if opts.arg == "cancel" then
+    return region.cancel()
+  end
+  if opts.arg and opts.arg ~= "" then
+    notify.error("unknown argument '" .. opts.arg .. "'; :UatisRegion takes only cancel")
+    return
+  end
+  return region.select(opts.line1, opts.line2)
+end
+
+--- Compares `bufnr` against `old_lines` -- any text, no git involved --
+--- as `:UatisRegion` compares two selections, in a tab of its own:
+--- `]c`/`[c`, `<leader>go` and `<leader>gm` work in it, and `q` ends it.
+--- For a plugin that has an old and a new version of something to show.
+---   opts.name      what the old side is called, "before" by default
+---   opts.first, opts.last
+---                  the rows of `bufnr` compared, all of them by default
+---   opts.live      an edit inside the rows redraws the comparison
+---                  rather than ending it
+---   opts.on_close  called once when it ends, however it ends
+--- Returns a handle `{ bufnr, tab, close }`, or nil where it cannot
+--- compare (an older Neovim, an empty buffer).
+function M.compare(bufnr, old_lines, opts)
+  if not supported() then
+    return nil
+  end
+  local region = require("uatis.region")
+  local r = region.compare(bufnr, old_lines, opts)
+  if not r then
+    return nil
+  end
+  return {
+    bufnr = bufnr,
+    tab = r.tab,
+    close = function()
+      region.close(bufnr)
+    end,
+  }
+end
+
 function M.colors()
   return require("uatis.colors").open()
 end
@@ -669,7 +716,8 @@ function M.showing(bufnr)
   -- reader opens now and then, and an editor that starts is an editor
   -- that has not loaded it.
   v = require("uatis.oldside").view_for(bufnr)
-  if v then
+  -- Region A's window is no file at any revision: nothing to identify.
+  if v and not v.region then
     return { side = "old", path = v.old_path or v.relpath, rev = v.rev, root = v.root }
   end
   return nil
@@ -705,13 +753,45 @@ end
 ---   resolved         blocks settled since the file was opened
 ---   conflict         which block the cursor is in, or nil
 ---   path, root       as above
+---
+--- A buffer two selections are compared in (`:UatisRegion`) has no
+--- revision either:
+---
+---   mode             "region"
+---   region           "active"
+---   a, b             where each region is, as `file:first–last`
+---   added, removed   lines, B against A
+---   backend, layout  as above
+---   pending          as above
+---   degraded         as above
+---
+--- ...and while a region is held as A, waiting for B, EVERY buffer
+--- otherwise answering nil answers { mode = "region", region =
+--- "pending", a }: B is chosen somewhere A is often not on screen.
 function M.status(bufnr)
   bufnr = (bufnr == nil or bufnr == 0) and vim.api.nvim_get_current_buf() or bufnr
   local v = view.get(bufnr)
   if not v then
+    local region = require("uatis.region")
+    local r = region.get(bufnr)
+    if r then
+      local st = region.state(r)
+      st.mode, st.region, st.layout = "region", "active", r.layout
+      return st
+    end
     local conflict = require("uatis.conflict")
     local c = conflict.get(bufnr)
     if not c then
+      -- A region held as A, waiting for B: said from any buffer, since
+      -- B is chosen somewhere A is often not on screen.
+      local held = region.pending()
+      if held then
+        return {
+          mode = "region",
+          region = "pending",
+          a = region.name_of(held.bufnr, held.first, held.last),
+        }
+      end
       return nil
     end
     local st = conflict.state(c)
@@ -925,6 +1005,8 @@ local function setup_keymaps()
       desc = "[G]it - Toggle merge conflicts review" },
     { lhs = k.blame, rhs = function() M.blame() end,
       desc = "[G]it - Toggle who wrote each line (blame)" },
+    { lhs = k.region, rhs = function() M.region({ arg = "cancel" }) end,
+      desc = "[G]it - End the region comparison, or drop region A" },
   }
   for _, m in ipairs(mappings) do
     if m.lhs and m.lhs ~= "" then
@@ -936,6 +1018,16 @@ local function setup_keymaps()
   -- ...and the one key that means something over a selection: the
   -- history of those lines. Read while Visual mode is still on, and the
   -- mode left afterwards, as any key that acts on a selection does.
+  -- ...and the selection taken as a region to compare, the same way.
+  if k.region and k.region ~= "" then
+    vim.keymap.set("x", k.region, outside_cmdwin(function()
+      local a, b = vim.fn.line("v"), vim.fn.line(".")
+      vim.cmd([[execute "normal! \<Esc>"]])
+      M.region({ line1 = math.min(a, b), line2 = math.max(a, b) })
+    end), { silent = true, desc = "[G]it - Take these lines as region A, or compare them as B" })
+    table.insert(mapped, { "x", k.region })
+  end
+
   if k.history and k.history ~= "" then
     vim.keymap.set("x", k.history, outside_cmdwin(function()
       local a, b = vim.fn.line("v"), vim.fn.line(".")
@@ -946,37 +1038,16 @@ local function setup_keymaps()
   end
 end
 
---- Folds `opts` into `config`, in place.
----
---- In place, and not `tbl_deep_extend` into a new table, because every
---- module took its reference to that table at require time: a replacement
---- would leave all of them still reading the defaults.
----
---- Whether a table is merged into or replaced is decided by the DEFAULT
---- and not by what the user wrote. A default that is a list is replaced
---- whole: `base.fallbacks = { "main" }` names the branches to try, and
---- merging it into `{ "develop", "master", "main" }` by index would answer
---- with `{ "main", "master", "main" }` -- an order nobody asked for, and
---- `fallbacks = {}` would mean nothing at all. A default that is a table
---- of named settings is merged into, so `keys = { global = {} }` changes
---- no keys rather than removing every one of them.
----
---- A key the defaults do not have is a typo, and saying so is the only
---- useful thing to do with one: accepted in silence it looks like a
---- setting that had no effect, which is where the next hour goes.
-local function merge(into, from, path)
-  for key, v in pairs(from) do
-    local at = path and (path .. "." .. tostring(key)) or tostring(key)
-    if into[key] == nil then
-      notify.warn("unknown option '" .. at .. "'")
-    elseif type(v) == "table" and type(into[key]) == "table"
-      and not vim.islist(into[key]) then
-      merge(into[key], v, at)
-    else
-      into[key] = v
-    end
-  end
-end
+-- Options whose default is nil, and so absent from `config`.
+local OPTIONAL = {
+  "diff.struct.graph_limit",
+  "diff.struct.parse_error_limit",
+  "highlight.delete_bg",
+  "highlight.delete_dim_bg",
+  "highlight.add_dim_bg",
+  "highlight.ours_bg",
+  "highlight.theirs_bg",
+}
 
 --- Applies `opts` over `config`, then installs the command's neighbours:
 --- the global keys and the highlight groups.
@@ -1000,7 +1071,7 @@ function M.setup(opts)
       notify.error("setup() takes a table of options")
       return
     end
-    merge(config, opts)
+    require("common.config").merge(config, opts, { name = "uatis", optional = OPTIONAL })
   end
 
   if not supported() then

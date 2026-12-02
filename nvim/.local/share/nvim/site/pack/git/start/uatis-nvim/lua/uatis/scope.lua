@@ -1,9 +1,10 @@
 -- What a review IS, as one small panel: the revision it measures
--- against, and how much of the tree it is about.
+-- against, whether from its tip or from the fork point, and how much of
+-- the tree it is about.
 --
 --   <leader>gp
 --
--- Two entries, each answered on its own, and neither of them applied
+-- Three entries, each answered on its own, and none of them applied
 -- until the panel closes. That is the whole reason it is a panel rather
 -- than two prompts one after the other. Asked in sequence, choosing a
 -- base and then thinking better of the subtree has already re-pointed
@@ -34,14 +35,16 @@ local M = {}
 
 local panel = {}
 
---- The two entries, in the order they are read: what against, then how
---- much. A subtree with no base is not a review of anything.
+--- The entries, in the order they are read: what against, from where
+--- on it, then how much. A subtree with no base is not a review of
+--- anything.
 local ROWS = {
   { key = "base", label = "base" },
+  { key = "fork", label = "from" },
   { key = "dir", label = "subtree" },
 }
 
---- The keys, written out. A panel with two rows and no verbs on it is a
+--- The keys, written out. A panel with three rows and no verbs on it is a
 --- panel nobody presses anything in.
 local HINT = "   <CR> change · <C-s> save · q discard"
 
@@ -54,6 +57,10 @@ local function value_of(key)
   if key == "base" then
     local name = panel.pending and panel.pending.base
     return (name and name ~= "") and name or "(none yet)"
+  end
+  if key == "fork" then
+    return (panel.pending and panel.pending.fork)
+      and "the fork point (merge-base)" or "its tip"
   end
   local dir = panel.pending and panel.pending.dir or ""
   return dir ~= "" and (dir .. "/") or "(the whole repository)"
@@ -93,8 +100,7 @@ local function draw()
 end
 
 --- Puts the cursor on the entry `by` rows along, and stops at the ends.
---- Two rows do not wrap: there is nowhere to wrap to that is not the
---- other one, and a cursor that jumps from the last back to the first
+--- No wrapping: a cursor that jumps from the last row back to the first
 --- reads as having moved somewhere new.
 local function move(by)
   if not (panel.win and vim.api.nvim_win_is_valid(panel.win)) then
@@ -145,7 +151,13 @@ local function edit()
   if not row or not panel.root then
     return
   end
-  if row.key == "base" then
+  if row.key == "fork" then
+    -- Two answers, so <CR> is the other one: a picker of two rows is a
+    -- window opened to say what one press already could.
+    panel.pending.fork = not panel.pending.fork
+    draw()
+    move(0)
+  elseif row.key == "base" then
     base.ask(panel.root, nil, function(name)
       if name then
         panel.pending.base = name
@@ -171,7 +183,7 @@ end
 
 --- Closes, and this time the answers count.
 ---
---- Both at once, and only the ones that moved: `set` and `set_dir` write
+--- All at once, and only the ones that moved: `set` and `set_dir` write
 --- to the store and re-point what is on screen, and saying "the base is
 --- still main" is not a thing anybody asked for.
 local function save()
@@ -186,6 +198,10 @@ local function save()
     base.set(root, pending.base)
     moved = true
   end
+  if pending.fork ~= opened.fork then
+    base.set_fork(root, pending.fork)
+    moved = true
+  end
   if pending.dir ~= opened.dir then
     base.set_dir(root, pending.dir)
     moved = true
@@ -193,7 +209,8 @@ local function save()
   if not moved then
     return
   end
-  notify.info((pending.base or "?") .. " · "
+  notify.info((pending.base or "?")
+    .. (pending.fork and " (fork point)" or "") .. " · "
     .. (pending.dir ~= "" and (pending.dir .. "/") or "the whole repository"))
   if on_save then
     on_save(root)
@@ -236,8 +253,8 @@ function M.open(opts)
       panel.on_save = opts.on_save
       -- What was in force when it opened, so `save` can tell an answer
       -- from an answer that did not change.
-      panel.opened = { base = name or "", dir = base.dir(root) }
-      panel.pending = { base = panel.opened.base, dir = panel.opened.dir }
+      panel.opened = { base = name or "", dir = base.dir(root), fork = base.fork(root) }
+      panel.pending = vim.deepcopy(panel.opened)
       panel.ns = panel.ns or vim.api.nvim_create_namespace("uatis_scope")
       panel.buf = vim.api.nvim_create_buf(false, true)
       vim.bo[panel.buf].bufhidden = "wipe"

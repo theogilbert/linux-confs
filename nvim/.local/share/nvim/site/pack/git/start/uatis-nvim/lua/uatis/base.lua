@@ -10,12 +10,14 @@
 -- and then forget -- and worth defaulting well enough that most of the
 -- time it never has to be said at all.
 --
--- The comparison is against the FORK POINT, `merge-base(base, HEAD)`, not
--- the base branch's tip. The same reason a forge shows a three-dot diff:
--- once the base branch moves on past where you branched off, its own
--- commits would otherwise appear in your diff as changes you have to
--- account for, reversed. What "since I branched" means does not change
--- because someone else pushed to main.
+-- The comparison is against the base's TIP by default: two branches
+-- compared from either end are then one diff seen from its two sides,
+-- which is what "compare a with b" is read as. Per repository it can be
+-- the FORK POINT instead, `merge-base(base, HEAD)` -- the forge's
+-- three-dot diff -- where commits landing on the base after you branched
+-- off would otherwise appear in the review as changes to account for,
+-- reversed. `config.base.fork_point` is the default; `<leader>gp`
+-- chooses per repository (`set_fork`).
 
 local config = require("uatis.config")
 local git = require("uatis.git")
@@ -26,6 +28,7 @@ local M = {}
 
 local chosen = {}   -- root -> name the user picked, this session
 local scoped = {}   -- root -> subtree the user picked, this session ("" = all)
+local forked = {}   -- root -> measure from the fork point, this session
 local detected = {} -- root -> name worked out for the repository
 local kept = nil    -- root -> what was picked in an earlier session, from disk
 local checked = {}  -- root -> the kept name has been verified to still exist
@@ -95,9 +98,10 @@ local function write_store(root, fields)
   -- to say "absent" in a value, and a base branch that has since been
   -- deleted must not be left behind for the next session to find. `""`
   -- goes the same way, since the whole repository is what no subtree
-  -- means and is not worth a line in the file.
+  -- means and is not worth a line in the file. `fork` is the exception:
+  -- a boolean whose `false` is an answer, not an absence.
   for k, v in pairs(entry) do
-    if v == false or v == "" then
+    if k ~= "fork" and (v == false or v == "") then
       entry[k] = nil
     end
   end
@@ -172,8 +176,28 @@ end
 --- the way a test asks "and what would a new session do?".
 function M.forget(root)
   chosen[root], detected[root], checked[root] = nil, nil, nil
-  scoped[root] = nil
+  scoped[root], forked[root] = nil, nil
   kept = nil
+end
+
+--- Whether `root`'s reviews measure from the fork point (true) or from
+--- the base's tip (false). What was chosen, else what was kept, else
+--- `config.base.fork_point`.
+function M.fork(root)
+  if forked[root] ~= nil then
+    return forked[root]
+  end
+  local kept_fork = kept_entry(root).fork
+  if kept_fork ~= nil then
+    return kept_fork
+  end
+  return config.base.fork_point == true
+end
+
+--- Chooses tip or fork point for `root`, and remembers it for next time.
+function M.set_fork(root, on)
+  forked[root] = on and true or false
+  write_store(root, { fork = forked[root] })
 end
 
 -- ------------------------------------------------------------------
@@ -301,13 +325,26 @@ end
 ---
 --- Shaped to be handed straight to `inline.open` as its resolver: the
 --- label the winbar shows is the branch name, while the revision fetched
---- is the fork point, and those are two different strings.
+--- is its tip or the fork point (`M.fork`) -- a sha either way, so a
+--- review stays pinned to it until `recheck` asks again.
 function M.resolve(root, cb)
   M.get(root, function(name)
     if not name then
       notify.error(
         "no base branch — set one with require('uatis').set_base_branch()")
       cb(nil)
+      return
+    end
+    if not M.fork(root) then
+      -- `^{commit}`: a tag names its tag object, and that has no tree.
+      git.rev_parse(root, name .. "^{commit}", function(sha)
+        if not sha then
+          notify.error("unknown revision '" .. name .. "'")
+          cb(nil)
+          return
+        end
+        cb(name, sha)
+      end)
       return
     end
     git.merge_base(root, name, "HEAD", function(sha)

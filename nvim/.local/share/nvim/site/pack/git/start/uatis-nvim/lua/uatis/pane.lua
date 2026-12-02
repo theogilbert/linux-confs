@@ -867,7 +867,6 @@ function M.commit_float(commit, text, opts)
       width = width,
       max_height = height,
       paint = paint,
-      events = { "CursorMoved", "CursorMovedI", "BufLeave", "WinScrolled", "InsertEnter" },
     }))
   end
   local buf = vim.api.nvim_create_buf(false, true)
@@ -875,20 +874,12 @@ function M.commit_float(commit, text, opts)
   paint(buf)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].modifiable = false
-  local place = {
-    relative = "editor",
-    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
-    col = math.max(0, math.floor((vim.o.columns - width) / 2)),
-  }
-  local win = vim.api.nvim_open_win(buf, true, vim.tbl_extend("force", place, {
+  local win = require("common.float").open(buf, {
     width = width,
     height = height,
-    style = "minimal",
-    border = "rounded",
     title = opts.title or " commit message ",
-    title_pos = "center",
-  }))
-  vim.wo[win].wrap = true
+    wo = { wrap = true },
+  })
   local function close()
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
@@ -2121,7 +2112,10 @@ local function follow(pane, bufnr, win, force)
   if not (config.pane.follow or force) then
     return false
   end
-  if view_mod.get(bufnr) or conflict_mod.get(bufnr) or not view_mod.can_open(bufnr) then
+  -- A buffer two selections are being compared in is that comparison's
+  -- until it ends (`region.lua`), and is handed back then.
+  if view_mod.get(bufnr) or conflict_mod.get(bufnr) or not view_mod.can_open(bufnr)
+    or require("uatis.region").get(bufnr) then
     return false
   end
   -- Never into the pane's own window: `:e` from inside the list would put
@@ -2189,6 +2183,15 @@ follow_visible = function(pane)
   end
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(pane.tab)) do
     follow(pane, vim.api.nvim_win_get_buf(win), win)
+  end
+end
+
+--- Annotates whatever this tab's review would have annotated and does
+--- not: for a buffer something else had and has just let go of.
+function M.refollow()
+  local pane = M.get()
+  if pane then
+    follow_visible(pane)
   end
 end
 

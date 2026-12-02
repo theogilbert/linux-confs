@@ -2279,6 +2279,27 @@ local function struct_compute(old_text, new_text, opts, cb)
       result = { hunks = {}, spans = {}, dropped = differ and 1 or 0,
         engine = "difftastic", precise = true,
         prose = textual(data.language), fallback = M.fallback_of(data.language) }
+      -- ...with no alignment either, which the indentation marks are read
+      -- off. Where every row is its partner moved sideways, the rows pair
+      -- one for one and that can be said without difftastic: a block
+      -- reindented whole, which is all two selections at different depths
+      -- are (`opts.indent_anywhere` in overlay.lua). A reformat that
+      -- joined or split a row pairs nothing by position, and gets none.
+      if differ then
+        local was = vim.split(old_text, "\n", { plain = true })
+        local now = vim.split(new_text, "\n", { plain = true })
+        if #was == #now then
+          local pairs_of = {}
+          for i = 1, #now do
+            if was[i]:gsub("^%s+", "") ~= now[i]:gsub("^%s+", "") then
+              pairs_of = nil
+              break
+            end
+            pairs_of[i] = i
+          end
+          result.pairs = pairs_of
+        end
+      end
     else
       local hunks, spans, pairs_of, anchor_of = from_json(data,
         vim.split(old_text, "\n", { plain = true }),

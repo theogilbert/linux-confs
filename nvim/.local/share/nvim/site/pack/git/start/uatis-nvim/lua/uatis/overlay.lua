@@ -482,6 +482,13 @@ function M.setup_highlights()
   local comment_fg = vim.api.nvim_get_hl(0, { name = "Comment", link = false }).fg
   vim.api.nvim_set_hl(0, "UatisMarker", { fg = comment_fg, bg = base_bg })
   vim.api.nvim_set_hl(0, "UatisStatusU", { link = "DiffText" })
+  -- A region held as A while B is chosen, and A once it is being
+  -- compared: the selection's own colour while it waits, since it is
+  -- still a selection, and the conflict base's grey after, beside a B
+  -- that carries the marks. Background only, over real code.
+  local visual_bg = vim.api.nvim_get_hl(0, { name = "Visual", link = false }).bg
+  vim.api.nvim_set_hl(0, "UatisRegionPending", visual_bg and { bg = visual_bg } or { link = "UatisBase" })
+  vim.api.nvim_set_hl(0, "UatisRegionA", { link = "UatisBase" })
 end
 
 function M.clear(bufnr)
@@ -1548,7 +1555,21 @@ function M.render(bufnr, win, result, old_lines, opts)
     return {}
   end
 
-  local line_count = vim.api.nvim_buf_line_count(bufnr)
+  -- A region of the buffer rather than the whole of it, where a caller
+  -- compares two selections (`region.lua`): every row below counts from
+  -- the region's first line, as the texts handed to the backend did, and
+  -- is moved onto the buffer only where a mark is placed or a line read.
+  local base = opts.first_row or 0
+  local line_count = opts.rows or (vim.api.nvim_buf_line_count(bufnr) - base)
+  local function mark(row, col, o)
+    return vim.api.nvim_buf_set_extmark(bufnr, M.ns, base + row, col, o)
+  end
+  local function line_at(row)
+    return vim.api.nvim_buf_get_lines(bufnr, base + row, base + row + 1, false)[1] or ""
+  end
+  local function paint(row, hl, over, text, count, over_hl)
+    paint_row(bufnr, M.ns, base + row, hl, over, text, base + count, over_hl)
+  end
   -- A definition that moved is drawn from the answer `moves.lua` made of
   -- it: the old copy taken out, the new one an edit of its old self.
   result = result.drawn or result
@@ -1557,7 +1578,7 @@ function M.render(bufnr, win, result, old_lines, opts)
   -- padded to the width the gutter has.
   for _, mv in ipairs(result.moves or {}) do
     for row = mv.new and mv.new.first or 1, mv.new and math.min(mv.new.last, line_count) or 0 do
-      vim.api.nvim_buf_set_extmark(bufnr, M.ns, row - 1, 0, {
+      mark(row - 1, 0, {
         sign_text = config.marker.move,
         sign_hl_group = "UatisMove",
         priority = 100,
@@ -1565,7 +1586,7 @@ function M.render(bufnr, win, result, old_lines, opts)
     end
   end
   result = quiet_unchanged(result, old_lines, function(row)
-    return vim.api.nvim_buf_get_lines(bufnr, row - 1, row, false)[1] or ""
+    return line_at(row - 1)
   end)
   local offset = text_offset(win)
   local marker = config.marker.delete
@@ -1588,7 +1609,7 @@ function M.render(bufnr, win, result, old_lines, opts)
   local collapsed = {}
   for idx, hunk in ipairs(result.hunks or {}) do
     local first, last = collapsed_span(result, hunk, old_lines, function(row)
-      return vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ""
+      return line_at(row)
     end)
     if first then
       collapsed[idx] = { first = first, last = last }
@@ -1760,7 +1781,7 @@ function M.render(bufnr, win, result, old_lines, opts)
   local rowwise = {}
 
   local function line_text(row)
-    return vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ""
+    return line_at(row)
   end
 
   -- Which hunk each new-side row belongs to. A row inside a hunk is a row
@@ -2251,7 +2272,7 @@ function M.render(bufnr, win, result, old_lines, opts)
               local s = math.min(span.col_start, #text)
               local e = math.min(span.col_end, #text)
               if e > s then
-                vim.api.nvim_buf_set_extmark(bufnr, M.ns, row, s, {
+                mark(row, s, {
                   end_col = e,
                   hl_group = span_hl,
                   priority = 100,
@@ -2268,7 +2289,7 @@ function M.render(bufnr, win, result, old_lines, opts)
             token_marked[row] = true
             bare[row] = true
           else
-            vim.api.nvim_buf_set_extmark(bufnr, M.ns, row, 0, {
+            mark(row, 0, {
               line_hl_group = hl,
               priority = 100,
             })
@@ -2312,7 +2333,7 @@ function M.render(bufnr, win, result, old_lines, opts)
             end
             if line_marked[row - 1] and line_marked[last_blank + 1] then
               for at = row, last_blank do
-                vim.api.nvim_buf_set_extmark(bufnr, M.ns, at, 0, {
+                mark(at, 0, {
                   line_hl_group = hl,
                   priority = 100,
                 })
@@ -2623,7 +2644,7 @@ function M.render(bufnr, win, result, old_lines, opts)
         -- diff.lua for why nothing else says it.
         local d = diff.indent_delta(old_lines[old_row], line_text(at - 1))
         if d and d.gained and at - 1 < line_count then
-          vim.api.nvim_buf_set_extmark(bufnr, M.ns, at - 1, d.gained[1], {
+          mark(at - 1, d.gained[1], {
             end_col = d.gained[2],
             hl_group = "UatisAdd",
             priority = 100,
@@ -3181,7 +3202,7 @@ function M.render(bufnr, win, result, old_lines, opts)
   -- band is the whole of what it has to say.
   for row, band in pairs(prose_band) do
     if not marks[row] then
-      paint_row(bufnr, M.ns, row, band, {}, line_text(row), line_count)
+      paint(row, band, {}, line_text(row), line_count)
     end
   end
 
@@ -3199,7 +3220,7 @@ function M.render(bufnr, win, result, old_lines, opts)
     end
     if not p.narrowed then
       if band then
-        paint_row(bufnr, M.ns, row, band, {}, text, line_count)
+        paint(row, band, {}, text, line_count)
       end
     elseif p.full and band then
       -- The atom is the whole row, so the ROW is what steps back --
@@ -3207,12 +3228,12 @@ function M.render(bufnr, win, result, old_lines, opts)
       -- Stepping back only the words would leave those at full strength
       -- around a sentence that is quieter than they are, which reads as
       -- a line striped rather than as a line to skim.
-      paint_row(bufnr, M.ns, row, "UatisAddDim", p.fine, text, line_count, band)
+      paint(row, "UatisAddDim", p.fine, text, line_count, band)
     elseif band then
       -- An atom sharing its line with code steps back inside its own
       -- columns: the code beside it is a change of its own and has
       -- nothing to do with what the sentence gained.
-      paint_row(bufnr, M.ns, row, band, p.quiet, text, line_count, "UatisAddDim")
+      paint(row, band, p.quiet, text, line_count, "UatisAddDim")
     else
       -- ...and where the row was drawn token by token, the tints are
       -- already there and only the stepping back is left to do.
@@ -3220,7 +3241,7 @@ function M.render(bufnr, win, result, old_lines, opts)
         local s = math.min(r.col_start, #text)
         local e = math.min(r.col_end, #text)
         if e > s then
-          vim.api.nvim_buf_set_extmark(bufnr, M.ns, row, s, {
+          mark(row, s, {
             end_col = e,
             hl_group = "UatisAddDim",
             priority = 110,
@@ -3253,7 +3274,7 @@ function M.render(bufnr, win, result, old_lines, opts)
   -- comparison to be the other half of.
   for row in pairs(answered) do
     if bare[row] then
-      vim.api.nvim_buf_set_extmark(bufnr, M.ns, row, 0, {
+      mark(row, 0, {
         line_hl_group = "UatisAddDim",
         priority = 100,
       })
@@ -3262,7 +3283,7 @@ function M.render(bufnr, win, result, old_lines, opts)
 
   for _, key in ipairs(before_order) do
     local b = before[key]
-    vim.api.nvim_buf_set_extmark(bufnr, M.ns, b.row, 0, {
+    mark(b.row, 0, {
       virt_lines = b.virt,
       virt_lines_above = b.above,
       -- Anchored at column 0, left of the number column, so the marker
@@ -3348,8 +3369,12 @@ function M.render(bufnr, win, result, old_lines, opts)
       while shifted[first - 1] or gap(first - 1) do
         first = first - 1
       end
-      if touching[first - 1] then
-        vim.api.nvim_buf_set_extmark(bufnr, M.ns, new_row - 1, cols.from, {
+      -- Two selections compared (`region.lua`) have no wrapper to look
+      -- for: the reader picked both ends, so a run moved right is the
+      -- answer to the question asked, not a reformat to keep out of the
+      -- way of one.
+      if touching[first - 1] or opts.indent_anywhere then
+        mark(new_row - 1, cols.from, {
           end_col = cols.to,
           hl_group = "UatisAdd",
           priority = 100,
@@ -3368,14 +3393,14 @@ function M.render(bufnr, win, result, old_lines, opts)
   -- below it a row out of step with its partner.
   local function note(row, arrow, text, above)
     if show_old then
-      vim.api.nvim_buf_set_extmark(bufnr, M.ns, row, 0, {
+      mark(row, 0, {
         virt_lines = { { { arrow .. pad, "UatisMove" }, { text, "UatisMove" } } },
         virt_lines_above = above,
         virt_lines_leftcol = true,
         priority = 100,
       })
     else
-      vim.api.nvim_buf_set_extmark(bufnr, M.ns, row, 0, {
+      mark(row, 0, {
         virt_text = { { "  " .. arrow .. " " .. text, "UatisMove" } },
         virt_text_pos = "eol",
         priority = 100,
@@ -3430,7 +3455,7 @@ function M.render(bufnr, win, result, old_lines, opts)
     if last then
       for row = at, last do
         local found = vim.api.nvim_buf_get_extmarks(bufnr, M.ns,
-          { row - 1, 0 }, { row - 1, -1 }, { limit = 1 })
+          { base + row - 1, 0 }, { base + row - 1, -1 }, { limit = 1 })
         if #found > 0 then
           anchors[i] = row
           break

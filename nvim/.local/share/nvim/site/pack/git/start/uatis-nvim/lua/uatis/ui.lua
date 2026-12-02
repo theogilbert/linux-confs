@@ -15,29 +15,7 @@ local M = {}
 --- corrupt everything after it (common.bar).
 M.escape = require("common.bar").escape
 
---- Greedy word wrap. Falls back to a hard break for a single word longer
---- than the whole width.
-function M.wrap(text, width)
-  local out, line = {}, ""
-  for word in tostring(text):gmatch("%S+") do
-    if line == "" then
-      line = word
-    elseif #line + 1 + #word <= width then
-      line = line .. " " .. word
-    else
-      table.insert(out, line)
-      line = word
-    end
-    while #line > width do
-      table.insert(out, line:sub(1, width))
-      line = line:sub(width + 1)
-    end
-  end
-  if line ~= "" then
-    table.insert(out, line)
-  end
-  return #out > 0 and out or { "" }
-end
+M.wrap = require("common.text").wrap
 
 --- The path a row is DRAWN under, which is not always the path it has.
 ---
@@ -53,14 +31,9 @@ end
 
 --- Truncates a path from the left, which keeps the basename -- the part
 --- that identifies the file -- when a narrow pane cannot show all of it.
+--- With no room at all, still `…`: a directory left off says so.
 function M.truncate_path(path, width)
-  if #path <= width then
-    return path
-  end
-  if width <= 1 then
-    return "…"
-  end
-  return "…" .. path:sub(#path - width + 2)
+  return require("common.text").fit(path, math.max(width, 1), { keep = "end" })
 end
 
 --- The line that NAMES a commit -- sha, when, who -- joined with `·`
@@ -333,24 +306,9 @@ local function draw_tree(b, pane, inner, lead)
   return rows, dirs
 end
 
---- `text` cut to `width` display cells from the end, with `…` where it
---- was cut: a subject keeps its first words, which say what it did.
-local function clip(text, width)
-  if vim.fn.strdisplaywidth(text) <= width then
-    return text
-  end
-  if width <= 1 then
-    return "…"
-  end
-  local out = ""
-  for _, ch in ipairs(vim.fn.split(text, "\\zs")) do
-    if vim.fn.strdisplaywidth(out .. ch) > width - 1 then
-      break
-    end
-    out = out .. ch
-  end
-  return out .. "…"
-end
+-- `text` cut to `width` display cells from the end, with `…` where it
+-- was cut: a subject keeps its first words, which say what it did.
+local clip = require("common.text").fit
 
 --- The list of a history: what it is the history of, then one row per
 --- commit, newest at the top -- the order every log is read in, and the
@@ -971,6 +929,53 @@ end
 M.CONFLICT_WINBAR = "%!v:lua.require'uatis.ui'.conflict_winbar_expr()"
 
 -- ------------------------------------------------------------------
+-- Two selections compared
+-- ------------------------------------------------------------------
+
+--- Which two regions, and the counts. No revision: none is involved.
+local function region_winbar_text(r, width)
+  local left = {}
+  local function add(text, hl)
+    table.insert(left, { text = text, hl = hl })
+  end
+  local region = require("uatis.region")
+  local st = region.state(r)
+  add(region.name_of(r.bufnr, r.first, r.last), "UatisHeader")
+  add("← " .. st.a, "UatisHeader")
+  if st.pending then
+    add("comparing…", "UatisMeta")
+  else
+    add(string.format("+%d -%d", st.added, st.removed), "UatisMeta")
+    if st.degraded then
+      add("line · no difftastic", "UatisMeta")
+    elseif st.backend ~= "line" and st.prose then
+      add("structural · no parser", "UatisMeta")
+    else
+      add(st.backend == "line" and "line" or "structural", "UatisMeta")
+    end
+  end
+  local quit = require("uatis.config").keys.region.quit
+  return compose(left, quit and { quit .. " end" } or {}, width)
+end
+
+M.region_winbar_text = region_winbar_text
+
+function M.region_winbar_expr()
+  local win = tonumber(vim.g.statusline_winid)
+  local buf = win and vim.api.nvim_win_is_valid(win)
+    and vim.api.nvim_win_get_buf(win) or nil
+  local r = buf and require("uatis.region").get(buf) or nil
+  if not r then
+    return ""
+  end
+  local width = (win and vim.api.nvim_win_is_valid(win))
+    and vim.api.nvim_win_get_width(win) or vim.o.columns
+  return region_winbar_text(r, width)
+end
+
+M.REGION_WINBAR = "%!v:lua.require'uatis.ui'.region_winbar_expr()"
+
+-- ------------------------------------------------------------------
 -- Old-revision window
 -- ------------------------------------------------------------------
 
@@ -983,6 +988,18 @@ local function old_winbar_text(view, width)
     table.insert(left, { text = text, hl = hl })
   end
 
+  -- Region A beside a comparison of two selections: no revision, only
+  -- where A was taken from.
+  if view.region then
+    add(view.a_name, "UatisHeader")
+    add(string.format("%d removed", view.removed or 0), "UatisMeta")
+    local keys = require("uatis.config").keys
+    local hints = { keys.old.jump .. " jump to B" }
+    if keys.region.quit then
+      table.insert(hints, keys.region.quit .. " end")
+    end
+    return compose(left, hints, width)
+  end
   add(view.old_path or view.relpath, "UatisHeader")
   -- Both halves of the identity: the name the reviewer asked for and the
   -- revision it resolved to. A branch moves, a tag is not a sha, and
@@ -1019,41 +1036,17 @@ end
 
 M.OLD_WINBAR = "%!v:lua.require'uatis.ui'.old_winbar_expr()"
 
---- How long ago `epoch` was, in the one unit that reads naturally.
+--- How long ago `epoch` was, in words: "3 days ago" (common.time).
 function M.ago(epoch)
-  local s = os.time() - epoch
-  if s < 0 then
-    return nil
-  end
-  for _, u in ipairs({ { 365 * 86400, "year" }, { 30 * 86400, "month" }, { 7 * 86400, "week" },
-    { 86400, "day" }, { 3600, "hour" }, { 60, "minute" } }) do
-    if s >= u[1] then
-      local n = math.floor(s / u[1])
-      return ("%d %s%s ago"):format(n, u[2], n == 1 and "" or "s")
-    end
-  end
-  return "just now"
+  return require("common.time").ago(epoch, { long = true })
 end
 
---- How long ago `epoch` was in whole calendar days and the coarser units
---- above them, one letter each as Go writes a duration: `today`, `3d
---- ago`, `2w ago`, `5m ago`, `2y ago` -- a gutter column is paid for in
---- its widest label. Days counted between dates, not 86400s spans, so
---- last night at 23:00 is 1d ago at 08:00 this morning.
+--- How long ago `epoch` was in whole calendar days: `today`, `3d`, `2w`,
+--- `2mo` -- a gutter column is paid for in its widest label. Days
+--- counted between dates, not 86400s spans, so last night at 23:00 is
+--- 1d ago at 08:00 this morning.
 function M.days_ago(epoch)
-  local function noon(t)
-    local d = os.date("*t", t)
-    return os.time({ year = d.year, month = d.month, day = d.day, hour = 12 })
-  end
-  local days = math.floor((noon(os.time()) - noon(epoch)) / 86400 + 0.5)
-  if days <= 0 then
-    return "today"
-  end
-  for _, u in ipairs({ { 365, "y" }, { 30, "m" }, { 7, "w" }, { 1, "d" } }) do
-    if days >= u[1] then
-      return ("%d%s ago"):format(math.floor(days / u[1]), u[2])
-    end
-  end
+  return require("common.time").ago(epoch, { days = true })
 end
 
 return M

@@ -279,33 +279,6 @@ local function render(view)
         -- order, which a side-by-side layout cannot be.
         local shown = result.drawn or result
         view.del_hunks = shown.hunks or {}
-        local dels = {}
-        for _, span in ipairs(shown.spans or {}) do
-          if span.kind == "delete" then
-            dels[span.line] = dels[span.line] or {}
-            table.insert(dels[span.line], span)
-          end
-        end
-        view.del_spans = result.precise and dels or nil
-        -- ...minus the rows of a changed node that did not themselves
-        -- change. The new side stops marking those (`quiet_unchanged` in
-        -- `overlay.lua`), and this window is the same edit seen in the
-        -- other layout: a docstring with one line reworded cannot come
-        -- back solid red here beside a new side that marks the one row.
-        --
-        -- Dropped HERE rather than out of `result.spans`, because over
-        -- there they are not paint: they are what says a row was removed
-        -- at all, and the before-image picks the rows it draws out of
-        -- them.
-        if view.del_spans then
-          local was = vim.split(old_text, "\n", { plain = true })
-          for new_row, old_row in pairs(shown.pairs or {}) do
-            local now = vim.api.nvim_buf_get_lines(view.bufnr, new_row - 1, new_row, false)[1]
-            if now ~= nil and was[old_row] == now then
-              view.del_spans[old_row] = nil
-            end
-          end
-        end
         -- ...and the same question asked of the old side, which the old
         -- window draws: `render` is where the two blocks are compared, so
         -- it is where the answer is.
@@ -329,25 +302,10 @@ local function render(view)
           -- Side by side, the old revision is a window of its own: drawing
           -- it here too would say everything twice.
           { before = view.layout ~= "side" })
-        -- ...including the rows whose old side the render MEASURED rather
-        -- than read off the backend, where the backend had paired them
-        -- with a line they were never the old version of and reported the
-        -- whole row as gone. The old window draws from `del_spans`, so it
-        -- is told here too: one edit cannot be two answers because it is
-        -- being looked at in two layouts. Written into this render's own
-        -- table and never into the result, which is cached.
-        if view.del_spans then
-          for line, spans in pairs(refit or {}) do
-            if #spans > 0 then
-              view.del_spans[line] = spans
-            end
-          end
-          -- ...and the rows it compared line against line, which the
-          -- before-image takes ahead of both (`rowwise` in `render`).
-          for line, spans in pairs(rowwise or {}) do
-            view.del_spans[line] = spans
-          end
-        end
+        view.del_spans = oldside.deletions(result, vim.split(old_text, "\n", { plain = true }),
+          function(row)
+            return vim.api.nvim_buf_get_lines(view.bufnr, row - 1, row, false)[1]
+          end, refit, rowwise)
         oldside.refresh(view)
         -- Counted so a test can wait for a redraw to have happened rather
         -- than for a wall-clock guess, the same way the review's panes do.

@@ -890,15 +890,13 @@ local function details(b)
     end
     width = math.min(math.max(width + 2, 40), math.max(vim.o.columns - 8, 20))
     -- A hover (common.hover): gone when the cursor moves in the file, and
-    -- the key again goes into it. Not `BufLeave`: going INTO the float
-    -- leaves the buffer too.
+    -- the key again goes into it.
     b.hover = b.hover or require("common.hover").new()
     b.hover:open(lines, {
       buf = b.bufnr,
       title = " blame ",
       width = width,
       max_height = math.max(vim.o.lines - 6, 5),
-      events = { "CursorMoved", "CursorMovedI", "InsertEnter", "BufHidden" },
       paint = function(buf)
         for at, hl in pairs(marks) do
           vim.api.nvim_buf_set_extmark(buf, M.ns, at - 1, 0, {

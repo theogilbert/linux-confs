@@ -71,6 +71,8 @@ function M.facts(dir)
   out.base = name
   if name then
     out.fork_point = git(out.root, { "merge-base", name, "HEAD" })
+    out.tip = git(out.root, { "rev-parse", "--verify", "--quiet", name .. "^{commit}" })
+    out.fork = base.fork(out.root)
     out.head_sha = git(out.root, { "rev-parse", "HEAD" })
   end
   -- The settings that rewrite `git diff` into something no unified-diff
@@ -196,6 +198,14 @@ function M.report(f)
       })
     else
       vim.health.ok(line)
+    end
+  end
+  if f.base and f.tip then
+    if f.fork then
+      vim.health.ok("reviews measure from the fork point")
+    else
+      vim.health.ok(("reviews measure from the tip of %s, %s"):format(
+        f.base, f.tip:sub(1, 8)))
     end
   end
 

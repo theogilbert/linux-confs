@@ -56,6 +56,17 @@ end, {
   desc = "uatis: name who last wrote each line of this buffer, or stop",
 })
 
+vim.api.nvim_create_user_command("UatisRegion", function(opts)
+  require("uatis").region({ line1 = opts.line1, line2 = opts.line2, arg = opts.fargs[1] })
+end, {
+  nargs = "?",
+  range = true,
+  complete = function()
+    return { "cancel" }
+  end,
+  desc = "uatis: compare the lines in range against the region chosen first, or choose it",
+})
+
 vim.api.nvim_create_user_command("UatisColors", function()
   require("uatis").colors()
 end, {

@@ -18,11 +18,12 @@ CONTENTS                                                      *uatis-contents*
    10. How a change is drawn ................ |uatis-marks|
    11. Commit by commit ..................... |uatis-commits|
    12. Conflicts ........................... |uatis-conflicts|
-   13. Colours ............................. |uatis-colours|
-   14. Configuration ....................... |uatis-config|
-   15. Statusline .......................... |uatis-statusline|
-   16. Health .............................. |uatis-health|
-   17. Troubleshooting ..................... |uatis-troubleshooting|
+   13. Two selections ...................... |uatis-region|
+   14. Colours ............................. |uatis-colours|
+   15. Configuration ....................... |uatis-config|
+   16. Statusline .......................... |uatis-statusline|
+   17. Health .............................. |uatis-health|
+   18. Troubleshooting ..................... |uatis-troubleshooting|
 
 ==============================================================================
 1. INTRODUCTION                                           *uatis-introduction*
@@ -68,7 +69,7 @@ Then, in a file inside a git repository: >
     ]c  [c              move between changes in this file
     ]f  [f              move between changed files
     <leader>go          the old side in a window of its own
-    <leader>gp          what am I reviewing: base branch and subtree
+    <leader>gp          what am I reviewing: base, tip or fork point, subtree
 <
 The review is a mode over the whole branch, not a decoration on one buffer.
 While it is running, every file the branch changed is annotated as you arrive
@@ -93,11 +94,12 @@ conventional names in `base.fallbacks` (see |uatis-config|). On almost every
 repository you never have to set it. `<leader>gp` sets it when you do.
 
                                                              *uatis-forkpoint*
-The comparison is always against the FORK POINT -- `merge-base(base, HEAD)`,
-three-dot semantics -- and never against the base branch's tip. Once the base
-branch moves on past where you branched off, its own commits would otherwise
-appear in your diff as changes you have to account for, reversed. What "since
-I branched" means does not change because someone else pushed to main.
+By default the comparison is against the base's TIP, so reviewing `a` against
+`b` and `b` against `a` show one diff from its two sides. The `from` row of
+`<leader>gp` switches a repository to the FORK POINT instead --
+`merge-base(base, HEAD)`, three-dot semantics -- where commits the base gained
+after you branched off are left out rather than shown as changes of yours,
+reversed. `base.fork_point = true` makes that the default (|uatis-config|).
 
                                                                *uatis-subtree*
 The SUBTREE is how much of the tree the review is about, and it is the other
@@ -106,10 +108,10 @@ monorepo is not one review; naming a directory makes it one. The list then
 counts only what is under it, the review only follows you into files under it,
 and every path is drawn relative to it.
 
-Both are chosen in one panel, `<leader>gp`: `<CR>` on a row asks that row's
-question, `<C-s>` applies both answers at once, `q` or `<Esc>` closes it
-with nothing changed. Both are remembered per repository between sessions
-(`base.remember`).
+All three are chosen in one panel, `<leader>gp`: `<CR>` on a row asks that
+row's question (on `from`, it switches between tip and fork point), `<C-s>`
+applies the answers at once, `q` or `<Esc>` closes it with nothing changed.
+They are remembered per repository between sessions (`base.remember`).
 
 ==============================================================================
 5. COMMANDS                                                   *uatis-commands*
@@ -160,6 +162,12 @@ with nothing changed. Both are remembered per repository between sessions
 :UatisConflicts         Start, or end, a review of the files a merge, rebase
                         or cherry-pick stopped on. See |uatis-conflicts|.
 
+                                                                *:UatisRegion*
+:[range]UatisRegion     Take the lines in [range] as region A, or, with A
+                        already taken, as region B, and draw B against A.
+:UatisRegion cancel     End the comparison in the current buffer, or drop
+                        the A waiting for B. See |uatis-region|.
+
                                                                 *:UatisColors*
 :UatisColors            A float that turns every number in `highlight`, with
                         everything already on screen following. See
@@ -178,7 +186,7 @@ Set once, wherever you are, for the things you do before there is anything to
 press a buffer-local key in. >
 
     <leader>gu      start or end a review of the branch
-    <leader>gp      what am I reviewing: base and subtree, in one panel
+    <leader>gp      what am I reviewing: base, from where, subtree
     <leader>gA      one commit against its parent, in a tab of its own
     <leader>gS      everything since a revision you pick
     <leader>gL      every commit that touched this file; in Visual mode,
@@ -190,6 +198,9 @@ press a buffer-local key in. >
                     |uatis-blame|
     <leader>gf      pick a file of the review in this tab by name
                     |uatis-pick|
+    <leader>gy      in Visual mode, take the lines as region A, or compare
+                    them as B; in Normal mode, end the comparison or drop
+                    A |uatis-region|
 <
 IN A REVIEWED FILE                                       *uatis-mappings-view*
 >
@@ -302,7 +313,7 @@ without it the rows go to |vim.ui.select| as plain text.
                                                           *uatis-list-sources*
 It counts three things, and the last wins where they disagree:
 
-    1. `git diff <fork point>` -- what git can see, commits and working tree
+    1. `git diff <base revision>` -- what git can see, commits and working tree
        together, so a change that is staged, or saved and not committed, is
        part of what the branch has done.
     2. `git ls-files --others --exclude-standard` -- files git has never been
@@ -342,7 +353,7 @@ was pressed.
 
 A mark is on the chunk's CONTENT, not its position, and is kept between
 sessions per repository (`pane.remember_read`). So a commit landing on the
-branch resets the chunks it touched and none of the others; the fork point
+branch resets the chunks it touched and none of the others; the base revision
 moving resets a chunk only where its own lines moved with it; a chunk edited
 after it was read stops being read when the edit is written, and is read
 again when it is undone and written. A change read in the branch is read in
@@ -380,9 +391,9 @@ file, so a file not yet opened this session is measured on every chunk.
                                                             *uatis-list-moves*
 git can move while Neovim is not looking. The list re-reads on `BufWritePost`
 and on `BufReadPost` of a file it already knew; on `FocusGained`, `TermLeave`
-and `TermClose` it goes further and re-resolves the fork point first, since a
-branch switch, a rebase or a pull on the base branch moves the fork point
-itself. Views pinned with `:Uatis <rev>` keep their revision.
+and `TermClose` it goes further and re-resolves the base revision first,
+since a branch switch, a rebase or a pull on the base branch moves its tip or
+the fork point. Views pinned with `:Uatis <rev>` keep their revision.
 
 ==============================================================================
 8. LAYOUTS                                                     *uatis-layouts*
@@ -831,7 +842,50 @@ The keys go when the review ends, and a group with nothing under it is
 not shown, so there is nothing to undo.
 
 ==============================================================================
-13. COLOURS                                                    *uatis-colours*
+13. TWO SELECTIONS                                              *uatis-region*
+
+|:UatisRegion| compares two runs of lines, anywhere: two functions in one
+file, a block and its copy in another buffer, before and after you pasted
+something. Nothing about git is involved.
+
+`<leader>gy` over a Visual selection does the same as the command; in
+Normal mode it is `:UatisRegion cancel`. Choose A, then B. While A waits
+it is banded in your selection colour with `A · select B` at the end of its
+first line; once B is compared against it, the band turns grey and says
+`A`. Chose the wrong lines for A? `<leader>gy` in Normal mode drops it, and
+you choose again.
+
+The first selection is held as A. The second, B, is drawn against it the
+way a reviewed file is drawn against its revision: marks on B's own rows,
+in its own buffer, and A's lines as before-images above them. Nothing
+outside B is marked. It opens in a tab of its own, on B, the way one
+commit on show does (|:UatisShow|), and ending it closes that tab. Both
+are read when the comparison is made: an edit inside B ends it, since the
+marks would describe lines no longer there, while an edit above it only
+moves it.
+
+B is still your buffer, and marks belong to a buffer, so they also show
+in the tab you started from while the comparison lasts. A review
+annotating the same buffer is set aside for that time and takes the
+buffer back when the comparison ends.
+
+`]c` and `[c` step between the changes inside B, `<leader>gm` switches
+backend and `<leader>go` puts A in a window of its own to the left, as in
+a reviewed file. That window is laid out against B row for row and
+follows the cursor while it is inside B; outside B it stays where it was.
+`<CR>` in it goes to the row opposite, and `<leader>go` closes it.
+
+`q`, in B's buffer or in A's window, ends the comparison and closes its
+tab, as `q` closes the tab of a commit on show; so does closing the tab.
+`q` is lent to B's buffer only while the comparison lasts, so it starts
+no macro there until it ends; `keys.region.quit = false` leaves it alone.
+
+A block that sits deeper in B than in A has the columns it gained marked,
+and nothing else on its rows, as a wrapped block is (|uatis-marks-indent|)
+-- but with or without a change above it, since you chose both ends.
+
+==============================================================================
+14. COLOURS                                                    *uatis-colours*
 
 Every group is derived from your own colourscheme's `DiffAdd` and `DiffDelete`
 at load: their hue is kept, their saturation floored or capped, and their
@@ -875,6 +929,9 @@ preserve.
     UatisTheirsMark     ...and the words it changed
     UatisBase           the base between them, where the markers carry one
     UatisMarker         the marker rows
+    UatisRegionPending  region A while it waits for B (|uatis-region|),
+                        from Visual's background
+    UatisRegionA        region A once B is compared against it
     UatisBlame          the quiet rows of the blame float |uatis-blame|
     UatisBlame1..N      a commit's label and bracket, one per distinct colour
                         your scheme gives Function, String, Type, ...
@@ -897,7 +954,7 @@ the way to settle them is to look at them over your own code with a review
 running.
 
 ==============================================================================
-14. CONFIGURATION                                               *uatis-config*
+15. CONFIGURATION                                               *uatis-config*
 
 `setup()` is optional. Pass only what you want to change; it is folded into
 the defaults. Lists are replaced whole rather than merged by index, and an
@@ -917,6 +974,7 @@ comment on each saying what it controls. The commonly-changed ones: >lua
         offer = { "HEAD", { "main", "origin/main" },
                   { "develop", "origin/develop" } },
         remember = true,      -- keep the base and subtree between sessions
+        fork_point = false,   -- measure from merge-base(base, HEAD), not tip
       },
       pane = {
         auto_open = true,     -- show the list when a review starts
@@ -961,6 +1019,7 @@ comment on each saying what it controls. The commonly-changed ones: >lua
           at = "<leader>gw",
           conflicts = "<leader>gx",
           blame = "<leader>gi",
+          region = "<leader>gy",
           pick_file = "<leader>gf",
         },
         view = { layout = "<leader>go", diff_mode = "<leader>gm" },
@@ -986,8 +1045,25 @@ The functions behind the mappings, for binding yourself: >lua
     require("uatis").blame()
     require("uatis").colors()
 <
+                                                           *uatis.compare()*
+`require("uatis").compare(bufnr, old_lines, [opts])` compares a buffer
+against any text, as |:UatisRegion| compares two selections, for a plugin
+that has an old and a new version of something to show: `]c`, `[c`,
+`<leader>go`, `<leader>gm` and `q` work as in a region comparison, in a
+tab of its own showing `bufnr`. >lua
+
+    local handle = require("uatis").compare(buf, old_lines, {
+      name = "before",       -- what the old side is called
+      first = 1, last = nil, -- the rows of buf compared: all by default
+      live = true,           -- an edit inside them redraws, not ends
+      on_close = function() end, -- once, however it ends
+    })
+    handle.close()
+<
+It returns `{ bufnr, tab, close }`, or nil where it cannot compare (an
+older Neovim, an empty buffer).
 ==============================================================================
-15. STATUSLINE                                              *uatis-statusline*
+16. STATUSLINE                                              *uatis-statusline*
 
 Three functions answer in plain data. Their field names are the only ones
 this plugin promises not to change.
@@ -1016,6 +1092,24 @@ A buffer in a conflict review has no comparison in it, and answers with
     resolved            blocks settled since the file was opened
     conflict            which block the cursor is in, or nil
     root, path          as above
+<
+A buffer two selections are compared in (|uatis-region|) has no revision
+either: >
+
+    mode                "region"
+    region              "active"
+    a, b                where each region is, as "file:first–last"
+    added, removed      B against A
+    backend, layout,
+    pending, degraded   as above
+<
+While a region is held as A and waits for B, any buffer that would answer
+nil answers this instead, since B is often chosen where A is not on
+screen: >
+
+    mode                "region"
+    region              "pending"
+    a                   where A is
 <
                                                               *uatis.review()*
 `require("uatis").review()` -- about the review in this tab, or nil: >
@@ -1070,7 +1164,7 @@ is a job for the config that knows you run both: >lua
 <
 
 ==============================================================================
-16. HEALTH                                                      *uatis-health*
+17. HEALTH                                                      *uatis-health*
 
 `:checkhealth uatis` covers the three external requirements -- Neovim's
 version, git, difftastic -- and then what the current repository says about
@@ -1084,7 +1178,7 @@ print something no unified-diff parser can read, and the symptom is an empty
 file list beside a buffer visibly full of changes.
 
 ==============================================================================
-17. TROUBLESHOOTING                                    *uatis-troubleshooting*
+18. TROUBLESHOOTING                                    *uatis-troubleshooting*
 
 The file list is empty but the file clearly changed ~
     Run `:checkhealth uatis`. Some git configuration rewrites `git diff`
@@ -1099,9 +1193,9 @@ A file I changed is not in the list ~
     is under it. See |uatis-subtree|.
 
 Commits from the base branch appear in my review, reversed ~
-    They should not -- the comparison is against the fork point. If they do,
-    the base is resolving to something unexpected; `:checkhealth uatis` prints
-    what it resolved to. See |uatis-forkpoint|.
+    The review is measured from the base's tip, which has moved on since you
+    branched. Set `from` to the fork point in `<leader>gp`. See
+    |uatis-forkpoint|.
 
 The colours are unreadable against my scheme ~
     `:UatisColors`, with a review on screen behind it. See |uatis-dial|.

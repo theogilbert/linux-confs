@@ -47,6 +47,66 @@ function M.view_for(bufnr)
   return owners[bufnr]
 end
 
+--- What this window marks as removed, row by row of the old side: the
+--- backend's delete spans, where it is token-precise; nil where it is
+--- not, and the window bands whole lines from the hunks instead.
+---
+---   result     the backend's answer, as the render drew it
+---   old_lines  the old side, split
+---   line_at    row -> the new side's text of that row, or nil
+---   refit, rowwise   what `overlay.render` measured, see below
+---
+--- What the old window marks is what the new side draws: where a
+--- definition moved, that is the answer `moves.lua` made, with its old
+--- copy no longer removed.
+function M.deletions(result, old_lines, line_at, refit, rowwise)
+  if not result.precise then
+    return nil
+  end
+  local shown = result.drawn or result
+  local dels = {}
+  for _, span in ipairs(shown.spans or {}) do
+    if span.kind == "delete" then
+      dels[span.line] = dels[span.line] or {}
+      table.insert(dels[span.line], span)
+    end
+  end
+  -- ...minus the rows of a changed node that did not themselves
+  -- change. The new side stops marking those (`quiet_unchanged` in
+  -- `overlay.lua`), and this window is the same edit seen in the
+  -- other layout: a docstring with one line reworded cannot come
+  -- back solid red here beside a new side that marks the one row.
+  --
+  -- Dropped HERE rather than out of `result.spans`, because over
+  -- there they are not paint: they are what says a row was removed
+  -- at all, and the before-image picks the rows it draws out of
+  -- them.
+  for new_row, old_row in pairs(shown.pairs or {}) do
+    local now = line_at(new_row)
+    if now ~= nil and old_lines[old_row] == now then
+      dels[old_row] = nil
+    end
+  end
+  -- ...including the rows whose old side the render MEASURED rather
+  -- than read off the backend, where the backend had paired them
+  -- with a line they were never the old version of and reported the
+  -- whole row as gone. The old window draws from these, so it is told
+  -- too: one edit cannot be two answers because it is being looked at
+  -- in two layouts. Written into a table of its own and never into the
+  -- result, which is cached.
+  for line, spans in pairs(refit or {}) do
+    if #spans > 0 then
+      dels[line] = spans
+    end
+  end
+  -- ...and the rows it compared line against line, which the
+  -- before-image takes ahead of both (`rowwise` in `render`).
+  for line, spans in pairs(rowwise or {}) do
+    dels[line] = spans
+  end
+  return dels
+end
+
 -- ------------------------------------------------------------------
 -- Line correspondence
 -- ------------------------------------------------------------------
@@ -139,14 +199,30 @@ M.map_row = map_row
 --- mapped row, and a mapped row is wanted on every cursor movement --
 --- splitting a file into lines twice per keypress is a cost that grows
 --- with the file while the answer cannot change until the next render.
+--- Two selections compared (`region.lua`) put only part of the buffer on
+--- the new side: `rows` rows from `first_row` (0-based). Everything the
+--- alignment says about the new side counts from there, and is moved
+--- onto the buffer where a cursor is put or a row is read. A view has
+--- neither field and is the whole buffer.
+local function base(view)
+  return view.first_row or 0
+end
+
+local function new_lines_of(view)
+  if not vim.api.nvim_buf_is_valid(view.bufnr) then
+    return {}
+  end
+  local b = base(view)
+  return vim.api.nvim_buf_get_lines(view.bufnr, b, view.rows and (b + view.rows) or -1, false)
+end
+
 local function sides(view)
   local gen = view.renders or 0
   if not (view.side_cache and view.side_cache.gen == gen) then
     view.side_cache = {
       gen = gen,
       old = vim.split(view.old_text or "", "\n", { plain = true }),
-      new = vim.api.nvim_buf_is_valid(view.bufnr)
-        and vim.api.nvim_buf_get_lines(view.bufnr, 0, -1, false) or {},
+      new = new_lines_of(view),
     }
   end
   return view.side_cache.old, view.side_cache.new
@@ -206,7 +282,7 @@ end
 --- to; that is both exact and the same correspondence the marks are drawn
 --- from, so the cursor lands where the rendering says it should. Working
 --- it out from hunk shapes is what to do when nobody has said.
-function M.old_row(view, row)
+local function old_row(view, row)
   local mv = move_of(view, row, nil)
   if mv then
     local line = across(view, mv, row, true)
@@ -226,7 +302,7 @@ function M.old_row(view, row)
   return map_row(view.hunks, row, true, new_lines, old_lines)
 end
 
-function M.new_row(view, row)
+local function new_row(view, row)
   local line = view.old_of_row and view.old_of_row[row] or (not view.align and row) or nil
   local mv = line and move_of(view, nil, line)
   if mv then
@@ -241,8 +317,8 @@ function M.new_row(view, row)
         return view.align[i].new
       end
     end
-    return vim.api.nvim_buf_is_valid(view.bufnr)
-      and vim.api.nvim_buf_line_count(view.bufnr) or 1
+    return view.rows or (vim.api.nvim_buf_is_valid(view.bufnr)
+      and vim.api.nvim_buf_line_count(view.bufnr)) or 1
   end
   -- `anchor` is where the old row is DRAWN -- above its partner, or above
   -- the next new row there is one for -- which is exactly where a reader
@@ -253,6 +329,21 @@ function M.new_row(view, row)
   end
   local old_lines, new_lines = sides(view)
   return map_row(view.hunks, row, false, old_lines, new_lines)
+end
+
+--- `row` of the buffer, as a row of the region where the new side is
+--- one: a row outside it answers for the region's nearest end.
+function M.old_row(view, row)
+  row = row - base(view)
+  if view.rows then
+    row = math.max(1, math.min(row, view.rows))
+  end
+  return old_row(view, row)
+end
+
+--- ...and a row of the buffer, back.
+function M.new_row(view, row)
+  return base(view) + new_row(view, row)
 end
 
 local function clamp(bufnr, row)
@@ -296,8 +387,7 @@ end
 
 function M.alignment(view)
   local old_lines = vim.split(view.old_text or "", "\n", { plain = true })
-  local new_lines = vim.api.nvim_buf_is_valid(view.bufnr)
-    and vim.api.nvim_buf_get_lines(view.bufnr, 0, -1, false) or {}
+  local new_lines = new_lines_of(view)
   local old_count = empty_side(old_lines) and 0 or #old_lines
   local new_count = empty_side(new_lines) and 0 or #new_lines
   local out, o = {}, 1
@@ -425,8 +515,9 @@ end
 --- punched into it would be an edit. The limits above apply, and are why
 --- the alignment is driven from this window rather than the other one:
 --- what cannot be scrolled into on this side is never asked for.
-local function pad(bufnr, win, before, tail)
-  local count = vim.api.nvim_buf_line_count(bufnr)
+local function pad(view, before, tail)
+  local bufnr, win, b = view.bufnr, view.win, base(view)
+  local count = view.rows or vim.api.nvim_buf_line_count(bufnr)
   local width = (win and vim.api.nvim_win_is_valid(win))
     and vim.api.nvim_win_get_width(win) or 40
   -- The character comes from `fillchars` so it matches whatever the
@@ -444,7 +535,7 @@ local function pad(bufnr, win, before, tail)
 
   for row, n in pairs(before) do
     if row >= 1 and row <= count then
-      vim.api.nvim_buf_set_extmark(bufnr, M.ns, row - 1, 0, {
+      vim.api.nvim_buf_set_extmark(bufnr, M.ns, b + row - 1, 0, {
         virt_lines = block(n),
         virt_lines_above = true,
         virt_lines_leftcol = true,
@@ -453,7 +544,7 @@ local function pad(bufnr, win, before, tail)
     end
   end
   if tail > 0 and count > 0 then
-    vim.api.nvim_buf_set_extmark(bufnr, M.ns, count - 1, 0, {
+    vim.api.nvim_buf_set_extmark(bufnr, M.ns, b + count - 1, 0, {
       virt_lines = block(tail),
       virt_lines_leftcol = true,
       priority = 90,
@@ -479,6 +570,9 @@ end
 
 --- What the old buffer is called: which revision of which file it holds.
 local function old_name(view)
+  if view.old_name then
+    return view.old_name
+  end
   return string.format("uatis://%s/%s", view.ref, view.old_path or view.relpath)
 end
 
@@ -673,7 +767,7 @@ function M.refresh(view)
   end
 
   local before, tail = new_fillers(view.align)
-  pad(view.bufnr, view.win, before, tail)
+  pad(view, before, tail)
 
   -- How wide the other window's gutter is, for `number()` to match. Read
   -- here rather than there because it costs a window query and the answer
@@ -738,6 +832,42 @@ function M.is_open(view)
     and old.win ~= nil and vim.api.nvim_win_is_valid(old.win)
 end
 
+--- The old window's keys beside a region comparison: ending it, closing
+--- the window, the way back, and the steps through the changes. No
+--- moves, no commits, no list -- a region has none of them.
+local function region_keymaps(view, buf, map)
+  local k = config.keys.old
+  local region = require("uatis.region")
+  local function back_inline()
+    local win = view.win
+    region.choose_layout(view, "inline")
+    if win and vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_set_current_win(win)
+    end
+  end
+  -- The comparison's own key ends it from here as from B: this window
+  -- is a part of it, not a thing of its own to close.
+  map(config.keys.region.quit, function()
+    local win = view.win
+    region.close(view.bufnr)
+    if win and vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_set_current_win(win)
+    end
+  end, "Uatis - End the region comparison")
+  map(config.keys.view.layout, back_inline, "[G]it - Close [o]ld side window")
+  map(k.jump, function()
+    if not (view.win and vim.api.nvim_win_is_valid(view.win)) then
+      return
+    end
+    local row = vim.api.nvim_win_get_cursor(0)[1]
+    vim.api.nvim_set_current_win(view.win)
+    put_cursor(view.win, view.bufnr, M.new_row(view, row))
+  end, "Uatis - Jump to matching line")
+  local kv = config.keys.view
+  map(kv.hunk_next, function() region.step(view, 1) end, "Uatis - Next change in the region")
+  map(kv.hunk_prev, function() region.step(view, -1) end, "Uatis - Previous change in the region")
+end
+
 local function setup_keymaps(view, buf)
   local k = config.keys.old
   local function map(lhs, rhs, desc)
@@ -746,6 +876,9 @@ local function setup_keymaps(view, buf)
         buffer = buf, nowait = true, silent = true, desc = desc,
       })
     end
+  end
+  if view.region then
+    return region_keymaps(view, buf, map)
   end
   -- Closing this window from inside it is choosing the inline layout,
   -- and is recorded as one so the next file opens the way this one was
@@ -875,7 +1008,7 @@ local function fill(view, text)
   -- Matched on the PATH, not the buffer name: the name is a URL and no
   -- filetype pattern would recognise it, and the point of a real buffer
   -- is that the old code is highlighted like code.
-  vim.bo[buf].filetype = vim.filetype.match({
+  vim.bo[buf].filetype = view.filetype or vim.filetype.match({
     filename = view.old_path or view.relpath,
     contents = lines,
   }) or ""
@@ -923,7 +1056,18 @@ function M.sync(view, row)
   end
 
   local lnum, topline
-  if view.new_at then
+  if view.rows then
+    -- A region: outside it there is nothing opposite, and the old window
+    -- stays where it was. Inside, the two cursors are kept level on the
+    -- screen -- the rows above the region are not in the alignment, so
+    -- there is no top row to put opposite the other.
+    local r = row - base(view)
+    if r < 1 or r > view.rows then
+      return
+    end
+    lnum = M.old_row(view, row)
+    topline = lnum - vim.api.nvim_win_call(view.win, vim.fn.winline) + 1
+  elseif view.new_at then
     -- Both windows now count in the same rows, so the top of one is the
     -- top of the other. `topfill` is how far into a block of blanks this
     -- window has scrolled -- those blanks are alignment rows too, and the
@@ -1015,7 +1159,10 @@ function M.sync_back(view)
   local count = vim.api.nvim_buf_line_count(view.bufnr)
   local lnum = M.new_row(view, there.lnum)
   local topline, topfill = nil, 0
-  if view.align then
+  if view.rows then
+    -- A region, kept level by the cursor as `sync` keeps it.
+    topline = lnum - vim.api.nvim_win_call(view.old.win, vim.fn.winline) + 1
+  elseif view.align then
     for i = there.topline, #view.align do
       if view.align[i].new then
         topline, topfill = view.align[i].new, i - there.topline
@@ -1109,7 +1256,11 @@ function M.open(view, opts)
     -- and asking for it at the top would be a cycle. By the time anyone
     -- can press the key, both halves are loaded.
     local live = vim.api.nvim_buf_is_valid(view.bufnr)
-      and require("uatis.view").get(view.bufnr) == view
+    if view.region then
+      live = live and require("uatis.region").get(view.bufnr) == view
+    else
+      live = live and require("uatis.view").get(view.bufnr) == view
+    end
     if not (live and view.win and vim.api.nvim_win_is_valid(view.win)) then
       return
     end

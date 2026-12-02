@@ -379,6 +379,12 @@ function M.chat(first, last, message)
     message,
     sel and ("chat · " .. sel.label) or ("chat · " .. project),
     function(text, shown)
+      -- A slash command (`/clear`, `/compact`) is about the conversation
+      -- going, not a new one.
+      local going = text:match("^/%S") and ongoing()
+      if going then
+        return post(going, text, shown, { origin = vim.api.nvim_get_current_win() })
+      end
       local th = require("relay.thread").new(nil, { chat = true })
       local spec = config.backends[config.backend] or {}
       local section = require("relay.answer").start(shown or text, {

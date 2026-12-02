@@ -28,9 +28,14 @@ end
 -- `{ call, doing, ref, code }` for `{ name, input }`; `ref` is the file
 -- and line `<C-]>` on the call goes to, for a read; `code` is
 -- `{ from, lang }`, where in `call` a command starts and its language,
--- for colouring it.
-function M.describe(call)
+-- for colouring it. `opts.whole`: a command as it is, line breaks and
+-- all, rather than cut to fit a line (asking whether it may run).
+function M.describe(call, opts)
   local name, input = call.name or "?", call.input or {}
+  local whole = opts and opts.whole
+  local function cut(s, n)
+    return whole and tostring(s or "") or short(s, n)
+  end
   if name == "Read" then
     local path = rel(input.file_path) or "?"
     local where = path
@@ -63,7 +68,7 @@ function M.describe(call)
       doing = "listing " .. pattern,
     }
   elseif name == "Bash" then
-    local command = short(input.command, 70)
+    local command = cut(input.command, 70)
     return {
       call = "Bash  " .. command,
       doing = "running " .. short(input.command, 40),
@@ -89,6 +94,14 @@ function M.describe(call)
     }
   end
   -- An ACP agent's tool: its own title, and the first place it names.
+  -- A command it runs, coloured as claude's are.
+  if call.kind == "execute" and type(input.command) == "string" then
+    return {
+      call = "Run  " .. cut(input.command, 70),
+      doing = "running " .. short(input.command, 40),
+      code = { from = #"Run  ", lang = "bash" },
+    }
+  end
   if call.title then
     local loc = type(call.locations) == "table" and call.locations[1] or nil
     local ref = loc and loc.path and { file = loc.path, line = tonumber(loc.line) or 1 } or nil

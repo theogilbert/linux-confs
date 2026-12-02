@@ -333,8 +333,9 @@ end
 
 -- Anything else, in a question.
 local function confirm(req, granted, item, answer)
-  local t = require("relay.tools").describe(req)
-  -- The call on a line of its own, a command in its colours.
+  local t = require("relay.tools").describe(req, { whole = true })
+  -- The call, a command in its colours, as long as it is: wrapped over
+  -- as many lines as it takes rather than cut.
   local detail = { { t.call, "RelayToolCall" } }
   if t.code then
     detail = { { t.call:sub(1, t.code.from), "RelayToolCall" } }
@@ -360,6 +361,7 @@ local function confirm(req, granted, item, answer)
   end, {
     title = (" %s wants to run "):format(req.agent or "the agent"),
     detail = { detail },
+    wrap = true,
     choices = { "&Deny", "Allow &once", ("&Always allow %s here"):format(what) },
   })
   item.dismiss = function()

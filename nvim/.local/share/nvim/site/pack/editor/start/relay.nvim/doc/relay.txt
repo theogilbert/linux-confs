@@ -55,9 +55,9 @@ instructions and questions.
                         `RelayQuestion` (linked to `Title`); its icon
                         `RelayIconAsk` or `RelayIconEdit`. Under it, `path:line` in
                         italics (`RelayReference`): `<C-]>` on it goes to
-                        the code. While waiting, a line (`RelayWaiting`)
-                        names the CLI and model, what was sent, and the
-                        seconds so far.
+                        the code. While waiting, a line (`RelayWaiting`,
+                        linked to `DiagnosticInfo`) names the CLI and
+                        model, what was sent, and the seconds so far.
                         Key: `<leader>ra`.
 
 A warning the agent gives as text before its answer (copilot's
@@ -188,6 +188,8 @@ greyed (`RelayCleared`) under a `conversation cleared` line.
                         and the first message is typed there, whatever
                         `prompt.style`. It is not closed when idle, and
                         is replied to like any thread (|relay-reply|).
+                        A slash command (`/clear`) goes to the
+                        conversation already going, where there is one.
                         Needs a backend with a `session`. Key:
                         `<leader>rc`.
 
@@ -342,7 +344,8 @@ ask.permissions         The mode a conversation starts in: what else the
                         refuses), any other tool as a question: deny
                         (the default), allow once, or always allow that
                         program or tool for the rest of the
-                        conversation. Before an edit to a file with
+                        conversation, the command shown whole and in its
+                        colours, wrapped rather than cut. Before an edit to a file with
                         unsaved changes, |vim.ui.select| asks whether to
                         refuse it or discard them and go on, in
                         `"acceptEdits"` too (relay's, so claude still
@@ -365,19 +368,21 @@ ask.permissions         The mode a conversation starts in: what else the
 
 prompt.style            How an instruction, a question or a reply is
                         asked for: `"dock"`, a box across the bottom of
-                        the code window; `"answers"`, typed into the
-                        answers buffer where the question will stay (a
-                        one-shot edit, without a session, still asks
-                        docked); or `"float"`, in the middle of the
-                        editor. Default `"dock"`. |:RelayChat| always
-                        asks in the answers, and so does a reply
-                        started from them, which a docked box would
-                        cover. There, `/` at the start
-                        offers the agent's commands, and a draft left
-                        for another window stays: `i` (or any key that
-                        starts typing) in the answers goes back to it,
-                        `<Esc>` drops it, and a question asked
-                        meanwhile takes over its text.
+                        the code window; `"answers"`, a window with no
+                        border across the bottom of the answers pane
+                        (`RelayDraft` behind it, linked to
+                        `CursorLine`), the answers scrolled up so it
+                        covers none of them (a one-shot edit, without a
+                        session, still asks docked); or `"float"`, in
+                        the middle of the editor. Default `"dock"`.
+                        |:RelayChat| always asks over the answers, and
+                        so does a reply started from them, which a
+                        docked box would cover. There, `/` at the start
+                        offers the agent's commands, and the question
+                        stays open in another window: `i` (or any key
+                        that starts typing) in the answers goes back to
+                        it, `<Esc>` or `:q` in it drops it, and a
+                        question asked meanwhile takes over its text.
 prompt.paste            A long paste into the prompt shown collapsed,
                         `[Pasted text #1 +42 lines]`, past `lines`
                         lines or `bytes` bytes: the text is sent, the

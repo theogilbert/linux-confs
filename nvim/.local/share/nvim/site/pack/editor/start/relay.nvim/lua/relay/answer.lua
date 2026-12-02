@@ -37,12 +37,18 @@ local ICON_GROUPS = { ask = "RelayIconAsk", edit = "RelayIconEdit" }
 local hl = require("common.hl")
 hl.define({
   RelayQuestionPending = { link = "Comment" },
+  -- The question being typed: its own background, the text as typed.
+  RelayDraft = { link = "CursorLine" },
+  RelayDraftPrompt = { link = "Comment" },
+  RelayDraftHint = { link = "Comment" },
   -- A prompt answered stands apart from the answers under it, and the
   -- icon before it says which action sent it.
   RelayQuestion = { link = "Title" },
   RelayIconAsk = { link = "DiagnosticInfo" },
   RelayIconEdit = { link = "DiagnosticWarn" },
-  RelayWaiting = { link = "Comment" },
+  -- The line that says what is waited for, set apart from the grey
+  -- of the prompt under it.
+  RelayWaiting = { link = "DiagnosticInfo" },
   RelayError = { link = "DiagnosticError" },
   -- What the agent warned of, on its own line above the answer.
   RelayWarning = { link = "DiagnosticWarn" },
@@ -627,16 +633,50 @@ function copy()
   require("common.yank").copy(section.raw, { notify = "the answer's markdown" })
 end
 
-local draft_ns = vim.api.nvim_create_namespace("relay.answer.draft")
+-- The question being typed, while there is one (`M.draft`).
 local drafting
+-- The room left under the answers for it, so it covers none of them.
+local room_ns = vim.api.nvim_create_namespace("relay.answer.room")
 
 function M.foldexpr()
   return levels[vim.v.lnum - 1] or "0"
 end
 
--- The buffer is read-only but to relay: what is in it is answers, and
--- only a question being drafted (`M.draft`) is typed into it. `lv` is
--- the levels of the new lines, by offset from `from`.
+-- Empty lines under the last answer, as many as the question being
+-- typed takes, scrolled into view where the pane is at its end.
+local function make_room(buf)
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(buf, room_ns, 0, -1)
+  local rows = drafting and drafting.height and drafting.height() or 0
+  if rows == 0 then
+    return
+  end
+  local blank = {}
+  for i = 1, rows do
+    blank[i] = { { " ", "Normal" } }
+  end
+  local last = vim.api.nvim_buf_line_count(buf) - 1
+  vim.api.nvim_buf_set_extmark(buf, room_ns, last, 0, { virt_lines = blank })
+end
+
+-- The pane at its end, with the cursor on the last line: that line
+-- kept above the question being typed rather than under it.
+local function keep_end(buf)
+  local win = vim.fn.bufwinid(buf)
+  if not drafting or win == -1 then
+    return
+  end
+  if vim.api.nvim_win_get_cursor(win)[1] == vim.api.nvim_buf_line_count(buf) then
+    vim.api.nvim_win_call(win, function()
+      vim.cmd("normal! zb")
+    end)
+  end
+end
+
+-- The buffer is read-only but to relay: what is in it is answers. `lv`
+-- is the levels of the new lines, by offset from `from`.
 local function write(buf, from, to, lines, lv)
   local stop = to < 0 and vim.api.nvim_buf_line_count(buf) + to + 1 or to
   local delta = #lines - (stop - from)
@@ -652,68 +692,62 @@ local function write(buf, from, to, lines, lv)
     moved[from + offset] = level
   end
   levels = moved
+  -- A line is one line, whatever an agent or a tool put in it: a
+  -- newline left in one is a space, its columns kept.
+  for i, l in ipairs(lines) do
+    if l:find("[\r\n]") then
+      lines[i] = l:gsub("[\r\n]", " ")
+    end
+  end
   vim.bo[buf].modifiable = true
   local ok, err = pcall(vim.api.nvim_buf_set_lines, buf, from, to, false, lines)
-  -- Typed into while a draft is being written, read-only otherwise.
-  vim.bo[buf].modifiable = drafting ~= nil and drafting.typing ~= false
+  vim.bo[buf].modifiable = false
   if not ok then
     error(err)
   end
+  if drafting then
+    make_room(buf)
+  end
 end
 
--- Asks for a question by having it typed into the answers buffer, where
--- it will stay: a grey `>` line at the end (or under `opts.after`, a
--- reply's thread), what it is about and the keys dimmed under it.
--- `on_text(text, shown)` once sent -- `shown` what the pane showed,
--- where a long paste was collapsed, else nil -- nothing where it is
--- dropped with `<Esc>`. The cursor goes back to `opts.origin` either
--- way. Left for another window, the draft stays, to go back to with
--- any key that starts typing in the answers (`M.resume`).
+-- Asks for a question in a window of its own across the bottom of the
+-- answers pane, no border, the answers scrolled up so it covers none
+-- of them. What it is about and the keys are dimmed under it.
+-- `on_text(text, shown)` once sent -- `shown` what it showed, where a
+-- long paste was collapsed, else nil -- nothing where it is dropped
+-- with `<Esc>` or `:q`. The cursor goes back to `opts.origin` either
+-- way. Left for another window, it stays open, what was typed kept, to
+-- go back to with any key that starts typing in the answers
+-- (`M.resume`).
 --
--- `opts` is `{ label, after, origin, submit, newline, items, paste }`:
+-- `opts` is `{ label, origin, submit, newline, items, paste }`:
 -- `items(line)` the menu for the first line as typed (the agent's
 -- slash commands), and the column it replaces from; `paste` as
 -- `common.paste` takes it, a long paste collapsed.
 function M.draft(opts, on_text)
-  -- What a draft left unsent held, carried into this one rather than
-  -- lost.
+  -- What a question left unsent held, carried into this one rather
+  -- than lost.
   local carried
   if drafting and drafting.take then
     carried = drafting.take()
   end
-  drafting = nil
-  local buf = buffer()
-  local start = insertion(buf, opts.after)
-  local lead = start > 0 and 1 or 0
-  local new = lead == 1 and { "", "" } or { "" }
-  local stop_at = (start == 0 and vim.api.nvim_buf_line_count(buf) == 1) and -1 or start
-  drafting = { typing = true }
-  write(buf, start, stop_at, new)
-  local first = start + lead
+  local answers = buffer()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "hide"
+  vim.b[buf].relay_draft = true
   if carried then
-    write(buf, first, first + 1, carried.lines)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, carried.lines)
   end
-  -- The question is the lines between two marks: one that stays at the
-  -- start of the first, one carried along by what is typed.
-  local last_row = first + (carried and #carried.lines - 1 or 0)
-  local last_col = carried and #carried.lines[#carried.lines] or 0
-  local head = vim.api.nvim_buf_set_extmark(buf, draft_ns, first, 0, { right_gravity = false })
-  local tail =
-    vim.api.nvim_buf_set_extmark(buf, draft_ns, last_row, last_col, { right_gravity = true })
+  local me = { buf = buf }
+  drafting = me
+  local win
+  local done = false
+  local group = vim.api.nvim_create_augroup("relay.answer.draft", { clear = true })
   local deco = vim.api.nvim_create_namespace("relay.answer.draft.deco")
-
-  local function rows()
-    local a = vim.api.nvim_buf_get_extmark_by_id(buf, draft_ns, head, {})[1]
-    local b = vim.api.nvim_buf_get_extmark_by_id(buf, draft_ns, tail, {})[1]
-    return a, b
-  end
 
   -- The keys as the docked prompt shows them: `<S-CR>` as `⇧⏎`.
   local pretty = require("common.bar").pretty
   local function hint()
-    if not drafting or drafting.typing == false then
-      return "i to go on writing"
-    end
     local keys = {}
     local nl = opts.newline
     nl = type(nl) == "table" and nl[1] or nl
@@ -726,56 +760,100 @@ function M.draft(opts, on_text)
     return table.concat(keys, " · ")
   end
 
-  -- `> ` before the first line and room for it before the others, the
-  -- lines grey, and what it is about and the keys under the last.
+  -- `> ` before the first line and room for it before the others, and
+  -- what it is about and the keys under the last.
   local function decorate()
     if not vim.api.nvim_buf_is_valid(buf) then
       return
     end
     vim.api.nvim_buf_clear_namespace(buf, deco, 0, -1)
-    local a, b = rows()
-    if not a then
-      return
-    end
-    for row = a, b do
+    local count = vim.api.nvim_buf_line_count(buf)
+    for row = 0, count - 1 do
       vim.api.nvim_buf_set_extmark(buf, deco, row, 0, {
-        virt_text = { { row == a and "> " or "  ", "RelayQuestionPending" } },
+        virt_text = { { row == 0 and "> " or "  ", "RelayDraftPrompt" } },
         virt_text_pos = "inline",
         right_gravity = false,
-        line_hl_group = "RelayQuestionPending",
       })
     end
     local under = {}
     if opts.label then
       table.insert(under, { opts.label, "RelayReference" })
-      table.insert(under, { "   ", "RelayWaiting" })
+      table.insert(under, { "   ", "RelayDraftHint" })
     end
-    table.insert(under, { hint(), "RelayWaiting" })
-    vim.api.nvim_buf_set_extmark(buf, deco, b, 0, { virt_lines = { under } })
+    table.insert(under, { hint(), "RelayDraftHint" })
+    vim.api.nvim_buf_set_extmark(buf, deco, count - 1, 0, { virt_lines = { under } })
+  end
+
+  -- The rows it takes: its lines as wrapped and the one under them, up
+  -- to half the pane.
+  me.height = function()
+    if not (win and vim.api.nvim_win_is_valid(win)) then
+      return 0
+    end
+    return vim.api.nvim_win_get_height(win)
+  end
+  local function wanted(pane)
+    local rows = vim.api.nvim_win_text_height(win, {}).all
+    return math.max(2, math.min(rows, math.floor(vim.api.nvim_win_get_height(pane) / 2)))
+  end
+
+  -- Across the bottom of the answers pane, where it is shown; hidden
+  -- (what was typed kept) where it is not.
+  local function place()
+    if done then
+      return
+    end
+    local pane = vim.fn.bufwinid(answers)
+    if pane == -1 then
+      if win and vim.api.nvim_win_is_valid(win) then
+        me.hiding = true
+        vim.api.nvim_win_close(win, true)
+        me.hiding = false
+      end
+      win = nil
+      return make_room(answers)
+    end
+    local width = vim.api.nvim_win_get_width(pane)
+    local tall = vim.api.nvim_win_get_height(pane)
+    local cfg = {
+      relative = "win",
+      win = pane,
+      row = tall - 1,
+      col = 0,
+      width = width,
+      height = 1,
+    }
+    if not (win and vim.api.nvim_win_is_valid(win)) then
+      win = vim.api.nvim_open_win(
+        buf,
+        false,
+        vim.tbl_extend("force", cfg, { style = "minimal", border = "none", zindex = 40 })
+      )
+      local wo = vim.wo[win]
+      wo.wrap, wo.linebreak = true, true
+      -- Wrapped under the text, not the `> ` before it.
+      wo.breakindent, wo.breakindentopt = true, "shift:2"
+      wo.winhighlight = "Normal:RelayDraft,NormalFloat:RelayDraft,EndOfBuffer:RelayDraft"
+    else
+      vim.api.nvim_win_set_config(win, cfg)
+    end
+    local rows = wanted(pane)
+    cfg.height, cfg.row = rows, tall - rows
+    vim.api.nvim_win_set_config(win, cfg)
+    make_room(answers)
+    keep_end(answers)
   end
 
   -- A long paste collapsed, as in the docked prompt.
   local pasting
   if opts.paste then
-    pasting = require("common.paste").attach(
-      buf,
-      vim.tbl_extend("force", opts.paste, {
-        rows = function()
-          return rows()
-        end,
-      })
-    )
+    pasting = require("common.paste").attach(buf, opts.paste)
     if carried then
       pasting.pasted = carried.pasted
     end
   end
   decorate()
 
-  local win = show(buf)
-  local mapped = {}
-  local group = vim.api.nvim_create_augroup("relay.answer.draft", { clear = true })
-  local done = false
-  local me = drafting
   -- `completeopt` as the menu wants it while it is typed, put back
   -- after: on the buffer where nvim holds it there, globally (0.10)
   -- otherwise.
@@ -785,27 +863,21 @@ function M.draft(opts, on_text)
       return
     end
     if on then
-      local wanted = "menu,menuone,noselect"
-      if
-        not pcall(function()
-          vim.bo[buf].completeopt = wanted
-        end) and held == nil
-      then
+      local want = "menu,menuone,noselect"
+      if not pcall(function()
+        vim.bo[buf].completeopt = want
+      end) and held == nil then
         held = vim.o.completeopt
-        vim.o.completeopt = wanted
+        vim.o.completeopt = want
       end
     elseif held ~= nil then
       vim.o.completeopt = held
       held = nil
-    else
-      pcall(function()
-        vim.bo[buf].completeopt = ""
-      end)
     end
   end
 
-  -- Ends the draft: its rows gone, the buffer as it was. Returns the
-  -- lines typed and the long pastes in them.
+  -- Ends it: its window and room gone. Returns the lines typed and the
+  -- long pastes in them.
   local function close()
     if done then
       return {}, {}
@@ -815,24 +887,20 @@ function M.draft(opts, on_text)
       drafting = nil
     end
     vim.api.nvim_clear_autocmds({ group = group })
-    for _, key in ipairs(mapped) do
-      pcall(vim.keymap.del, "i", key, { buffer = buf })
-    end
-    local lines, pasted = {}, pasting and pasting.pasted or {}
-    if vim.api.nvim_buf_is_valid(buf) then
-      local a, b = rows()
-      if a then
-        lines = vim.api.nvim_buf_get_lines(buf, a, b + 1, false)
-        write(buf, a - lead, b + 1, {})
-      end
-      vim.api.nvim_buf_clear_namespace(buf, deco, 0, -1)
-      vim.api.nvim_buf_clear_namespace(buf, draft_ns, 0, -1)
-      vim.bo[buf].modifiable = false
-    end
+    local lines = vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      or {}
+    local pasted = pasting and pasting.pasted or {}
     menu_options(false)
     if pasting then
       pasting.detach()
     end
+    if win and vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_close(win, true)
+    end
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_delete(buf, { force = true })
+    end
+    make_room(answers)
     return lines, pasted
   end
 
@@ -854,34 +922,34 @@ function M.draft(opts, on_text)
     end
   end
 
-  -- Into the draft at its end, typing.
+  -- Into it at its end, typing.
+  local quieted = false
   local function enter()
-    local w = show(buf)
-    vim.api.nvim_set_current_win(w)
-    local _, b = rows()
-    if not b then
+    if done then
       return
     end
-    me.typing = true
-    vim.bo[buf].modifiable = true
+    show(answers)
+    place()
+    if not win then
+      return
+    end
+    vim.api.nvim_set_current_win(win)
     menu_options(true)
     -- Completion engines kept out of it: told about the buffer that is
     -- current, which it now is.
-    if opts.items then
+    if opts.items and not quieted then
+      quieted = true
       require("common.prompt").quiet_engines(buf)
     end
-    local last = vim.api.nvim_buf_get_lines(buf, b, b + 1, false)[1] or ""
-    vim.api.nvim_win_set_cursor(w, { b + 1, #last })
-    decorate()
+    local count = vim.api.nvim_buf_line_count(buf)
+    local last = vim.api.nvim_buf_get_lines(buf, count - 1, count, false)[1] or ""
+    vim.api.nvim_win_set_cursor(win, { count, #last })
     vim.cmd(last ~= "" and "startinsert!" or "startinsert")
   end
 
-  me.drop = function()
-    finish(false)
-  end
   me.resume = enter
-  -- Its lines and pastes, for a draft that takes its place; nil where
-  -- nothing was typed.
+  -- Its lines and pastes, for a question that takes its place; nil
+  -- where nothing was typed.
   me.take = function()
     local lines, pasted = close()
     if vim.trim(table.concat(lines, "\n")) == "" then
@@ -890,10 +958,10 @@ function M.draft(opts, on_text)
     return { lines = lines, pasted = pasted }
   end
 
-  local function map(key, rhs, o)
+  local function map(mode, key, rhs, o)
     if type(key) == "table" then
       for _, k in ipairs(key) do
-        map(k, rhs, o)
+        map(mode, k, rhs, o)
       end
       return
     end
@@ -901,8 +969,7 @@ function M.draft(opts, on_text)
       return
     end
     local options = vim.tbl_extend("force", { buffer = buf, nowait = true, silent = true }, o or {})
-    vim.keymap.set("i", key, rhs, options)
-    table.insert(mapped, key)
+    vim.keymap.set(mode, key, rhs, options)
   end
   -- Newline keys first, so a key named in both sends.
   local newline = opts.newline
@@ -911,18 +978,23 @@ function M.draft(opts, on_text)
   end
   for _, key in ipairs(newline) do
     if key and key ~= "" and key ~= "<CR>" then
-      map(key, "<CR>")
+      map("i", key, "<CR>")
     end
   end
-  map(opts.submit or "<CR>", function()
+  map("i", opts.submit or "<CR>", function()
     finish(true)
   end)
-  map("<Esc>", function()
-    finish(false)
+  map("n", "<CR>", function()
+    finish(true)
   end)
-  map("<C-c>", function()
-    finish(false)
-  end)
+  for _, mode in ipairs({ "i", "n" }) do
+    map(mode, "<Esc>", function()
+      finish(false)
+    end)
+    map(mode, "<C-c>", function()
+      finish(false)
+    end)
+  end
 
   -- The menu for the first line, as the docked prompt has it: the
   -- agent's slash commands under `/`.
@@ -931,9 +1003,7 @@ function M.draft(opts, on_text)
       group = group,
       buffer = buf,
       callback = function()
-        local a = rows()
-        local row = vim.api.nvim_win_get_cursor(0)[1] - 1
-        if not a or row ~= a or vim.api.nvim_get_current_buf() ~= buf then
+        if vim.api.nvim_win_get_cursor(0)[1] ~= 1 then
           return
         end
         local found, col = opts.items(vim.api.nvim_get_current_line())
@@ -943,10 +1013,10 @@ function M.draft(opts, on_text)
         end
       end,
     })
-    map("<Tab>", function()
+    map("i", "<Tab>", function()
       return vim.fn.pumvisible() == 1 and "<C-n>" or "<Tab>"
     end, { expr = true })
-    map("<S-Tab>", function()
+    map("i", "<S-Tab>", function()
       return vim.fn.pumvisible() == 1 and "<C-p>" or "<S-Tab>"
     end, { expr = true })
   end
@@ -954,34 +1024,59 @@ function M.draft(opts, on_text)
   vim.api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
     group = group,
     buffer = buf,
-    callback = decorate,
+    callback = function()
+      decorate()
+      place()
+    end,
   })
-  -- Left, it waits, what was typed kept: the buffer read-only again
-  -- until it is gone back to.
+  -- Left, it stays as it is, the menu's options put back.
   vim.api.nvim_create_autocmd("WinLeave", {
     group = group,
+    buffer = buf,
     callback = function()
-      if vim.api.nvim_get_current_buf() ~= buf or done then
-        return
-      end
-      me.typing = false
       menu_options(false)
       vim.cmd("stopinsert")
-      vim.schedule(function()
-        if not done and vim.api.nvim_buf_is_valid(buf) then
-          vim.bo[buf].modifiable = false
-          decorate()
-        end
-      end)
+    end,
+  })
+  -- Its window closed with `:q` drops it; the pane closed hides it,
+  -- back when the answers are.
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = group,
+    callback = function(args)
+      local closed = tonumber(args.match)
+      if closed == win and not me.hiding then
+        win = nil
+        vim.schedule(function()
+          finish(false)
+        end)
+      elseif closed == vim.fn.bufwinid(answers) then
+        vim.schedule(place)
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    buffer = answers,
+    callback = function()
+      vim.schedule(place)
+    end,
+  })
+  vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
+    group = group,
+    callback = function()
+      place()
     end,
   })
 
+  -- The pane at its end, the question under the last answer.
+  local pane = show(answers)
+  vim.api.nvim_win_set_cursor(pane, { vim.api.nvim_buf_line_count(answers), 0 })
   enter()
   return win
 end
 
--- Back into the draft left unsent, if there is one: true where there
--- was.
+-- Back into the question left unsent, if there is one: true where
+-- there was.
 function M.resume()
   if drafting and drafting.resume then
     drafting.resume()
@@ -1230,15 +1325,19 @@ function M.start(question, about)
         if #lines > 0 then
           table.insert(lines, "")
         end
-        table.insert(lines, "⚠ " .. item.text)
-        mark(#lines - 1, 0, #lines[#lines], "RelayWarning")
+        for i, l in ipairs(vim.split(vim.trim(item.text), "\n", { plain = true })) do
+          table.insert(lines, (i == 1 and "⚠ " or "  ") .. l)
+          mark(#lines - 1, 0, #lines[#lines], "RelayWarning")
+        end
         last = "warning"
       elseif item.kind == "error" then
         if #lines > 0 then
           table.insert(lines, "")
         end
-        table.insert(lines, "relay: " .. item.text)
-        mark(#lines - 1, 0, #lines[#lines], "RelayError")
+        for i, l in ipairs(vim.split(vim.trim(item.text), "\n", { plain = true })) do
+          table.insert(lines, (i == 1 and "relay: " or "  ") .. l)
+          mark(#lines - 1, 0, #lines[#lines], "RelayError")
+        end
         last = "error"
       end
     end
@@ -1323,6 +1422,7 @@ function M.start(question, about)
     if follow and win ~= -1 then
       placed = row + count
       vim.api.nvim_win_set_cursor(win, { placed, 0 })
+      keep_end(buf)
     end
   end
   render(true)

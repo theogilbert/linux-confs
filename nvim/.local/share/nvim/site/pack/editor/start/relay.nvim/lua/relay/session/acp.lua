@@ -14,10 +14,26 @@ local M = {}
 local Session = {}
 Session.__index = Session
 
+-- Every line to and from the agent, appended to `$RELAY_ACP_LOG` when
+-- it is set: what the agent asked, and what it did without asking.
+local function trace(dir, line)
+  local path = vim.env.RELAY_ACP_LOG
+  if not path or path == "" then
+    return
+  end
+  local f = io.open(path, "a")
+  if f then
+    f:write(os.date("%H:%M:%S "), dir, " ", line, "\n")
+    f:close()
+  end
+end
+
 function Session:write(obj)
   obj.jsonrpc = "2.0"
   if self.handle then
-    pcall(self.handle.write, self.handle, vim.json.encode(obj) .. "\n")
+    local line = vim.json.encode(obj)
+    trace(">>", line)
+    pcall(self.handle.write, self.handle, line .. "\n")
   end
 end
 
@@ -633,6 +649,7 @@ function M.start(cmd, opts)
       end
       local line = pending:sub(1, nl - 1)
       pending = pending:sub(nl + 1)
+      trace("<<", line)
       local ok, msg = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
       if ok and type(msg) == "table" then
         self:message(msg)

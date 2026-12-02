@@ -142,9 +142,11 @@ The conversations of a project are kept between sessions, in
 20). The first time the answers are opened after a restart they are
 back as they were. A reply to one picks it up by its id where the agent
 still has it (claude keeps its conversations, relay's too, under
-`~/.claude/projects`), and resends it to a new agent otherwise. Wiping
-the answers buffer forgets them; `answer.persist = false` keeps
-nothing.
+`~/.claude/projects`), and resends it to a new agent otherwise.
+Nothing is sent until then: the first |:RelayAsk|, |:RelayEdit| or
+slash command that would continue the latest asks whether to resume
+it, which may cost, or start a new conversation. Wiping the answers
+buffer forgets them; `answer.persist = false` keeps nothing.
 
                                                                 *:RelayResume*
 :RelayResume [id]       Picks up a conversation by its id, wherever it
@@ -172,6 +174,13 @@ start of the prompt offers the commands the agent last listed.
 `/model` to an ACP agent (copilot, whose own picker needs its terminal)
 is relay's: the models it lists in |vim.ui.select|, with what each costs
 where it says (`3x`), or `/model <name>` straight to one.
+
+`/btw <question>` goes to an agent that lists it; otherwise relay
+answers it itself (copilot over ACP): a one-off request to the
+backend's `cmd`, without tools, with the conversation so far. The
+answer is kept out of the conversation, never resent nor saved, and it
+can be asked while an answer is still coming. Each one sends the
+conversation again, so it costs.
 
 `/clear` goes to the agent where it clears on it (claude; an ACP agent
 listing a `clear` command), and closes the agent otherwise. Either way
@@ -364,7 +373,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         is put back in one that asks. copilot's own
                         permissions (Allow All or Assisted, as in a
                         folder you trusted) are set back to Manual, so
-                        that every tool is asked of relay.
+                        that every tool is asked of relay. With
+                        `$RELAY_ACP_LOG` set to a file, every message
+                        to and from an ACP agent is appended to it.
                         Questions come one at a time, and stopping the
                         answer withdraws the one open. claude itself
                         lets harmless read-only commands (`echo`, `ls`)

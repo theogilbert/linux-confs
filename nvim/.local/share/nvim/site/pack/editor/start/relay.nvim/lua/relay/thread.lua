@@ -59,6 +59,8 @@ function M.load(t)
     session_id = t.session_id,
     chat = t.chat,
     mode = t.mode or require("relay.permission").mode(),
+    -- From before nvim restarted: picked up only when the user says so.
+    restored = true,
   }, Thread)
   for _, e in ipairs(t.entries) do
     if not e.command then
@@ -197,6 +199,28 @@ end
 
 -- `/model`: the agent's models in `vim.ui.select`, or `name` (an id or
 -- a name) switched to straight away.
+-- Whether its agent, running, lists slash command `name`.
+function Thread:lists(name)
+  return self:alive() and vim.tbl_contains(self.agent.info.commands or {}, name)
+end
+
+-- `/btw` where the agent has none (copilot over ACP): a side question
+-- answered by a one-off request (`relay.backend`, no tools) with the
+-- conversation so far, and kept out of it -- never sent again, nor
+-- saved. Asked while an answer is still coming, too.
+function Thread:aside(question, section)
+  table.insert(self.sections, section)
+  self.last = section
+  require("relay.backend").run(prompt.btw(self.ctx, self.turns, question), function(err, text)
+    if err then
+      section.fail(err)
+    else
+      section.done(text)
+    end
+  end)
+  return true
+end
+
 function Thread:model(name, section)
   if self:busy() then
     return false, "still answering the last message"
@@ -265,12 +289,18 @@ end
 -- what is sent (a long paste collapsed). `opts.edits`: a turn
 -- `:RelayEdit` asked for, its edits reviewed whatever the mode.
 function Thread:ask(question, section, attach, display, opts)
+  -- Spoken to again: the conversation going, whatever it was.
+  self.restored, self.declined = nil, nil
   if vim.trim(question) == "/clear" then
     return self:clear(section)
   end
   local model = question:match("^%s*/model%s*(.-)%s*$")
   if model and self:can_pick_model() then
     return self:model(model, section)
+  end
+  local aside = question:match("^%s*/btw%s+(.-)%s*$")
+  if aside and not self:lists("btw") then
+    return self:aside(aside, section)
   end
   table.insert(self.sections, section)
   -- A slash command goes to the agent as it was typed.

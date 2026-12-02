@@ -52,7 +52,12 @@ local function command_items(line)
     return {}
   end
   local found = {}
-  for _, c in ipairs(require("relay.session").commands()) do
+  -- `/btw` is relay's own where the agent has none.
+  local commands = vim.deepcopy(require("relay.session").commands())
+  if not vim.tbl_contains(commands, "btw") then
+    table.insert(commands, "btw")
+  end
+  for _, c in ipairs(commands) do
     if c:sub(1, #typed) == typed then
       table.insert(found, "/" .. c)
     end
@@ -180,7 +185,36 @@ local function ongoing()
   if not require("relay.session").spec() then
     return nil
   end
-  return require("relay.answer").latest_thread()
+  local th = require("relay.answer").latest_thread()
+  return th and not th.declined and th or nil
+end
+
+-- Calls `go` once the conversation going is settled: one from before
+-- nvim restarted is resumed only when the user says so, picking it up
+-- sending it to the agent again, which costs; otherwise the next one
+-- is a new conversation. Nothing, when the question is dismissed.
+local function settle(go)
+  local th = ongoing()
+  if not (th and th.restored) then
+    return go()
+  end
+  require("common.confirm").ask("Resume the last conversation?", function(choice)
+    if choice == 2 then
+      th.restored = nil
+      go()
+    elseif choice == 1 then
+      th.declined = true
+      go()
+    end
+  end, {
+    title = " relay ",
+    detail = {
+      ("Resuming sends it to %s again, which may cost; a new one starts empty."):format(
+        config.backend
+      ),
+    },
+    choices = { "&New conversation", "&Resume" },
+  })
 end
 
 -- Rewrites lines `first`-`last` of the current buffer as `instruction`
@@ -203,6 +237,11 @@ function M.edit(first, last, instruction)
     local th = ongoing()
     if th and th:busy() then
       return notify("still answering the last message", vim.log.levels.WARN)
+    end
+    if th and th.restored then
+      return settle(function()
+        M.edit(first, last, instruction)
+      end)
     end
   end
   local origin = vim.api.nvim_get_current_win()
@@ -277,6 +316,11 @@ function M.ask(first, last, question)
   local going = ongoing()
   if going and going:busy() then
     return notify("still answering the last message", vim.log.levels.WARN)
+  end
+  if going and going.restored then
+    return settle(function()
+      M.ask(first, last, question)
+    end)
   end
   with_input(question, label, function(text, shown)
     local ctx = context.gather(buf, range, cursor)
@@ -382,6 +426,13 @@ function M.chat(first, last, message)
       -- A slash command (`/clear`, `/compact`) is about the conversation
       -- going, not a new one.
       local going = text:match("^/%S") and ongoing()
+      -- Neither `/clear` nor `/btw` picks the conversation up.
+      local idle = vim.trim(text) == "/clear" or text:match("^%s*/btw%s")
+      if going and going.restored and not idle then
+        return settle(function()
+          M.chat(nil, nil, text)
+        end)
+      end
       if going then
         return post(going, text, shown, { origin = vim.api.nvim_get_current_win() })
       end

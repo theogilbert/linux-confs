@@ -187,6 +187,34 @@ function M.resume(ctx, turns, reply, tools, mode)
   return table.concat(parts, "\n")
 end
 
+-- A side question (`/btw`) about a conversation, asked apart from it:
+-- what was said, and the question, answered from that alone.
+function M.btw(ctx, turns, question)
+  if #turns == 0 then
+    return question .. "\n\nAnswer in markdown, briefly."
+  end
+  local first = ctx and M.about(ctx) .. "\n\n" .. turns[1].question or turns[1].question
+  local parts = {
+    "Here is a conversation between the user and an assistant, held in their editor.",
+    "",
+    "The user: " .. first,
+    "",
+    "The assistant: " .. turns[1].answer,
+  }
+  for i = 2, #turns do
+    vim.list_extend(parts, { "", "The user: " .. turns[i].question })
+    vim.list_extend(parts, { "", "The assistant: " .. turns[i].answer })
+  end
+  vim.list_extend(parts, {
+    "",
+    "The user now asks a side question about it, apart from the conversation: "
+      .. "answer it from what is above, in markdown, briefly.",
+    "",
+    question,
+  })
+  return table.concat(parts, "\n")
+end
+
 -- Put before the next message when the user has switched mode since
 -- the last: what the agent may do now.
 function M.switched(mode, tools)

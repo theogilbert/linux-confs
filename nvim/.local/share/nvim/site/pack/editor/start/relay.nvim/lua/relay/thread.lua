@@ -1,0 +1,254 @@
+-- A question and the replies to it, asked of one agent kept running
+-- (`relay.session`) so each reply goes where the answer came from. An
+-- agent left idle for `answer.idle` is closed; a reply after that
+-- starts a new one and resends the thread to it.
+local config = require("relay.config")
+local prompt = require("relay.prompt")
+local session = require("relay.session")
+
+local M = {}
+
+local Thread = {}
+Thread.__index = Thread
+
+-- `ctx` is the code a question is about, nil for a chat; `opts.chat`
+-- keeps the agent running however long it is left idle.
+function M.new(ctx, opts)
+  local th = setmetatable({
+    ctx = ctx,
+    turns = {},
+    -- What was asked and answered, as the answers show it, for
+    -- `relay.history`: `{ question, answer, label, file, line, command }`.
+    entries = {},
+    -- Its sections in the answers, for `/clear` to grey.
+    sections = {},
+    chat = (opts or {}).chat,
+    mode = require("relay.permission").mode(),
+  }, Thread)
+  require("relay.history").add(th)
+  return th
+end
+
+-- A thread saved by `relay.history`, with no agent: the next message
+-- resends it to a new one.
+function M.load(t)
+  local th = setmetatable({
+    ctx = t.ctx,
+    turns = {},
+    entries = t.entries,
+    sections = {},
+    session_id = t.session_id,
+    chat = t.chat,
+    mode = t.mode or require("relay.permission").mode(),
+  }, Thread)
+  for _, e in ipairs(t.entries) do
+    if not e.command then
+      table.insert(th.turns, { question = e.sent or e.question, answer = e.answer })
+    end
+  end
+  return th
+end
+
+function Thread:alive()
+  return self.agent ~= nil and self.agent:alive()
+end
+
+-- The modes it can be put in: its agent's, or what one would have.
+function Thread:modes()
+  return self:alive() and self.agent:modes() or session.modes()
+end
+
+-- Puts the thread in mode `id`: its agent now if it has one running,
+-- the next one otherwise; the agent is told with the next message.
+function Thread:set_mode(id)
+  if self:alive() then
+    self.agent:set_mode(id)
+  end
+  if not id:find("^agent:") then
+    self.mode = id
+    self.switched = #self.turns > 0 and id or nil
+  end
+  session.changed()
+end
+
+-- What the status line says of it: its agent's account, or what it
+-- will be.
+function Thread:info()
+  if self:alive() then
+    return self.agent.info
+  end
+  local backend = config.backends[config.backend] or {}
+  return { agent = config.backend, model = backend.model, mode = self.mode }
+end
+
+function Thread:busy()
+  return self.agent ~= nil and self.agent:busy()
+end
+
+-- Whether the next message goes to a new agent with the thread resent.
+function Thread:resuming()
+  return #self.turns > 0 and not (self.agent and self.agent:alive())
+end
+
+-- Whether the next message picks the conversation up by its id.
+function Thread:resumes()
+  return not self:alive() and self.session_id ~= nil and session.can_resume(self.session_id)
+end
+
+function Thread:idle()
+  if self.chat then
+    return
+  end
+  if self.timer then
+    self.timer:stop()
+  else
+    self.timer = vim.uv.new_timer()
+  end
+  self.timer:start(
+    config.answer.idle,
+    0,
+    vim.schedule_wrap(function()
+      if self.agent and not self.agent:busy() then
+        self.agent:close()
+      end
+    end)
+  )
+end
+
+-- Asks `question` (the first, or a reply) and streams the answer into
+-- `section`, with `attach` (code sent along) after it in what the agent
+-- reads. Returns false and why when it cannot.
+-- `/clear`: sent to the agent where it clears on it (claude runs its
+-- hooks and starts a new conversation), the agent closed otherwise.
+-- Either way relay forgets what was said, so nothing of it is resent
+-- to a next agent or kept for the next session; what the answers show
+-- of it is greyed.
+function Thread:clear(section)
+  if self:busy() then
+    return false, "still answering the last message"
+  end
+  table.insert(self.sections, section)
+  if self:alive() and self.agent.can_clear and self.agent:can_clear() then
+    self.agent:send("/clear", {
+      on_done = function(err)
+        if err then
+          section.fail(err)
+        else
+          self:forget(section)
+        end
+        self:idle()
+      end,
+    })
+    self.last = section
+    return true
+  end
+  if self.agent then
+    self.agent:close()
+    self.agent = nil
+  end
+  self:forget(section)
+  return true
+end
+
+-- What a `/clear` leaves: nothing said, a new conversation's id.
+function Thread:forget(section)
+  self.turns, self.entries, self.switched = {}, {}, nil
+  self.session_id = self:alive() and self.agent.info.session_id or nil
+  require("relay.history").save()
+  section.done("conversation cleared", { quiet = true })
+  for _, s in ipairs(self.sections) do
+    if s.fade then
+      s.fade()
+    end
+  end
+  self.sections = {}
+  self.last = section
+  return true
+end
+
+-- `display` is the question as the answers show it, where that is not
+-- what is sent (a long paste collapsed). `opts.edits`: a turn
+-- `:RelayEdit` asked for, its edits reviewed whatever the mode.
+function Thread:ask(question, section, attach, display, opts)
+  if vim.trim(question) == "/clear" then
+    return self:clear(section)
+  end
+  table.insert(self.sections, section)
+  -- A slash command goes to the agent as it was typed.
+  local command = question:match("^/%S") ~= nil
+  local shown = display or question
+  if attach and attach ~= "" and not command then
+    question = question .. "\n\n" .. attach
+  end
+  if self:busy() then
+    return false, "still answering the last message"
+  end
+  -- Picked up by its id where the agent can, rather than resent: the
+  -- agent has what was said, tools and all.
+  local resume
+  if not self:alive() and self.session_id and session.can_resume(self.session_id) then
+    resume = self.session_id
+  end
+  local message
+  local tools = session.tools_named()
+  if command then
+    message = question
+  elseif resume or self:alive() then
+    message = self.switched and (prompt.switched(self.mode, tools) .. "\n\n" .. question)
+      or question
+  elseif #self.turns == 0 then
+    message = self.ctx and prompt.ask(self.ctx, question, tools, self.mode)
+      or prompt.chat(question, tools, self.mode)
+  else
+    message = prompt.resume(self.ctx, self.turns, question, tools, self.mode)
+  end
+  self.switched = nil
+  if not self:alive() then
+    local agent, err = session.open(self.mode, { resume = resume })
+    if not agent then
+      return false, err
+    end
+    self.agent = agent
+  end
+  self.agent:send(message, {
+    edits = (opts or {}).edits,
+    on_text = section.stream,
+    on_thinking = section.think,
+    on_plan = section.plan,
+    on_tool = section.tool,
+    on_tool_done = function(id, result)
+      section.tool_done(id, result)
+      -- A file it may have written is read again where it is open.
+      if self.mode ~= "read" or (opts or {}).edits then
+        vim.cmd("silent! checktime")
+      end
+    end,
+    on_done = function(err, text, meta)
+      if err then
+        section.fail(err)
+      else
+        self.session_id = self.agent and self.agent.info.session_id or self.session_id
+        section.done(text, meta)
+        if not command then
+          table.insert(self.turns, { question = question, answer = text })
+        end
+        table.insert(self.entries, {
+          question = shown,
+          -- What was sent, where the answers show it otherwise.
+          sent = display and question or nil,
+          answer = section.raw or text,
+          label = section.label,
+          file = section.file,
+          line = section.line,
+          command = command or nil,
+        })
+        require("relay.history").save()
+      end
+      self:idle()
+    end,
+  })
+  self.last = section
+  return true
+end
+
+return M

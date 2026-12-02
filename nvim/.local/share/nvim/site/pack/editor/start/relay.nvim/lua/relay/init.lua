@@ -1,0 +1,591 @@
+local config = require("relay.config")
+local backend = require("relay.backend")
+local context = require("relay.context")
+local prompt = require("relay.prompt")
+
+local M = {}
+
+local notify = require("common.notify").new("relay")
+
+-- Merged as every plugin here merges (`common.config`): tables key by
+-- key, lists replaced whole -- a backend's `cmd` is the command, not
+-- the first words of the default one -- and an unknown option said.
+-- `backends` is the user's own map of names; the options whose default
+-- is nil are listed so that setting one is not taken for a typo.
+function M.setup(opts)
+  local old = vim.deepcopy(config.keys)
+  require("common.config").merge(config, opts or {}, {
+    name = "relay",
+    open = { "backends" },
+    optional = { "terminal.format", "answer.size" },
+  })
+  require("relay.keys").rebind(old)
+end
+
+-- `text` when given, else what the user types in a prompt of several
+-- lines; nothing when they type nothing. `draft` (`{ label, after }`)
+-- is where a question goes in the answers buffer, for the "answers"
+-- style; without it that style asks docked.
+-- `config.prompt.paste` as the prompt takes it: a file only for an
+-- agent that can read one.
+local function paste_options()
+  local p = config.prompt.paste
+  if not p then
+    return nil
+  end
+  local reads = require("relay.session").spec() ~= nil and #require("relay.session").tools() > 0
+  return {
+    lines = p.lines,
+    bytes = p.bytes,
+    file = reads and p.file or false,
+    keep = p.keep,
+    dir = vim.fn.stdpath("cache") .. "/relay/paste",
+  }
+end
+
+local function with_input(text, label, fn, draft)
+  if text and text ~= "" then
+    return fn(text)
+  end
+  if config.prompt.style == "answers" and draft then
+    return require("relay.answer").draft({
+      label = draft.label,
+      after = draft.after,
+      origin = vim.api.nvim_get_current_win(),
+      submit = config.keys.submit,
+      newline = config.keys.newline,
+    }, fn)
+  end
+  local ok, prompt_ui = pcall(require, "common.prompt")
+  if not ok then
+    return notify("needs common.nvim for its prompt", vim.log.levels.ERROR)
+  end
+  local origin = vim.api.nvim_get_current_win()
+  prompt_ui.open({
+    title = label,
+    multiline = true,
+    -- `/` at the start offers the agent's slash commands.
+    items = function(line)
+      local typed = line:match("^/(%S*)$")
+      if not typed then
+        return {}
+      end
+      local found = {}
+      for _, c in ipairs(require("relay.session").commands()) do
+        if c:sub(1, #typed) == typed then
+          table.insert(found, "/" .. c)
+        end
+      end
+      return found, 1
+    end,
+    live = true,
+    menu = false,
+    -- Docked across the bottom of the code window, or a float.
+    dock = config.prompt.style ~= "float" and origin or nil,
+    submit = config.keys.submit,
+    newline = config.keys.newline,
+    paste = paste_options(),
+  }, function(typed, shown)
+    if typed == "" then
+      return
+    end
+    -- The prompt hands the cursor back before it answers; this is for
+    -- a window that went away meanwhile being the one it went back to.
+    if vim.api.nvim_win_is_valid(origin) then
+      vim.api.nvim_set_current_win(origin)
+    end
+    -- What the prompt showed, a long paste collapsed, is what the
+    -- answers show; what was typed is what is sent.
+    fn(typed, shown ~= typed and shown or nil)
+  end)
+end
+
+-- What a question is waiting on, for the line under it: which CLI and
+-- model, and what was sent to it.
+local function waiting_for(ctx)
+  local spec = config.backends[config.backend] or {}
+  local who = config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
+  local w = ctx.window
+  local sent = (w.first == 1 and w.last == ctx.total)
+      and ("all %d lines of %s"):format(ctx.total, ctx.path)
+    or ("lines %d-%d of %s"):format(w.first, w.last, ctx.path)
+  local n = #ctx.diagnostics
+  if n > 0 then
+    sent = sent .. (" and %d diagnostic%s"):format(n, n == 1 and "" or "s")
+  end
+  return ("waiting for %s, sent %s"):format(who, sent)
+end
+
+-- What the line under a question in thread `th` says while it waits.
+local function waiting_on(th)
+  local spec = config.backends[config.backend] or {}
+  local who = config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
+  return th:resumes() and ("waiting for %s, the conversation resumed"):format(who)
+    or th:resuming() and ("waiting for %s, the thread resent to a new process"):format(who)
+    or ("waiting for %s"):format(who)
+end
+
+-- `text` as the next message of thread `th`, under its last answer:
+-- `opts.label`/`file`/`line` a reference shown under it, `opts.attach`
+-- what is sent along, `opts.icon` put before it in the answers,
+-- `opts.edits` for a turn `:RelayEdit` asked for.
+local function post(th, text, shown, opts)
+  local display = shown or text
+  if opts.icon and opts.icon ~= "" then
+    display = opts.icon .. " " .. display
+  end
+  local section = require("relay.answer").start(display, {
+    label = opts.label,
+    file = opts.file,
+    line = opts.line,
+    origin = opts.origin,
+    waiting = opts.waiting or waiting_on(th),
+    thread = th,
+    after = th.last,
+  })
+  local ok, err = th:ask(text, section, opts.attach, display ~= text and display or nil, {
+    edits = opts.edits,
+  })
+  if not ok then
+    section.fail(err)
+  end
+end
+
+-- Asks the next question of thread `th`, under its last answer, as
+-- `post` does once it is typed.
+local function follow_up(th, opts)
+  opts = opts or {}
+  if th:busy() then
+    return notify("still answering the last message", vim.log.levels.WARN)
+  end
+  with_input(nil, opts.title or "reply", function(text, shown)
+    post(th, text, shown, opts)
+  end, { after = th.last, label = opts.label })
+end
+
+-- The conversation the next ask or edit goes to: the latest one in
+-- the answers, while there is one.
+local function ongoing()
+  if not require("relay.session").spec() then
+    return nil
+  end
+  return require("relay.answer").latest_thread()
+end
+
+-- Rewrites lines `first`-`last` of the current buffer as `instruction`
+-- asks. With a backend that has a session, the agent makes the edit
+-- in the conversation in the answers (the latest, else a new one) and
+-- it is reviewed as any edit of its is; otherwise the reply is reviewed
+-- in the diff tab.
+function M.edit(first, last, instruction)
+  local buf = vim.api.nvim_get_current_buf()
+  local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":.")
+  local label = ("edit · %s:%s"):format(
+    name ~= "" and name or "[No Name]",
+    first == last and first or (first .. "-" .. last)
+  )
+  local threaded = require("relay.session").spec() ~= nil
+  if threaded then
+    if vim.api.nvim_buf_get_name(buf) == "" or vim.bo[buf].buftype ~= "" then
+      return notify("this buffer has no file for the agent to edit", vim.log.levels.WARN)
+    end
+    local th = ongoing()
+    if th and th:busy() then
+      return notify("still answering the last message", vim.log.levels.WARN)
+    end
+  end
+  local origin = vim.api.nvim_get_current_win()
+  with_input(
+    instruction,
+    label,
+    function(text, shown)
+      local ctx = context.gather(buf, { first, last })
+      if threaded then
+        -- The agent edits the file on disk: what is on screen has to be
+        -- what it reads.
+        if vim.bo[buf].modified then
+          vim.api.nvim_buf_call(buf, function()
+            vim.cmd("silent update")
+          end)
+        end
+        local th = ongoing() or require("relay.thread").new(nil)
+        return post(th, prompt.edit_request(ctx, text), shown or text, {
+          label = ("%s:%s"):format(ctx.path, first == last and first or (first .. "-" .. last)),
+          file = vim.api.nvim_buf_get_name(buf),
+          line = first,
+          origin = origin,
+          icon = config.answer.icons.edit,
+          edits = true,
+        })
+      end
+      local before = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      local tick = vim.api.nvim_buf_get_changedtick(buf)
+      notify("asking " .. config.backend .. "...")
+      backend.run(prompt.edit(ctx, text), function(err, reply)
+        -- The message said while waiting goes with the wait.
+        vim.api.nvim_echo({}, false, {})
+        if err then
+          return notify(err, vim.log.levels.ERROR)
+        end
+        local lines = prompt.lines(reply)
+        if not vim.api.nvim_buf_is_valid(buf) then
+          return
+        end
+        -- The reply was written for the file as it was; the lines it
+        -- replaces may have moved since. Kept, so it is not lost.
+        if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+          vim.fn.setreg('"', lines, "l")
+          return notify(
+            "the file changed while waiting; the reply is in the unnamed register",
+            vim.log.levels.WARN
+          )
+        end
+        local proposal = vim.list_slice(before, 1, first - 1)
+        vim.list_extend(proposal, lines)
+        vim.list_extend(proposal, before, last + 1, #before)
+        require("relay.review").open(buf, proposal, first)
+      end)
+    end,
+    threaded and { label = label:gsub("^edit · ", ""), after = ongoing() and ongoing().last }
+      or nil
+  )
+end
+
+-- Answers `question` about lines `first`-`last`, or about the file
+-- around the cursor when there is no range, in the answers buffer. With
+-- a backend that has a session, in a thread that can be replied to.
+function M.ask(first, last, question)
+  local buf = vim.api.nvim_get_current_buf()
+  local range = first and { first, last } or nil
+  local cursor = vim.api.nvim_win_get_cursor(0)[1]
+  local origin = vim.api.nvim_get_current_win()
+  local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":.")
+  name = name ~= "" and name or "[No Name]"
+  local label = range and ("ask · %s:%d-%d"):format(name, first, last)
+    or ("ask · %s:%d"):format(name, cursor)
+  local going = ongoing()
+  if going and going:busy() then
+    return notify("still answering the last message", vim.log.levels.WARN)
+  end
+  with_input(question, label, function(text, shown)
+    local ctx = context.gather(buf, range, cursor)
+    local ref = range and ("%s:%d-%d"):format(ctx.path, first, last)
+      or ("%s:%d"):format(ctx.path, cursor)
+    local icon = config.answer.icons.ask
+    -- In the conversation already going, the code it is about sent
+    -- along with the question.
+    local th = ongoing()
+    if th then
+      return post(th, text, shown, {
+        label = ref,
+        file = vim.api.nvim_buf_get_name(buf),
+        line = first or cursor,
+        origin = origin,
+        attach = prompt.about(ctx),
+        icon = icon,
+        waiting = waiting_for(ctx),
+      })
+    end
+    local threaded = require("relay.session").spec() ~= nil
+    th = threaded and require("relay.thread").new(ctx) or nil
+    local display = shown or text
+    if icon and icon ~= "" then
+      display = icon .. " " .. display
+    end
+    shown = display ~= text and display or nil
+    local section = require("relay.answer").start(display, {
+      label = ref,
+      file = vim.api.nvim_buf_get_name(buf),
+      line = first or cursor,
+      origin = origin,
+      waiting = waiting_for(ctx),
+      thread = th,
+    })
+    if th then
+      local ok, err = th:ask(text, section, nil, shown)
+      if not ok then
+        section.fail(err)
+      end
+      return
+    end
+    backend.run(prompt.ask(ctx, text), function(err, reply)
+      if err then
+        section.fail(err)
+      else
+        section.done(reply)
+      end
+    end)
+  end, { label = label:gsub("^ask · ", ""), after = going and going.last })
+end
+
+-- Replies to the answer in `section`, in its thread: the next question
+-- goes to the agent that answered, under the thread's last answer.
+function M.reply(section)
+  local th = section.thread
+  if not th then
+    return notify(
+      "this answer came from a backend without a session; it cannot be replied to",
+      vim.log.levels.WARN
+    )
+  end
+  follow_up(th)
+end
+
+-- Lines `first`-`last` of the current buffer as a reference and the
+-- code to send along, or nil without a range.
+local function selection(first, last)
+  if not first then
+    return nil
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  local name = vim.api.nvim_buf_get_name(buf)
+  local path = name ~= "" and vim.fn.fnamemodify(name, ":.") or "[No Name]"
+  local lines = vim.api.nvim_buf_get_lines(buf, first - 1, last, false)
+  return {
+    label = first == last and ("%s:%d"):format(path, first)
+      or ("%s:%d-%d"):format(path, first, last),
+    file = name,
+    line = first,
+    origin = vim.api.nvim_get_current_win(),
+    attach = prompt.attachment(path, first, last, lines, vim.bo[buf].filetype),
+  }
+end
+
+-- A conversation with the agent that is not about one selection: it
+-- stays open (no idle timeout) until the answers buffer is wiped, and
+-- `:RelaySend` adds code to it. With a range, the lines go along with
+-- the first message.
+function M.chat(first, last, message)
+  if not require("relay.session").spec() then
+    return notify(
+      ("%s has no session; a chat needs one (claude or copilot)"):format(config.backend),
+      vim.log.levels.WARN
+    )
+  end
+  local sel = selection(first, last)
+  local project = vim.fn.fnamemodify(vim.fn.getcwd(), ":t")
+  with_input(
+    message,
+    sel and ("chat · " .. sel.label) or ("chat · " .. project),
+    function(text, shown)
+      local th = require("relay.thread").new(nil, { chat = true })
+      local spec = config.backends[config.backend] or {}
+      local section = require("relay.answer").start(shown or text, {
+        label = sel and sel.label or ("chat · " .. project),
+        file = sel and sel.file,
+        line = sel and sel.line,
+        origin = sel and sel.origin or vim.api.nvim_get_current_win(),
+        waiting = ("waiting for %s"):format(
+          config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
+        ),
+        thread = th,
+      })
+      local ok, err = th:ask(text, section, sel and sel.attach, shown)
+      if not ok then
+        section.fail(err)
+      end
+    end,
+    { label = sel and sel.label or ("chat · " .. project) }
+  )
+end
+
+-- Lines `first`-`last` (or the file, without a range) to an agent: to
+-- the conversation in the answers split when one is shown in this tab,
+-- as a message with the code attached; else typed as a reference into
+-- the prompt of an agent running in a terminal.
+function M.send(first, last)
+  local name = vim.api.nvim_buf_get_name(0)
+  if name == "" then
+    return notify("this buffer has no file to refer to", vim.log.levels.WARN)
+  end
+  local th = require("relay.answer").thread_in_tab()
+  if th then
+    local sel = selection(first, last)
+    if not sel then
+      local path = vim.fn.fnamemodify(name, ":.")
+      sel = {
+        label = path,
+        file = name,
+        line = 1,
+        origin = vim.api.nvim_get_current_win(),
+        attach = ("The file %s (read it if you need to)."):format(path),
+      }
+    end
+    sel.title = "send · " .. sel.label
+    return follow_up(th, sel)
+  end
+  local terminal = require("relay.terminal")
+  terminal.send(terminal.reference({
+    path = vim.fn.fnamemodify(name, ":."),
+    first = first,
+    last = last,
+  }))
+end
+
+-- What the account has left, as one line for a statusline: "claude ·
+-- 5h 42% · 7d 13%"; "" until an agent has said.
+function M.usage()
+  return require("relay.usage").line()
+end
+
+-- Shows conversation `id`, `entries` what was said in it, as a chat in
+-- the answers that a reply goes on with; `agent` its session where one
+-- is open on it already.
+local function resumed(id, entries, agent)
+  local th = require("relay.thread").new(nil, { chat = true })
+  th.session_id = id
+  th.agent = agent
+  local answer = require("relay.answer")
+  answer.replay(th, entries)
+  if #entries == 0 then
+    local section = answer.start("/resume " .. id, { thread = th, after = th.last })
+    section.done(("%s conversation %s: reply to go on with it"):format(config.backend, id), {
+      quiet = true,
+    })
+    table.insert(th.sections, section)
+    th.last = section
+  end
+  for _, e in ipairs(entries) do
+    table.insert(th.turns, { question = e.question, answer = e.answer })
+    table.insert(th.entries, { question = e.question, answer = e.answer })
+  end
+  require("relay.history").save()
+end
+
+--- Picks up conversation `id` -- claude's, from its files, or an ACP
+--- agent's that it can load -- as a chat in the answers, with what was
+--- said in it. Without an id, a list of this project's conversations
+--- to choose from.
+function M.resume(id)
+  local session = require("relay.session")
+  local spec = session.spec()
+  if not spec then
+    return notify(config.backend .. " has no session to resume", vim.log.levels.WARN)
+  end
+  if not id or id == "" then
+    return session.list(function(err, list)
+      if err then
+        return notify(err, vim.log.levels.WARN)
+      end
+      if #list == 0 then
+        return notify(("no %s conversation to resume in this project"):format(config.backend))
+      end
+      require("common.pick").select(list, {
+        prompt = "relay: resume",
+        format = function(s)
+          local first = vim.trim((s.first:gsub("%s+", " ")))
+          return {
+            { ("%-4s "):format(require("common.time").ago(s.time)), "Comment" },
+            { first:sub(1, 100) },
+          }
+        end,
+      }, function(s)
+        M.resume(s.id)
+      end)
+    end)
+  end
+  if spec.kind ~= "acp" then
+    local transcript = require("relay.transcript")
+    if not transcript.find(id) then
+      return notify("no claude conversation " .. id, vim.log.levels.WARN)
+    end
+    return resumed(id, transcript.read(id))
+  end
+  -- An ACP agent replays the conversation as it loads it.
+  local agent, err = session.open(nil, { resume = id, history = true })
+  if not agent then
+    return notify(err, vim.log.levels.WARN)
+  end
+  agent:on_ready(function(err2)
+    if err2 then
+      agent:close()
+      return notify(err2, vim.log.levels.WARN)
+    end
+    local question = require("relay.transcript").question
+    resumed(
+      id,
+      vim.tbl_map(function(e)
+        return { question = question(e.question), answer = e.answer }
+      end, agent.history or {}),
+      agent
+    )
+  end)
+end
+
+-- The conversation a mode is set for (`answer.current_thread`), and
+-- the modes it can be in; with none yet, the mode new ones start in.
+local function moded()
+  local th = require("relay.answer").current_thread()
+  return th, th and th:modes() or require("relay.session").modes()
+end
+
+local function set_mode(th, mode)
+  if th then
+    th:set_mode(mode.id)
+  else
+    config.ask.permissions = mode.id
+    require("relay.session").changed()
+  end
+  notify("mode: " .. mode.name)
+end
+
+--- Puts the conversation in mode `name` (an id or a name as the status
+--- line shows it), or asks which.
+function M.mode(name)
+  if not require("relay.session").spec() then
+    return notify(config.backend .. " has no session, and so no modes", vim.log.levels.WARN)
+  end
+  local th, modes = moded()
+  if not name or name == "" then
+    return require("common.pick").select(modes, {
+      prompt = "relay: mode",
+      format = function(m)
+        return m.name
+      end,
+    }, function(m)
+      set_mode(th, m)
+    end)
+  end
+  for _, m in ipairs(modes) do
+    if m.id == name or m.name == name then
+      return set_mode(th, m)
+    end
+  end
+  notify("no mode " .. name, vim.log.levels.WARN)
+end
+
+--- The next of the conversation's modes, as `<S-Tab>` goes round them.
+function M.cycle_mode()
+  if not require("relay.session").spec() then
+    return notify(config.backend .. " has no session, and so no modes", vim.log.levels.WARN)
+  end
+  local th, modes = moded()
+  local current = th and th.mode or require("relay.permission").mode()
+  if th and th:alive() then
+    current = th:info().mode
+  end
+  local at = 0
+  for i, m in ipairs(modes) do
+    if m.id == current then
+      at = i
+    end
+  end
+  set_mode(th, modes[at % #modes + 1])
+end
+
+--- Mode ids for `:RelayMode`'s completion.
+function M.mode_names()
+  local _, modes = moded()
+  return vim.tbl_map(function(m)
+    return m.id
+  end, modes)
+end
+
+function M.cancel()
+  local n = backend.cancel() + require("relay.session").cancel()
+  if n == 0 then
+    notify("nothing to cancel")
+  end
+end
+
+return M

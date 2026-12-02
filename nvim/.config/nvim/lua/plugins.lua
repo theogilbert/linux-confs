@@ -138,6 +138,7 @@ wk.add({
 	{ "<leader>m", group = "[M]erge requests and issues", mode = { "n", "v" } },
 	{ "<leader>mo", group = "[O]pen by number" },
 	{ "<leader>F", group = "[F]astAPI" },
+	{ "<leader>r", group = "[R]elay to LLM", mode = { "n", "v" } },
 })
 -- uatis binds <leader>x… in a conflicted file while its conflict review
 -- is on, and nowhere else. The group is added per buffer as one joins
@@ -228,6 +229,13 @@ require("render").setup({
         end
     end,
 })
+
+-- The selection to an LLM CLI and back: <leader>re rewrites it through
+-- a diff review (ga accept, q reject), <leader>ra asks about it,
+-- <leader>rs types `@file#L1-2` into the agent running in a terminal.
+-- `backend` picks the CLI: "claude", "copilot", or one added under
+-- `backends`.
+require("relay").setup({ backend = "claude" })
 
 local uatis = require("uatis")
 

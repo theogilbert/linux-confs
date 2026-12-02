@@ -1,0 +1,248 @@
+-- Everything a user might want to change, in one table. `setup{}`
+-- overlays theirs onto it. No requires and no side effects, so
+-- `plugin/relay.lua` can read the keys out of it at startup without
+-- loading anything else.
+return {
+  -- Which entry of `backends` answers requests.
+  backend = "claude",
+
+  -- How to reach each LLM CLI. A backend is:
+  --   cmd          the command, as a list
+  --   model        appended as `model_flag <model>` when set
+  --   prompt_flag  the prompt is passed as `prompt_flag <prompt>`; when
+  --                nil it is written to the command's stdin, which has
+  --                no length limit
+  --   parse        function(stdout) -> text | nil, error; nil keeps
+  --                stdout as it is
+  --   session      optional, `{ kind, cmd }`: a command kept running
+  --                for `:RelayAsk`, see `relay.session`
+  -- Every backend is run with no tools, or as close as its CLI allows:
+  -- relay asks for text and applies it itself, after you have seen it.
+  backends = {
+    claude = {
+      cmd = { "claude", "-p", "--output-format", "json", "--tools", "", "--no-session-persistence" },
+      model = nil,
+      model_flag = "--model",
+      -- For `:RelayAsk`: the same CLI kept running, so an answer can be
+      -- replied to and streams in as it is written. `kind` is how relay
+      -- speaks to it ("stream-json"); `false` asks one-shot instead.
+      session = {
+        kind = "stream-json",
+        cmd = {
+          "claude",
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--include-partial-messages",
+        },
+        -- Its conversations are saved by claude, as any of its own, so
+        -- they can be resumed, here (`:RelayResume`) or with `claude
+        -- --resume <id>`: the flags that pick one up by its id.
+        resume = function(id)
+          return { "--resume", id }
+        end,
+        -- Set in its environment: claude.ai's connectors (Gmail,
+        -- Calendar, Drive...) left out -- MCP servers of the user's
+        -- own configuration are still there.
+        env = { ENABLE_CLAUDEAI_MCP_SERVERS = "false" },
+        -- Claude Code's own tools offered (`--tools`), as a list; nil
+        -- for all of them. Each tool's description is sent with every
+        -- conversation: all of them come to about 20k tokens, against
+        -- 9k for what reading, editing, commands and a plan need --
+        -- { "Read", "Grep", "Glob", "Edit", "Write", "NotebookEdit",
+        -- "Bash", "WebSearch", "TaskCreate", "TaskGet", "TaskList",
+        -- "TaskUpdate", "ToolSearch" }, without Skill (the user's
+        -- skills listed, 6k), Task (subagents) and the rest.
+        builtin = nil,
+        -- `ask.tools` and the starting mode as flags: every tool of
+        -- `builtin` and `ask.tools` offered, so the mode can be
+        -- switched later, the reads allowed beforehand and the rest
+        -- asked of relay over stdio, which refuses them in read-only
+        -- mode. Not AskUserQuestion: a question is asked in the
+        -- answer, and replied to there.
+        tools = function(list, mode, builtin)
+          local claude_mode = ({ acceptEdits = "acceptEdits", plan = "plan", auto = "auto" })[mode]
+          local flags = {
+            "--permission-mode",
+            claude_mode or "manual",
+            "--permission-prompt-tool",
+            "stdio",
+            "--disallowedTools",
+            "AskUserQuestion",
+          }
+          -- Its plan: `TodoWrite` allowed is what gives `-p` its task
+          -- tools, which write nothing but the plan.
+          local names = table.concat(vim.list_extend({ "TodoWrite" }, list), ",")
+          vim.list_extend(flags, { "--allowedTools", names })
+          if builtin then
+            -- An MCP tool is not one of claude's own: `--tools` would
+            -- not know it.
+            local offered = vim.deepcopy(builtin)
+            for _, name in ipairs(list) do
+              if not name:find("^mcp__") and not vim.tbl_contains(offered, name) then
+                table.insert(offered, name)
+              end
+            end
+            vim.list_extend(flags, { "--tools", table.concat(offered, ",") })
+          end
+          return flags
+        end,
+      },
+      -- `--output-format json` is one object whose `result` is the
+      -- reply, or the error when `is_error` is set.
+      parse = function(stdout)
+        local last = stdout:match("([^\n]+)%s*$") or ""
+        local ok, out = pcall(vim.json.decode, last)
+        if not ok or type(out) ~= "table" then
+          return nil, "unreadable reply: " .. stdout:sub(1, 200)
+        end
+        if out.is_error then
+          return nil, tostring(out.result or out.subtype or "error")
+        end
+        return out.result or ""
+      end,
+    },
+    -- GitHub Copilot CLI. Without `--allow-tool` flags it is denied
+    -- every tool in prompt mode.
+    copilot = {
+      cmd = { "copilot", "--silent", "--no-color" },
+      model = nil,
+      model_flag = "--model",
+      prompt_flag = "-p",
+      -- Over the Agent Client Protocol, kept running: it asks before a
+      -- tool runs, and relay allows reads and searches only. Its model
+      -- is the one copilot is set to.
+      session = {
+        kind = "acp",
+        cmd = { "copilot", "--acp", "--stdio" },
+        model_flag = false,
+      },
+    },
+  },
+
+  -- Milliseconds before a request is given up on.
+  timeout = 120000,
+
+  context = {
+    -- A file up to this many lines is sent whole; a longer one as the
+    -- `around` lines either side of the selection (or the cursor).
+    max_file_lines = 500,
+    around = 60,
+    -- In a longer file, the function, method or class around the
+    -- selection (treesitter), when there is one no longer than
+    -- `max_file_lines`; `around` lines either side otherwise.
+    scope = true,
+  },
+
+  -- Where `:RelaySend` sends a reference to the selection: a running
+  -- agent in one of this nvim's terminals (anywhere under its shell).
+  terminal = {
+    -- Process names that count as an agent.
+    match = { "claude" },
+    -- Move to the agent once the reference is in its prompt.
+    focus = true,
+    -- function(ref) -> string, ref = { path, first, last } (lines nil
+    -- when there is no selection). nil is `@path#L10-20 `, which
+    -- Claude Code and Copilot CLI both read as a file reference.
+    format = nil,
+  },
+
+  ask = {
+    -- What an agent answering a question may use to look further than
+    -- the code it is sent: read-only by default, so nothing is changed
+    -- behind your back. Backends with a `session` only; `false` for
+    -- none. An edit never has any.
+    tools = { "Read", "Grep", "Glob" },
+    -- The mode a conversation starts in, switched with `:RelayMode` or
+    -- `<S-Tab>` in the answers: "read" nothing but reads and searches;
+    -- "ask" anything, put to you first (an edit as a diff in the
+    -- review tab, the rest as a question); claude's own
+    -- "acceptEdits", "plan" and "auto", which ask you what they do not
+    -- settle (an agent without them asks as "ask").
+    permissions = "read",
+  },
+
+  -- How an instruction, a question or a reply is asked for: "dock",
+  -- across the bottom of the code window like a terminal agent's input
+  -- box; "answers", typed into the answers buffer where the question
+  -- will stay (an edit still asks docked); or "float", a box in the
+  -- middle of the editor.
+  prompt = {
+    style = "dock",
+    -- A long paste shown collapsed in the prompt, `[Pasted text #1 +42
+    -- lines]`, past `lines` lines or `bytes` bytes, the text itself
+    -- sent; past `file` bytes written to a file under
+    -- stdpath("cache")/relay/paste and the agent told where, with a
+    -- session backend (one-shot ones cannot read it), deleted `keep`
+    -- days later (false: kept). Any paste: the terminal's, over ssh
+    -- too, `p`, `<C-r>`, the mouse. false for none.
+    paste = { lines = 5, bytes = 800, file = 20000, keep = 7 },
+  },
+
+  -- Where `:RelayAsk` puts its answers: "vertical", "horizontal" or
+  -- "tab".
+  answer = {
+    split = "vertical",
+    -- Columns (vertical) or rows (horizontal) of the split; nil for 80
+    -- or 15, never more than half the editor.
+    size = nil,
+    -- Milliseconds a thread's agent is kept running with nothing asked
+    -- of it. A reply after that starts a new one and resends the thread.
+    idle = 600000,
+    -- Draw a finished answer as it reads with render.nvim, when it is
+    -- installed: headings, code in colour, tables ruled. The markdown
+    -- as written otherwise, and while it streams.
+    render = true,
+    -- Keep the conversations of a project between sessions, and put
+    -- them back in the answers the first time they are opened; wiping
+    -- the answers buffer forgets them.
+    persist = true,
+    -- Put before a prompt in the answers, by the action that sent it.
+    icons = { ask = "?", edit = "✎" },
+  },
+
+  review = {
+    -- Draw a proposed edit with uatis (`uatis.compare`) when it is
+    -- installed: its keys work there (`<leader>go` side by side,
+    -- `<leader>gm` the diff backend). nvim's diff mode otherwise.
+    uatis = true,
+  },
+
+  keys = {
+    -- In normal mode on the current line, in visual mode on the
+    -- selection. `false` unbinds any of them.
+    edit = "<leader>re",
+    ask = "<leader>ra",
+    send = "<leader>rs",
+    chat = "<leader>rc",
+    -- Normal mode: show or close the answers split.
+    answers = "<leader>rp",
+    -- In the answers: the conversation's next mode.
+    mode = "<S-Tab>",
+    -- In the review of an edit: apply it, or drop it. One key each:
+    -- `<CR>` moves nothing worth keeping in the proposal.
+    accept = "<CR>",
+    reject = "q",
+    -- In the prompt for an instruction or a question, in insert mode:
+    -- what sends it, and what starts a new line. `<C-j>` stands in for
+    -- `<S-CR>` where the terminal cannot tell it from `<CR>`. Either
+    -- may be a list; `<CR>` in normal mode always sends. For Enter as
+    -- a new line: `submit = "<C-s>", newline = "<CR>"`.
+    submit = "<CR>",
+    -- In the answers buffer: reply to the answer under the cursor, in
+    -- its thread (backends with a `session` only).
+    reply = "r",
+    -- In the answers buffer: the answer under the cursor's markdown,
+    -- as written, into the unnamed register.
+    copy = "gy",
+    -- In the answers buffer: close its window, the conversations kept;
+    -- end them all, their agents stopped and nothing kept for the next
+    -- session, after asking.
+    hide = "q",
+    close = "Q",
+    newline = { "<S-CR>", "<C-j>" },
+  },
+}

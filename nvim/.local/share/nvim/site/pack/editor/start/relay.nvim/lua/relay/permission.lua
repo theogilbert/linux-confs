@@ -1,0 +1,328 @@
+-- Whether an agent may run a tool, when it asks: claude over its
+-- stdio permission prompt, an ACP agent with
+-- `session/request_permission`. The conversation's mode says how; it
+-- starts as `ask.permissions` and is switched with `:RelayMode`:
+--
+--   "read"         reads and searches (`ask.tools`), nothing else
+--   "ask"          reads and searches freely, the rest put to the
+--                  user: an edit as a diff in the review tab, anything
+--                  else in a question with deny, allow once and allow
+--                  for the rest of the conversation
+--   "acceptEdits"  claude's: edits made without asking, the rest asked
+--   "plan"         claude's: it looks around and proposes, changing
+--                  nothing
+--   "auto"         claude decides with its own auto mode
+--
+-- In claude's modes what claude still asks about is put to the user as
+-- in "ask"; an agent without them asks as "ask".
+--
+-- One question at a time: the next waits until the one open is
+-- answered.
+local config = require("relay.config")
+
+local M = {}
+
+-- The tool kinds ACP names that change nothing.
+local READ_ONLY = { read = true, search = true, think = true }
+
+-- claude's tools that write a file, whose input says the change.
+local EDITS = { Edit = true, MultiEdit = true, Write = true }
+
+-- Each mode's name as the status line shows it.
+local NAMES = {
+  read = "read-only",
+  ask = "ask",
+  acceptEdits = "accept edits",
+  plan = "plan",
+  auto = "auto",
+}
+
+--- The mode a new conversation starts in: `ask.permissions`.
+function M.mode()
+  local m = config.ask.permissions
+  return NAMES[m] and m or "read"
+end
+
+function M.name(mode)
+  return NAMES[mode] or tostring(mode)
+end
+
+--- The modes a session of `kind` can be in, `{ id, name }`, in the order
+--- `<S-Tab>` goes through them: claude's own as well for Claude Code.
+function M.modes(kind)
+  local ids = kind == "stream-json" and { "read", "ask", "acceptEdits", "plan", "auto" }
+    or { "read", "ask" }
+  return vim.tbl_map(function(id)
+    return { id = id, name = NAMES[id] }
+  end, ids)
+end
+
+-- A read or a search, while `ask.tools` allows them at all.
+local function reads(req)
+  local tools = require("relay.session").tools()
+  if #tools == 0 then
+    return false
+  end
+  return (req.kind and READ_ONLY[req.kind]) or vim.tbl_contains(tools, req.name)
+end
+
+-- What "allow for this conversation" covers, and how the choice says
+-- it: a command by its program (`npm`), any other tool by its name or
+-- kind.
+local function grant(req)
+  if req.name == "Bash" and type(req.input.command) == "string" then
+    local program = req.input.command:match("^%s*(%S+)") or "?"
+    return "Bash " .. program, program
+  end
+  local what = req.kind or req.name
+  local server, tool = tostring(what):match("^mcp__(.-)__(.+)$")
+  return "tool " .. what, server and (server .. " · " .. tool) or what
+end
+
+local function read_file(path)
+  local f = io.open(path, "rb")
+  if not f then
+    return ""
+  end
+  local text = f:read("*a")
+  f:close()
+  return text
+end
+
+local function replace(text, old, new, all)
+  if old == "" then
+    return nil
+  end
+  local out, from, found = {}, 1, false
+  while true do
+    local a, b = text:find(old, from, true)
+    if not a then
+      break
+    end
+    found = true
+    table.insert(out, text:sub(from, a - 1))
+    table.insert(out, new)
+    from = b + 1
+    if not all then
+      break
+    end
+  end
+  if not found then
+    return nil
+  end
+  table.insert(out, text:sub(from))
+  return table.concat(out)
+end
+
+-- `{ path, old, new }`: the file before and after the edit asked for;
+-- nil when it is not an edit, or one that cannot be worked out (an
+-- `old_string` that is not in the file: the tool fails on its own).
+local function change(req)
+  if req.diff and type(req.diff.path) == "string" then
+    local old = req.diff.old
+    if type(old) ~= "string" then
+      old = read_file(req.diff.path)
+    end
+    return { path = req.diff.path, old = old, new = req.diff.new or "" }
+  end
+  local input = req.input
+  if not EDITS[req.name] or type(input.file_path) ~= "string" then
+    return nil
+  end
+  local old = read_file(input.file_path)
+  local new = old
+  if req.name == "Write" then
+    new = tostring(input.content or "")
+  else
+    local edits = req.name == "MultiEdit" and input.edits or { input }
+    for _, e in ipairs(type(edits) == "table" and edits or {}) do
+      new = new
+        and replace(new, tostring(e.old_string or ""), tostring(e.new_string or ""), e.replace_all)
+    end
+  end
+  return new and { path = input.file_path, old = old, new = new } or nil
+end
+
+local function lines_of(text)
+  local lines = vim.split(text, "\n", { plain = true })
+  if lines[#lines] == "" then
+    table.remove(lines)
+  end
+  return lines
+end
+
+-- The input to allow claude's edit with: as asked, or, touched up in
+-- the review, the file as the user left it, as the same tool says it.
+local function updated(req, c, lines)
+  local text = table.concat(lines, "\n") .. ((c.new:sub(-1) == "\n" or c.new == "") and "\n" or "")
+  if text == c.new then
+    return nil
+  end
+  local path = req.input.file_path
+  if req.name == "Write" or c.old == "" then
+    return text, { file_path = path, content = text }
+  end
+  local whole = { old_string = c.old, new_string = text }
+  if req.name == "MultiEdit" then
+    return text, { file_path = path, edits = { whole } }
+  end
+  return text, { file_path = path, old_string = c.old, new_string = text, replace_all = false }
+end
+
+local queue, current = {}, nil
+
+local function advance()
+  if current or #queue == 0 then
+    return
+  end
+  current = table.remove(queue, 1)
+  current.run()
+end
+
+local function done(item)
+  if current == item then
+    current = nil
+  end
+  vim.schedule(advance)
+end
+
+-- An edit, in the review tab: accepting allows it, `q` refuses it.
+local function review(req, c, item, answer)
+  local buf = vim.fn.bufadd(c.path)
+  vim.fn.bufload(buf)
+  if vim.bo[buf].modified then
+    require("common.notify")
+      .new("relay")
+      .warn(("%s has unsaved changes; edit refused"):format(c.path))
+    return answer(false, "The user has unsaved changes in this file. Ask them to save it first.")
+  end
+  local new = lines_of(c.new)
+  local diff = vim.text and vim.text.diff or vim.diff
+  local hunks = diff(c.old, c.new, { result_type = "indices" })
+  local first = hunks[1] and math.max(1, hunks[1][3]) or 1
+  local state = require("relay.review").open(buf, new, first, {
+    title = ("relay: %s wants to edit this file"):format(req.agent or "the agent"),
+    on_accept = function(lines)
+      local text, input = updated(req, c, lines)
+      -- An ACP agent is allowed or not, its edit not rewritten.
+      if req.diff then
+        if text then
+          require("common.notify")
+            .new("relay")
+            .warn("the agent writes its own version: your changes to the proposal are not kept")
+        end
+        return answer(true)
+      end
+      answer(true, input)
+    end,
+    on_reject = function()
+      answer(false, "The user refused this edit.")
+    end,
+  })
+  item.dismiss = function()
+    require("relay.review").dismiss(state)
+  end
+end
+
+-- Anything else, in a question.
+local function confirm(req, granted, item, answer)
+  local t = require("relay.tools").describe(req)
+  -- The call on a line of its own, a command in its colours.
+  local detail = { { t.call, "RelayToolCall" } }
+  if t.code then
+    detail = { { t.call:sub(1, t.code.from), "RelayToolCall" } }
+    local command = t.call:sub(t.code.from + 1)
+    vim.list_extend(
+      detail,
+      require("relay.highlight").segments(command, t.code.lang, "RelayCommand")
+    )
+  end
+  local question = req.description and req.description ~= "" and req.description
+    or "May it run this?"
+  local key, what = grant(req)
+  local c = require("common.confirm")
+  c.ask(question, function(choice)
+    if choice == 3 then
+      granted[key] = true
+    end
+    if choice == 2 or choice == 3 then
+      answer(true)
+    else
+      answer(false, "The user refused this.")
+    end
+  end, {
+    title = (" %s wants to run "):format(req.agent or "the agent"),
+    detail = { detail },
+    choices = { "&Deny", "Allow &once", ("&Always allow %s here"):format(what) },
+  })
+  item.dismiss = function()
+    if c.win then
+      c.cancel()
+    end
+  end
+end
+
+--- Decides on `req` -- `{ name, kind, title, input, description, diff,
+--- agent, mode, edits }`, mode the conversation's, `edits` set in a
+--- turn `:RelayEdit` asked for -- and calls `reply(true,
+--- input)` (input nil for as asked)
+--- or `reply(false, why)`, once. `granted` is the conversation's own
+--- table of what the user allowed for the rest of it. Returns a
+--- function that withdraws the question, refusing.
+function M.decide(req, granted, reply)
+  req.input = type(req.input) == "table" and req.input or {}
+  if reads(req) then
+    reply(true)
+    return function() end
+  end
+  local c = change(req)
+  -- An edit asked with `:RelayEdit` is reviewed whatever the mode.
+  if (req.mode or M.mode()) == "read" and not (req.edits and c) then
+    reply(false, "The user's editor is in read-only mode: only reading and searching are allowed.")
+    return function() end
+  end
+  local key = grant(req)
+  if not c and granted[key] then
+    reply(true)
+    return function() end
+  end
+
+  local item = {}
+  local answered = false
+  local function answer(ok, arg)
+    if answered then
+      return
+    end
+    answered = true
+    reply(ok, arg)
+    done(item)
+  end
+  item.run = function()
+    if answered then
+      return done(item)
+    end
+    if c then
+      review(req, c, item, answer)
+    else
+      confirm(req, granted, item, answer)
+    end
+  end
+  table.insert(queue, item)
+  advance()
+  return function()
+    if answered then
+      return
+    end
+    for i, q in ipairs(queue) do
+      if q == item then
+        table.remove(queue, i)
+      end
+    end
+    if item.dismiss then
+      item.dismiss()
+    end
+    answer(false, "The turn was stopped.")
+  end
+end
+
+return M

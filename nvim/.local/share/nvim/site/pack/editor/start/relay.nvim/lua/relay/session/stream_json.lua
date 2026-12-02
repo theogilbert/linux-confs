@@ -1,0 +1,381 @@
+-- Claude Code kept running with `--input-format stream-json
+-- --output-format stream-json`: a user message is one line of json on
+-- stdin, and the reply comes back as events on stdout, one per line,
+-- ending in a `result`. The process remembers the turns before.
+local config = require("relay.config")
+
+local M = {}
+
+local Session = {}
+Session.__index = Session
+
+-- claude asking whether it may run a tool (`--permission-prompt-tool
+-- stdio`): `relay.permission` decides, and the answer goes back as a
+-- control response.
+function Session:can_use_tool(id, r)
+  local function reply(ok, arg)
+    local input = arg or r.input
+    local response = ok
+        and { behavior = "allow", updatedInput = next(input or {}) and input or vim.empty_dict() }
+      or { behavior = "deny", message = arg or "Refused." }
+    self:write({
+      type = "control_response",
+      response = { subtype = "success", request_id = id, response = response },
+    })
+  end
+  if not self.turn then
+    return reply(false, "No turn is running.")
+  end
+  local release = require("relay.session").hold(self.turn)
+  local withdraw = require("relay.permission").decide(
+    {
+      name = r.tool_name,
+      input = r.input,
+      description = r.description,
+      agent = "claude",
+      mode = self.info.mode,
+      edits = self.turn and self.turn.edits or nil,
+    },
+    self.granted,
+    function(ok, arg)
+      release()
+      reply(ok, arg)
+    end
+  )
+  table.insert(self.turn.asking, withdraw)
+end
+
+-- How much of the model's context the conversation fills, from a
+-- turn's `result`: the last request's tokens over the window.
+function Session:context(ev)
+  local usage = type(ev.usage) == "table" and ev.usage or {}
+  local iterations = type(usage.iterations) == "table" and usage.iterations or {}
+  local last = iterations[#iterations] or usage
+  local used = 0
+  for _, k in ipairs({
+    "input_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "output_tokens",
+  }) do
+    used = used + (tonumber(last[k]) or 0)
+  end
+  local size
+  for name, m in pairs(type(ev.modelUsage) == "table" and ev.modelUsage or {}) do
+    if type(m) == "table" and tonumber(m.contextWindow) then
+      if not size or name == self.info.model then
+        size = tonumber(m.contextWindow)
+      end
+    end
+  end
+  if size and used > 0 then
+    self.info.context = { used = used, size = size }
+  end
+end
+
+-- One event off stdout, while a turn is running.
+function Session:event(ev)
+  if ev.type == "control_request" and type(ev.request) == "table" then
+    if ev.request.subtype == "can_use_tool" then
+      self:can_use_tool(ev.request_id, ev.request)
+    end
+    return
+  end
+  -- What it is, again with every turn: its model and its commands, and
+  -- the MCP servers it is configured with -- one that did not connect
+  -- said once.
+  if ev.type == "system" and ev.subtype == "init" then
+    self.info.model = ev.model or self.info.model
+    self.info.session_id = ev.session_id or self.info.session_id
+    self.warned = self.warned or {}
+    for _, server in ipairs(type(ev.mcp_servers) == "table" and ev.mcp_servers or {}) do
+      if
+        type(server) == "table"
+        and server.status
+        and server.status ~= "connected"
+        and server.status ~= "pending"
+        and not self.warned[server.name]
+      then
+        self.warned[server.name] = true
+        require("common.notify")
+          .new("relay")
+          .warn(("MCP server %s: %s"):format(tostring(server.name), server.status))
+      end
+    end
+    if type(ev.slash_commands) == "table" then
+      self.info.commands = ev.slash_commands
+      require("relay.session").saw_commands(ev.slash_commands)
+    end
+    require("relay.session").changed()
+  end
+  local turn = self.turn
+  if not turn then
+    return
+  end
+  if ev.type == "stream_event" then
+    local e = ev.event or {}
+    local delta = e.delta or {}
+    if e.type == "content_block_delta" and delta.type == "text_delta" and delta.text then
+      table.insert(turn.chunks, delta.text)
+      if turn.on_text then
+        turn.on_text(delta.text)
+      end
+    elseif
+      e.type == "content_block_delta"
+      and delta.type == "thinking_delta"
+      and delta.thinking
+    then
+      if turn.on_thinking then
+        turn.on_thinking(delta.thinking)
+      end
+    end
+  elseif ev.type == "assistant" then
+    -- A tool it calls, whole: the partial events carry no input yet.
+    for _, c in ipairs((ev.message or {}).content or {}) do
+      if type(c) == "table" and c.type == "tool_use" then
+        local call = { id = c.id, name = c.name, input = c.input or {} }
+        -- Its plan, as a checklist rather than tool calls.
+        if self.plan:tool(call) then
+          if turn.on_plan then
+            turn.on_plan(self.plan:entries())
+          end
+        elseif turn.on_tool then
+          turn.on_tool(call)
+        end
+      end
+    end
+  elseif ev.type == "user" then
+    -- What a slash command said (`/compact`, `/model`), as the answer.
+    local said = type((ev.message or {}).content) == "string" and ev.message.content
+    if said then
+      local out = said:match("<local%-command%-stdout>(.-)</local%-command%-stdout>")
+      if out and vim.trim(out) ~= "" then
+        table.insert(turn.chunks, vim.trim(out))
+        if turn.on_text then
+          turn.on_text(vim.trim(out))
+        end
+      end
+      return
+    end
+    -- What the tool gave back, as text, with claude's own account of it
+    -- (`tool_use_result`: lines read, files matched) when there is one.
+    for _, c in ipairs((ev.message or {}).content or {}) do
+      if type(c) == "table" and c.type == "tool_result" then
+        local content = c.content
+        if type(content) == "table" then
+          local parts = {}
+          for _, part in ipairs(content) do
+            if type(part) == "table" and part.text then
+              table.insert(parts, part.text)
+            end
+          end
+          content = table.concat(parts, "\n")
+        end
+        content = type(content) == "string" and content or ""
+        local meta = type(ev.tool_use_result) == "table" and ev.tool_use_result or {}
+        if not self.plan:tool_done(c.tool_use_id, content) and turn.on_tool_done then
+          turn.on_tool_done(
+            c.tool_use_id,
+            { error = c.is_error == true, content = content, meta = meta }
+          )
+        end
+      end
+    end
+  elseif ev.type == "rate_limit_event" then
+    -- The account's quota, which comes with every turn.
+    require("relay.usage").claude(ev.rate_limit_info)
+  elseif ev.type == "result" then
+    self:context(ev)
+    require("relay.session").changed()
+    if turn.cancelled then
+      return self:finish("cancelled")
+    end
+    if ev.is_error then
+      return self:finish(tostring(ev.result or ev.subtype or "error"))
+    end
+    -- What streamed, every message of it: with tools there is text
+    -- before a call as well as after, and `result` is only the last.
+    local streamed = table.concat(turn.chunks)
+    local usage = type(ev.usage) == "table" and ev.usage or {}
+    self:finish(nil, streamed ~= "" and streamed or (ev.result or ""), {
+      duration = tonumber(ev.duration_ms),
+      tokens = tonumber(usage.output_tokens),
+    })
+  end
+end
+
+function Session:finish(err, text, meta)
+  local turn = self.turn
+  if not turn then
+    return
+  end
+  self.turn = nil
+  if turn.timer then
+    turn.timer:stop()
+    turn.timer:close()
+  end
+  -- A question still open about a turn that is over is withdrawn.
+  for _, withdraw in ipairs(turn.asking) do
+    withdraw()
+  end
+  turn.on_done(err, text, meta)
+end
+
+function Session:write(obj)
+  if self.handle then
+    pcall(self.handle.write, self.handle, vim.json.encode(obj) .. "\n")
+  end
+end
+
+function Session:send(text, cbs)
+  if self.turn or not self:alive() then
+    return false
+  end
+  self.turn = {
+    chunks = {},
+    asking = {},
+    on_text = cbs.on_text,
+    on_thinking = cbs.on_thinking,
+    on_tool = cbs.on_tool,
+    on_tool_done = cbs.on_tool_done,
+    on_plan = cbs.on_plan,
+    on_done = cbs.on_done,
+    edits = cbs.edits,
+  }
+  -- A turn that runs past `timeout` is stopped like a cancelled one,
+  -- and says why.
+  local timer = vim.uv.new_timer()
+  self.turn.timer = timer
+  local turn = self.turn
+  turn.expire = vim.schedule_wrap(function()
+    if self.turn == turn then
+      self:cancel()
+      turn.cancelled = false
+      self:finish("timed out after " .. config.timeout .. "ms")
+    end
+  end)
+  timer:start(config.timeout, 0, turn.expire)
+  self:write({ type = "user", message = { role = "user", content = text } })
+  return true
+end
+
+-- Claude's interrupt: the turn ends in an error result and the process
+-- stays, with what was said so far.
+function Session:cancel()
+  if not self.turn then
+    return
+  end
+  self.turn.cancelled = true
+  self.requests = self.requests + 1
+  self:write({
+    type = "control_request",
+    request_id = "relay-" .. self.requests,
+    request = { subtype = "interrupt" },
+  })
+end
+
+function Session:alive()
+  return self.handle ~= nil
+end
+
+-- claude's name for each of relay's modes.
+local CLAUDE_MODES =
+  { read = "default", ask = "default", acceptEdits = "acceptEdits", plan = "plan", auto = "auto" }
+
+-- Claude Code clears a conversation on `/clear`, under a new id.
+function Session:can_clear()
+  return true
+end
+
+function Session:modes()
+  return require("relay.permission").modes("stream-json")
+end
+
+function Session:set_mode(id)
+  if not CLAUDE_MODES[id] then
+    return false
+  end
+  self.info.mode = id
+  self.requests = self.requests + 1
+  self:write({
+    type = "control_request",
+    request_id = "relay-" .. self.requests,
+    request = { subtype = "set_permission_mode", mode = CLAUDE_MODES[id] },
+  })
+  require("relay.session").changed()
+  return true
+end
+
+function Session:busy()
+  return self.turn ~= nil
+end
+
+function Session:close()
+  local handle = self.handle
+  self.handle = nil
+  if handle then
+    pcall(handle.write, handle, nil)
+    pcall(handle.kill, handle, 15)
+  end
+  self:finish("closed")
+end
+
+-- Runs `cmd`, which must speak stream-json both ways; `opts` is
+-- `{ mode, agent, model }`, what it starts as.
+function M.start(cmd, opts)
+  opts = opts or {}
+  local self = setmetatable({
+    plan = require("relay.plan").new(),
+    requests = 0,
+    stderr = {},
+    granted = {},
+    info = { agent = opts.agent or "claude", model = opts.model, mode = opts.mode or "read" },
+  }, Session)
+  local pending = ""
+  local function lines(data)
+    pending = pending .. data
+    while true do
+      local nl = pending:find("\n", 1, true)
+      if not nl then
+        break
+      end
+      local line = pending:sub(1, nl - 1)
+      pending = pending:sub(nl + 1)
+      local ok, ev = pcall(vim.json.decode, line)
+      if ok and type(ev) == "table" then
+        self:event(ev)
+      end
+    end
+  end
+  self.handle = vim.system(cmd, {
+    env = opts.env,
+    stdin = true,
+    text = true,
+    stdout = function(_, data)
+      if data then
+        vim.schedule(function()
+          lines(data)
+        end)
+      end
+    end,
+    stderr = function(_, data)
+      if data then
+        table.insert(self.stderr, data)
+      end
+    end,
+  }, function(res)
+    vim.schedule(function()
+      local was = self.handle
+      self.handle = nil
+      if was and self.turn then
+        local why = vim.trim(table.concat(self.stderr))
+        self:finish(
+          ("%s exited %d%s"):format(cmd[1], res.code, why ~= "" and ": " .. why:sub(1, 300) or "")
+        )
+      end
+    end)
+  end)
+  return self
+end
+
+return M

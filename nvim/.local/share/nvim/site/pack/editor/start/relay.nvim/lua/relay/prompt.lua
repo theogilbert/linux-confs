@@ -1,0 +1,215 @@
+-- The text sent to the model, and the reply read back out of it.
+local M = {}
+
+-- The code that is sent, numbered, the selected lines marked with `>`
+-- so the model can tell what it is asked about from what is only there
+-- to read.
+local function numbered(ctx)
+  local width = #tostring(ctx.window.last)
+  local out = {}
+  for i, line in ipairs(ctx.window.lines) do
+    local n = ctx.window.first + i - 1
+    local picked = ctx.range and n >= ctx.range[1] and n <= ctx.range[2]
+      or (not ctx.range and n == ctx.cursor)
+    table.insert(out, ("%s%" .. width .. "d | %s"):format(picked and ">" or " ", n, line))
+  end
+  return table.concat(out, "\n")
+end
+
+local function header(ctx)
+  local parts = {
+    ("File: %s%s"):format(ctx.path, ctx.filetype ~= "" and " (" .. ctx.filetype .. ")" or ""),
+  }
+  local w = ctx.window
+  local span = w.first == 1 and w.last == ctx.total and "the whole file"
+    or ("lines %d-%d of %d"):format(w.first, w.last, ctx.total)
+  if w.scope and span ~= "the whole file" then
+    local kind = w.scope:gsub("_", " ")
+    span = ("the enclosing %s, %s"):format(kind, span)
+  end
+  table.insert(parts, "")
+  table.insert(parts, ("The code (%s), as `marker line | text`:"):format(span))
+  table.insert(parts, "````")
+  table.insert(parts, numbered(ctx))
+  table.insert(parts, "````")
+  if #ctx.diagnostics > 0 then
+    table.insert(parts, "")
+    table.insert(parts, "Diagnostics:")
+    for _, d in ipairs(ctx.diagnostics) do
+      local source = d.source and " [" .. d.source .. "]" or ""
+      table.insert(parts, ("- line %d, %s%s: %s"):format(d.line, d.severity, source, d.message))
+    end
+  end
+  return parts
+end
+
+local function range_name(range)
+  if range[1] == range[2] then
+    return "line " .. range[1]
+  end
+  return ("lines %d-%d"):format(range[1], range[2])
+end
+
+function M.edit(ctx, instruction)
+  local which = range_name(ctx.range)
+  local parts = {
+    "You are rewriting part of a file in the user's editor.",
+    "The lines to rewrite are marked with `>`.",
+    "",
+  }
+  vim.list_extend(parts, header(ctx))
+  vim.list_extend(parts, {
+    "",
+    "Instruction: " .. instruction,
+    "",
+    ("Reply with only the new text that replaces %s: no line numbers, no markers, "):format(which)
+      .. "no markdown fences, no explanation. Keep the indentation of the surrounding code. "
+      .. "Do not repeat any line outside the marked ones.",
+  })
+  return table.concat(parts, "\n")
+end
+
+-- What the agent may do to see more than it is sent: the tools it has,
+-- or the plain fact that it has none -- which, left unsaid, it fills by
+-- writing out the calls it would have made as text in the answer.
+-- `mode` is the conversation's (`relay.permission`): read-only unless
+-- it says otherwise.
+local function reach(ctx, tools, mode)
+  if mode == "plan" then
+    return "You are in plan mode: look around with your read and search tools, and propose "
+      .. "what you would change rather than change it. "
+      .. ("Paths are relative to %s."):format(vim.fn.getcwd())
+  end
+  if mode and mode ~= "read" then
+    return "You may use your tools, including ones that change files or run commands: call "
+      .. "them directly. The editor may ask the user to approve such a call as you make it "
+      .. "(an edit is shown to them as a diff), so do not ask for permission in your reply; "
+      .. "if a call is refused, say what you would have done instead. "
+      .. ("Paths are relative to %s."):format(vim.fn.getcwd())
+  end
+  if tools and #tools > 0 then
+    local where = ctx and ("the rest of %s, or other files of the project"):format(ctx.path)
+      or "the files of the project"
+    return ("If what you are given is not enough, you may look further with %s, read-only: "):format(
+      table.concat(tools, ", ")
+    ) .. ("%s. Paths are relative to %s."):format(where, vim.fn.getcwd())
+  end
+  return "You have no tools and cannot read files: answer from the code above, and if it "
+    .. "is not enough, say what else you would need to see."
+end
+
+-- `tools` is what the agent may use to look further (`relay.session`),
+-- nil for none; `mode` the conversation's.
+function M.ask(ctx, question, tools, mode)
+  local about = ctx.range and ("the marked %s"):format(range_name(ctx.range))
+    or ("this file (the cursor is on line %d, marked with `>`)"):format(ctx.cursor or 1)
+  local parts = { "The user has a question about " .. about .. ".", "" }
+  vim.list_extend(parts, header(ctx))
+  vim.list_extend(parts, {
+    "",
+    "Question: " .. question,
+    "",
+    reach(ctx, tools, mode),
+    "",
+    "Answer in markdown, briefly. Refer to code by line number where it helps.",
+  })
+  return table.concat(parts, "\n")
+end
+
+-- The code a question is about, sent along with it in a conversation
+-- already going: what `ask` puts around a first question.
+function M.about(ctx)
+  local about = ctx.range and ("the marked %s"):format(range_name(ctx.range))
+    or ("this file (the cursor is on line %d, marked with `>`)"):format(ctx.cursor or 1)
+  local parts = { "The question is about " .. about .. ".", "" }
+  vim.list_extend(parts, header(ctx))
+  return table.concat(parts, "\n")
+end
+
+-- An edit asked of an agent in a conversation: it makes it with its
+-- own edit tool, and the user reviews it as a diff.
+function M.edit_request(ctx, instruction)
+  local parts = {
+    ("Edit %s of %s: %s"):format(range_name(ctx.range), ctx.path, instruction),
+    "",
+    "Make the change with your edit tool now, whatever mode the conversation is in: the user "
+      .. "reviews it as a diff before it is written. Change only the marked lines unless the "
+      .. "instruction needs more, and keep the indentation of the surrounding code. "
+      .. ("Paths are relative to %s. Then say in a sentence what you changed."):format(
+        vim.fn.getcwd()
+      ),
+    "",
+  }
+  vim.list_extend(parts, header(ctx))
+  return table.concat(parts, "\n")
+end
+
+-- The first message of a chat: no code of its own, only where the user
+-- is, and what they wrote -- code they send along comes in the message.
+function M.chat(message, tools, mode)
+  return table.concat({
+    ("The user is talking to you from their editor (Neovim), in the project at %s."):format(
+      vim.fn.getcwd()
+    ),
+    "They may send code from it along with a message, as a path, its lines and a fence.",
+    "",
+    message,
+    "",
+    reach(nil, tools, mode),
+    "",
+    "Answer in markdown, briefly.",
+  }, "\n")
+end
+
+-- A selection sent along with a message: where it is and the code.
+function M.attachment(path, first, last, lines, filetype)
+  local where = first == last and ("%s:%d"):format(path, first)
+    or ("%s:%d-%d"):format(path, first, last)
+  return table.concat(
+    { where .. ":", "````" .. (filetype or ""), table.concat(lines, "\n"), "````" },
+    "\n"
+  )
+end
+
+-- A thread picked up by a new agent, the last one having gone: the
+-- question as it was first asked, what was said since, and the reply.
+function M.resume(ctx, turns, reply, tools, mode)
+  local first = ctx and M.ask(ctx, turns[1].question, tools, mode)
+    or M.chat(turns[1].question, tools, mode)
+  local parts = { first, "", "Your answer:", turns[1].answer }
+  for i = 2, #turns do
+    vim.list_extend(
+      parts,
+      { "", "The user replied: " .. turns[i].question, "", "Your answer:", turns[i].answer }
+    )
+  end
+  vim.list_extend(parts, { "", "The user replied: " .. reply })
+  return table.concat(parts, "\n")
+end
+
+-- Put before the next message when the user has switched mode since
+-- the last: what the agent may do now.
+function M.switched(mode, tools)
+  return ("(The user switched to %s mode. %s)"):format(
+    require("relay.permission").name(mode),
+    reach(nil, tools, mode)
+  )
+end
+
+-- The reply to an edit as lines: blank lines around it dropped, and a
+-- fence around the whole of it, which a model adds however it is told.
+function M.lines(reply)
+  local lines = vim.split(reply, "\n", { plain = true })
+  while #lines > 0 and vim.trim(lines[1]) == "" do
+    table.remove(lines, 1)
+  end
+  while #lines > 0 and vim.trim(lines[#lines]) == "" do
+    table.remove(lines)
+  end
+  if #lines >= 2 and lines[1]:match("^%s*```") and lines[#lines]:match("^%s*```%s*$") then
+    lines = vim.list_slice(lines, 2, #lines - 1)
+  end
+  return lines
+end
+
+return M

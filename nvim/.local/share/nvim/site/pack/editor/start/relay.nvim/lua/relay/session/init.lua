@@ -1,0 +1,243 @@
+-- A conversation with an agent that stays running between turns, so a
+-- reply to an answer goes to the process that gave it.
+--
+-- A backend says how with its `session` entry, `{ kind, cmd }`; `kind`
+-- names the module under `relay.session` that speaks to it. Each one
+-- returns an object with the same methods:
+--
+--   send(text, { on_text, on_thinking, on_tool, on_tool_done, on_done })
+--     one turn: the reply as it arrives (`on_text(chunk)`), what it
+--     thinks meanwhile where it says (`on_thinking(chunk)`), each tool
+--     it calls (`on_tool({ id, name, input })`) and what that gave back
+--     (`on_tool_done(id, { error, content, meta })`), then once, on the
+--     main loop, `on_done(err, text, { duration, tokens })`; false
+--     (having called none) when a turn is already running. What the
+--     account has left goes to `relay.usage` as it is reported.
+--   cancel()   stops the turn running, keeping the conversation
+--   close()    ends the process
+--   alive()    whether it is still running
+--   busy()     whether a turn is running
+--   modes()    the modes it can be put in, `{ id, name }`
+--   set_mode(id)
+--   can_clear  whether `/clear`, sent as typed, clears it
+--   info       `{ agent, model, mode, agent_mode, context = { used,
+--              size }, cost, commands, session_id }` as the agent
+--              reports them,
+--              `M.changed()` called whenever they change
+--
+-- `stream-json` is Claude Code's; `acp` the Agent Client Protocol's
+-- (copilot, gemini).
+local config = require("relay.config")
+
+local M = {}
+
+local kinds = {
+  ["stream-json"] = "relay.session.stream_json",
+  acp = "relay.session.acp",
+}
+
+-- Every session still open, so `:RelayCancel` and leaving the editor
+-- can reach them.
+local open = {}
+
+-- The backend's session spec, or nil when it has none.
+function M.spec(name)
+  local backend = config.backends[name or config.backend]
+  local spec = backend and backend.session
+  if not spec or not kinds[spec.kind] then
+    return nil
+  end
+  return spec, backend
+end
+
+-- The tools a question may use: `ask.tools`, none when false.
+function M.tools()
+  local tools = config.ask.tools
+  return type(tools) == "table" and tools or {}
+end
+
+-- The same, as the prompt names them to the agent: an ACP agent has
+-- tools of its own, which relay limits to reads and searches.
+function M.tools_named()
+  local tools = M.tools()
+  local spec = M.spec()
+  if #tools > 0 and spec and spec.kind == "acp" then
+    return { "your read and search tools" }
+  end
+  return tools
+end
+
+-- The modes the configured backend's sessions can be put in.
+function M.modes()
+  local spec = M.spec()
+  return require("relay.permission").modes(spec and spec.kind)
+end
+
+-- The slash commands the last agent to say listed, for the prompt to
+-- complete before a conversation has an agent of its own.
+local commands = {}
+
+function M.saw_commands(list)
+  if type(list) == "table" and #list > 0 then
+    commands = list
+  end
+end
+
+function M.commands()
+  return commands
+end
+
+local listeners = {}
+
+--- `fn()` whenever what a session reports changes: its model, mode,
+--- context.
+function M.on_change(fn)
+  table.insert(listeners, fn)
+end
+
+function M.changed()
+  for _, fn in ipairs(listeners) do
+    pcall(fn)
+  end
+end
+
+--- The configured backend's conversations in this directory, latest
+--- first, `{ id, time, first }` each, to `cb(err, list)`: claude's from
+--- its files, an ACP agent's by asking one started for it.
+function M.list(cb)
+  local spec = M.spec()
+  if not spec then
+    return cb(("%s has no session"):format(config.backend))
+  end
+  if spec.kind ~= "acp" then
+    return cb(nil, require("relay.transcript").list())
+  end
+  local s, err = M.open(nil, { listing = true })
+  if not s then
+    return cb(err)
+  end
+  s:on_ready(function(err2)
+    if err2 then
+      s:close()
+      return cb(err2)
+    end
+    s:list(function(err3, list)
+      s:close()
+      cb(err3, list)
+    end)
+  end)
+end
+
+-- Whether a session of the configured backend can pick up conversation
+-- `id`: claude's when it has it on disk, an ACP agent's by asking it.
+function M.can_resume(id)
+  local spec = M.spec()
+  if not spec or not id then
+    return false
+  end
+  if spec.kind == "acp" then
+    return true
+  end
+  return spec.resume ~= nil and require("relay.transcript").find(id) ~= nil
+end
+
+-- A new session for the configured backend, in `mode`
+-- (`ask.permissions` by default), or nil and why. `opts.resume` is the
+-- id of a conversation to pick up rather than start one; an ACP agent
+-- keeps what it replays of it in `history` with `opts.history`, and
+-- with `opts.listing` opens no conversation, there to `list` them.
+function M.open(mode, opts)
+  opts = opts or {}
+  mode = mode or require("relay.permission").mode()
+  local spec, backend = M.spec()
+  if not spec then
+    return nil, ("%s has no session"):format(config.backend)
+  end
+  local cmd = vim.list_extend({}, spec.cmd)
+  -- The tools it may use and what it must ask about, as this backend
+  -- spells them (`spec.tools`).
+  if spec.tools then
+    vim.list_extend(cmd, spec.tools(M.tools(), mode, spec.builtin))
+  end
+  -- The session's own `model_flag` where it has one: false for an
+  -- agent whose model is not picked on its command line.
+  local model_flag = backend.model_flag
+  if spec.model_flag ~= nil then
+    model_flag = spec.model_flag
+  end
+  if backend.model and model_flag then
+    vim.list_extend(cmd, { model_flag, backend.model })
+  end
+  if opts.resume and spec.resume then
+    vim.list_extend(cmd, spec.resume(opts.resume))
+  end
+  if vim.fn.executable(cmd[1]) == 0 then
+    return nil, cmd[1] .. " is not on $PATH"
+  end
+  local ok, s = pcall(require(kinds[spec.kind]).start, cmd, {
+    mode = mode,
+    agent = config.backend,
+    model = backend.model,
+    resume = opts.resume,
+    history = opts.history,
+    listing = opts.listing,
+    env = spec.env,
+  })
+  if not ok then
+    return nil, tostring(s)
+  end
+  open[s] = true
+  local close = s.close
+  s.close = function(self)
+    open[self] = nil
+    close(self)
+  end
+  return s
+end
+
+-- The clock of `turn` (`turn.timer`, `turn.expire`) stopped while the
+-- user is asked whether a tool may run: the time it takes them is not
+-- the agent's. The returned function starts it again, for the whole
+-- `timeout`, once nothing more is waiting on them.
+function M.hold(turn)
+  turn.held = (turn.held or 0) + 1
+  if turn.timer and not turn.timer:is_closing() then
+    turn.timer:stop()
+  end
+  local released = false
+  return function()
+    if released then
+      return
+    end
+    released = true
+    turn.held = turn.held - 1
+    if turn.held == 0 and turn.timer and not turn.timer:is_closing() and turn.expire then
+      turn.timer:start(config.timeout, 0, turn.expire)
+    end
+  end
+end
+
+-- Stops the turns running in every session; how many there were.
+function M.cancel()
+  local n = 0
+  for s in pairs(open) do
+    if s:busy() then
+      s:cancel()
+      n = n + 1
+    end
+  end
+  return n
+end
+
+function M.close_all()
+  for s in pairs(open) do
+    s:close()
+  end
+end
+
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  group = vim.api.nvim_create_augroup("relay.session", {}),
+  callback = M.close_all,
+})
+
+return M

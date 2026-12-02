@@ -1,0 +1,406 @@
+*relay.txt*  Editor context to an LLM CLI and back
+
+==============================================================================
+CONTENTS                                                      *relay-contents*
+
+  1. Introduction ............................................. |relay-intro|
+  2. Commands ............................................... |relay-commands|
+  3. The review ............................................... |relay-review|
+  4. Sending to an agent ........................................ |relay-send|
+  5. Setup ..................................................... |relay-setup|
+
+==============================================================================
+1. INTRODUCTION                                                  *relay-intro*
+
+relay sends the selection, the code around it and its diagnostics to an
+LLM CLI you already have (`claude -p` by default), and brings the reply
+back as a diff to review or an answer to read. It can also type a
+reference to the selection into an agent running in a terminal.
+
+The CLI is run with no tools: it answers with text, and nothing touches
+a file until you accept it.
+
+Needs Neovim 0.10 or newer and common.nvim
+(https://github.com/theogilbert/common.nvim), whose prompt asks for
+instructions and questions.
+
+==============================================================================
+2. COMMANDS                                                   *relay-commands*
+
+                                                                  *:RelayEdit*
+:[range]RelayEdit [instruction]
+                        Rewrites the lines as instructed and opens the
+                        review (|relay-review|). Without a range, the
+                        current line; without an instruction, prompts for
+                        one. With a backend that has a session, the
+                        instruction goes to the latest conversation in
+                        the answers (a new one if there is none), marked
+                        `✎`; the agent makes the edit with its own tool
+                        and it is reviewed as any of its edits is, even
+                        in read-only mode. The file is saved first, as
+                        the agent edits it on disk. Key: `<leader>re`.
+
+                                                                   *:RelayAsk*
+:[range]RelayAsk [question]
+                        Answers a question about the lines, or about the
+                        file around the cursor without a range. With a
+                        backend that has a session, it goes to the latest
+                        conversation in the answers, marked `?`, with the
+                        code it is about sent along; a new one starts
+                        when there is none. In the
+                        `relay://answers` buffer, newest at the bottom,
+                        in a split with no line numbers or sign column.
+                        The question is quoted with `> `, grey
+                        (`RelayQuestionPending`) until answered, then
+                        `RelayQuestion` (linked to `Title`); its icon
+                        `RelayIconAsk` or `RelayIconEdit`. Under it, `path:line` in
+                        italics (`RelayReference`): `<C-]>` on it goes to
+                        the code. While waiting, a line (`RelayWaiting`)
+                        names the CLI and model, what was sent, and the
+                        seconds so far.
+                        Key: `<leader>ra`.
+
+The answers buffer is read-only: `i`, `a`, `o` (and capitals) start a
+reply, `<C-c>` stops the answer being written, `]p` and `[p` go to the
+next and previous prompt, `q` closes the window (the conversations
+stay, back with |:RelayAnswers|), `Q` ends the conversations and
+forgets them after asking, and `g?` lists the keys.
+
+Each tool call (the call, what it gave, the first 20 lines of its
+output) and what the agent thought before answering (`∴ Thinking`,
+`RelayThinking`, where the agent says) are folds, closed to their first
+line. `zo`, `zc`, `za` open and close the one under the cursor, `zR` and
+`zM` all of them; one opened while the answer is written stays open.
+
+                                                                *relay-plan*
+The agent's plan is a checklist in the answer, not the tool calls that
+write it, kept current: `≡ Plan · 1/3 done`, then `☑` done, `◐` in
+progress, `☐` to do (`RelayPlan`, `RelayPlanDone`, `RelayPlanActive`,
+`RelayPlanPending`). claude's session allows `TodoWrite`, which gives
+`-p` its task tools; an ACP agent sends its `plan` updates.
+
+While an answer streams, the window follows it down until the cursor is
+moved in it. Under a finished answer, a dim line says what it took:
+`✻ 12s · 2 tools · 340 tokens` (`RelayFooter`).
+
+                                                               *relay-usage*
+The answers window's status line says who answers, with which model
+and in what mode, in place of the buffer's name, and on the right what
+the latest conversation has used and what the account has left: >
+
+     claude · sonnet-5-5 · ask             ctx 12%  │  5h 42% · 7d 13%
+<
+`ctx` is how much of the model's context the conversation fills
+(`RelayContext`, `RelayContextWarn` past 70%, `RelayContextError` past
+90%). The account's quota is claude's five-hour
+and weekly windows: `RelayUsage`, `RelayUsageWarn` past 90%,
+`RelayUsageError` once refused. Copilot reports only its conversation,
+the context and what it cost. Where the status line is global
+(`laststatus=3`) this is the window bar. Colours: `RelayStatus`,
+`RelayStatusAgent`, `RelayStatusMode`, and each mode in its colour as
+Claude Code shows it: `RelayStatusModeRead` (dim), `RelayStatusModeAsk`,
+`RelayStatusModeAcceptEdits` (purple), `RelayStatusModePlan` (teal),
+`RelayStatusModeAuto` (yellow). For a statusline of your own,
+`require("relay").usage()` is the account's line ("" until reported).
+
+                                                               *relay-reply*
+With a backend that has a `session` (claude), a question starts a
+thread: the CLI is kept running, the answer streams in, and `r` on the
+thread asks a follow-up of the same process, which remembers the code
+and what was said. The answer lands under the thread's last one.
+|:RelayCancel| stops an answer and keeps the thread. The process is
+closed after `answer.idle`, when the answers buffer is wiped and when
+Neovim exits; a reply after that resends the thread to a new one.
+
+                                                                *:RelayAnswers*
+:RelayAnswers           Shows the answers split, or closes the one in
+                        this tab. Key: `<leader>rp`.
+
+                                                                  *relay-mcp*
+The MCP servers the CLI is configured with are the agent's in relay
+too: claude's (`claude mcp add`, a project's `.mcp.json`, settings) and
+copilot's own. Their tools show as `github · search_code {…}` and are
+asked about like any other; name one in `ask.tools`
+(`"mcp__github__search_code"`) to let it run without asking. A server
+that did not connect is said once. Claude.ai's connectors (Gmail,
+Calendar, Drive...) are left out of relay's claude: `session.env`.
+
+                                                               *relay-resume*
+The conversations of a project are kept between sessions, in
+`stdpath("state")/relay` (one file per working directory, the latest
+20). The first time the answers are opened after a restart they are
+back as they were. A reply to one picks it up by its id where the agent
+still has it (claude keeps its conversations, relay's too, under
+`~/.claude/projects`), and resends it to a new agent otherwise. Wiping
+the answers buffer forgets them; `answer.persist = false` keeps
+nothing.
+
+                                                                *:RelayResume*
+:RelayResume [id]       Picks up a conversation by its id, wherever it
+                        was started: a terminal, an IDE, relay. What
+                        was said in a claude conversation is shown in
+                        the answers, and a reply goes on with it.
+                        Without an id, a list of this project's
+                        conversations, latest first. The backend's
+                        `session.resume(id)` gives the flags (claude:
+                        `--resume <id>`). Relay's own can be continued
+                        with `claude --resume <id>`. An ACP agent
+                        (copilot) is asked instead: `session/list` for
+                        the list, `session/load` to show one as it
+                        replays it; a reply to an idle conversation
+                        picks it up with `session/resume`, or
+                        `session/load`. Each needs the agent to support
+                        it.
+
+                                                                *relay-slash*
+A question, reply or chat message that starts with `/` (`/compact`,
+`/model sonnet`, `/cost`) goes to the agent as typed, in its
+conversation, and what the command says shows as the answer. `/` at the
+start of the prompt offers the commands the agent last listed.
+
+`/clear` goes to the agent where it clears on it (claude; an ACP agent
+listing a `clear` command), and closes the agent otherwise. Either way
+relay forgets what was said, so nothing is resent or kept for the next
+session. What the answers show of it is
+greyed (`RelayCleared`) under a `conversation cleared` line.
+
+                                                                  *:RelayChat*
+:[range]RelayChat [message]
+                        Starts a conversation with the agent in the
+                        answers split, not about one selection; with a
+                        range, the lines go along with the first
+                        message. It is not closed when idle, and is
+                        replied to like any thread (|relay-reply|).
+                        Needs a backend with a `session`. Key:
+                        `<leader>rc`.
+
+                                                                  *:RelaySend*
+:[range]RelaySend       While the answers split is shown in this tab,
+                        adds the lines to its latest conversation: a
+                        reply is drafted and the code goes along with
+                        it. Otherwise types `@path#L10-20 ` into a
+                        running agent's prompt (|relay-send|), or
+                        `@path ` without a range. Key: `<leader>rs`.
+
+                                                                  *:RelayMode*
+:RelayMode [mode]       Switches the mode of the conversation under the
+                        cursor in the answers, or of the latest (with
+                        none yet, the mode the next starts in); a menu
+                        without an argument. `<S-Tab>` in the answers
+                        goes round them. The agent is told with the next
+                        message. See `ask.permissions` for the modes.
+
+                                                                *:RelayCancel*
+:RelayCancel            Stops every request in flight.
+
+==============================================================================
+3. THE REVIEW                                                   *relay-review*
+
+An edit opens in a new tab: the file on the left and, on the right, the
+file as the edit leaves it, in diff mode. The right side is an ordinary
+buffer and can be changed before it is accepted.
+
+With uatis installed, the proposal is drawn against the file by
+`uatis.compare` instead, in a tab showing the proposal: `]c` and `[c`
+between changes, `<leader>go` side by side, `<leader>gm` the line or
+structural diff. Ending the comparison (`q`) drops the edit.
+`review.uatis = false` keeps diff mode.
+
+                                                                *:RelayAccept*
+<CR>, :RelayAccept      Writes the proposal into the file, as one undo
+                        step, and closes the tab. Only the lines that
+                        differ are written. Refused if the file changed
+                        during the review.
+
+                                                                *:RelayReject*
+q, :RelayReject         Drops the proposal and closes the tab. Closing
+                        the proposal window does the same.
+g?                      Lists the review's keys.
+
+If the file changes while the request is out, the reply goes to the
+unnamed register rather than to a review of lines that may have moved.
+
+==============================================================================
+4. SENDING TO AN AGENT                                            *relay-send*
+
+relay looks for an agent in this nvim's terminals only, including under
+a terminal's shell. A process whose name is in `terminal.match` counts
+as an agent. With one agent the reference goes to it; with several you
+pick one, each named by its agent, project, the title it set and its
+terminal (`claude · grannos · ✳ Fix the cache (terminal 12)`); with
+none it goes to the unnamed register. With `terminal.focus` the cursor
+then moves to the agent.
+
+==============================================================================
+5. SETUP                                                         *relay-setup*
+
+`require("relay").setup({...})` is optional. Tables are merged into the
+defaults, lists replaced whole. Any key can be `false`.
+
+backend                 Which entry of `backends` answers. Default
+                        `"claude"`.
+
+backends.{name}         A backend:
+                          `cmd`          the command, as a list
+                          `model`        passed as `model_flag <model>`
+                          `prompt_flag`  pass the prompt as
+                                         `prompt_flag <prompt>`; without
+                                         it the prompt goes to stdin
+                          `parse`        `function(stdout)` returning the
+                                         text, or nil and an error
+                          `session`      `{ kind, cmd, env, tools }`: a command
+                                         kept running for |:RelayAsk|, so
+                                         answers stream and take
+                                         replies; `kind` is
+                                         `"stream-json"` (Claude Code's)
+                                         or `"acp"` (Agent Client
+                                         Protocol: copilot, gemini);
+                                         `env` set in its environment
+                                         (claude: `ENABLE_CLAUDEAI_MCP_SERVERS
+                                         = "false"`, claude.ai's
+                                         connectors left out);
+                                         `tools(list, mode, builtin)`
+                                         the flags for `ask.tools`, the
+                                         starting mode and `builtin`,
+                                         the agent's own tools offered,
+                                         nil for all (claude's come to
+                                         about 20k tokens a
+                                         conversation; reading,
+                                         editing, commands, its plan
+                                         and ToolSearch alone to 9k,
+                                         without Skill and Task);
+                                         `resume(id)`
+                                         the flags that pick up a
+                                         conversation by its id
+                                         (|:RelayResume|);
+                                         `model_flag` in place of the
+                                         backend's, false for none.
+                                         `false` asks
+                                         one-shot.
+                        `claude` and `copilot` are defined. copilot's
+                        session speaks ACP (`copilot --acp --stdio`):
+                        relay allows its reads and searches and refuses
+                        every other tool. The copilot preset is tested
+                        against a stand-in, not copilot itself.
+
+timeout                 Milliseconds before a request is given up on.
+                        Default 120000.
+
+context.max_file_lines  A file up to this long is sent whole. Default 500.
+context.scope           Otherwise, the function, method or class around
+                        the selection (treesitter), when there is one no
+                        longer than `max_file_lines`. Default true.
+context.around          Failing that, the lines either side of the
+                        selection that are sent. Default 60.
+
+terminal.match          Process names that count as an agent. Default
+                        `{ "claude" }`.
+terminal.focus          Move to the agent after sending. Default true.
+terminal.format         `function(ref)` returning the text to send;
+                        `ref` is `{ path, first, last }`.
+
+ask.tools               What an agent answering a question may use to
+                        look further than the code it is sent: read-only,
+                        `{ "Read", "Grep", "Glob" }` by default; `false`
+                        for none. Each call shows as a dim line in the
+                        answer, after a circle: empty while it runs
+                        (`RelayToolRunning`), green once it succeeded
+                        (`RelayToolDone`), red where it failed, was
+                        refused or cut short (`RelayToolFailed`). The
+                        call is `RelayToolCall`, what it gave
+                        `RelayToolResult`; a command is coloured as
+                        shell by treesitter where there is a bash
+                        parser, `RelayCommand` otherwise, here and in
+                        the question whether it may run. `<C-]>` on a
+                        `Read` goes to what it read. An edit never has
+                        tools.
+
+ask.permissions         The mode a conversation starts in: what else the
+                        agent may do (|:RelayMode| switches it).
+                        `"read"` (default): nothing; anything else is
+                        refused. `"ask"`:
+                        anything, put to you first -- an edit as a diff
+                        in the review tab (`<CR>` lets the agent write it,
+                        as you left the proposal for claude; `q`
+                        refuses), any other tool as a question: deny
+                        (the default), allow once, or always allow that
+                        program or tool for the rest of the
+                        conversation. An edit to a file with unsaved
+                        changes is refused. claude's own
+                        `"acceptEdits"` (edits made without asking),
+                        `"plan"` (it proposes, changing nothing) and
+                        `"auto"` (its auto mode decides) ask you what
+                        they do not settle; an agent without them asks
+                        as `"ask"`. An ACP agent's own modes follow as
+                        `agent:<id>`.
+                        Questions come one at a time, and stopping the
+                        answer withdraws the one open. claude itself
+                        lets harmless read-only commands (`echo`, `ls`)
+                        through without asking, and the allow rules in
+                        your claude settings still apply.
+
+prompt.style            How an instruction, a question or a reply is
+                        asked for: `"dock"`, a box across the bottom of
+                        the code window; `"answers"`, typed into the
+                        answers buffer where the question will stay (an
+                        edit still asks docked); or `"float"`, in the
+                        middle of the editor. Default `"dock"`.
+prompt.paste            A long paste into the prompt shown collapsed,
+                        `[Pasted text #1 +42 lines]`, past `lines`
+                        lines or `bytes` bytes: the text is sent, the
+                        placeholder is what the answers show. Past
+                        `file` bytes it is written to a file under
+                        `stdpath("cache")/relay/paste` and the agent
+                        told where (a session backend; a one-shot one
+                        gets the text), and deleted `keep` days later
+                        (false: kept). Any paste: the terminal's (over
+                        ssh too), `p`, `<C-r>`, `:put`, the mouse. Not
+                        with the `"answers"` style. Default `{ lines =
+                        5, bytes = 800, file = 20000, keep = 7 }`; false
+                        for none.
+
+answer.split            `"vertical"`, `"horizontal"` or `"tab"`.
+answer.size             Columns (vertical) or rows (horizontal) of the
+                        split; nil for 80 or 15, never more than half
+                        the editor.
+answer.render           Draw a finished answer as it reads with
+                        render.nvim, when it is installed. Default true.
+answer.idle             Milliseconds a thread's agent is kept running
+                        with nothing asked. A reply after that starts a
+                        new one and resends the thread. Default 600000.
+answer.persist          Keep the conversations between sessions
+                        (|relay-resume|). Default true.
+answer.icons            Put before a prompt in the answers, by the action
+                        that sent it. Default `{ ask = "?", edit = "✎" }`.
+review.uatis            Draw an edit with uatis (|relay-review|) when it
+                        is installed. Default true.
+
+keys.edit, keys.ask, keys.send, keys.chat
+                        Global keys, in normal and visual mode. Defaults
+                        `<leader>re`, `<leader>ra`, `<leader>rs`,
+                        `<leader>rc`.
+keys.answers            Global key, normal mode: |:RelayAnswers|.
+                        Default `<leader>rp`.
+keys.accept, keys.reject
+                        In the review. Defaults `<CR>` and `q`.
+keys.copy               In the answers buffer: copy the markdown of the
+                        answer under the cursor, as written, to `"` and
+                        `+` where there is a clipboard. Default `gy`.
+keys.reply              In the answers buffer: reply to the answer under
+                        the cursor, in its thread (|relay-reply|).
+                        Default `r`.
+keys.mode               In the answers buffer: the conversation's next
+                        mode (|:RelayMode|). Default `<S-Tab>`.
+keys.hide, keys.close   In the answers buffer: close the window, the
+                        conversations kept; end them all and forget
+                        them, after asking. Defaults `q` and `Q`.
+keys.submit, keys.newline
+                        In the prompt for an instruction or a question,
+                        which takes several lines: the insert-mode keys
+                        that send it and that start a new line, each a
+                        key or a list. Defaults `<CR>` and
+                        `{ "<S-CR>", "<C-j>" }`; `<CR>` in normal mode
+                        always sends. For Enter as a new line:
+                        `submit = "<C-s>", newline = "<CR>"`.
+
+ vim:tw=78:ts=8:ft=help:norl:

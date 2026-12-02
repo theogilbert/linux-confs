@@ -1,0 +1,71 @@
+-- Commands and keys, and nothing else at startup: each loads the
+-- plugin the first time it is used.
+
+if vim.g.loaded_relay then
+  return
+end
+vim.g.loaded_relay = true
+
+if vim.fn.has("nvim-0.10") == 0 then
+  vim.notify("relay: needs Neovim 0.10 or newer", vim.log.levels.ERROR)
+  return
+end
+
+vim.api.nvim_create_user_command("RelayEdit", function(o)
+  require("relay").edit(o.line1, o.line2, o.args)
+end, { range = true, nargs = "*", desc = "relay: rewrite the lines as instructed" })
+
+-- Without a range, about the file around the cursor.
+vim.api.nvim_create_user_command("RelayAsk", function(o)
+  local first, last
+  if o.range > 0 then
+    first, last = o.line1, o.line2
+  end
+  require("relay").ask(first, last, o.args)
+end, { range = true, nargs = "*", desc = "relay: ask about the lines or the file" })
+
+-- Without a range, a reference to the file alone.
+vim.api.nvim_create_user_command("RelaySend", function(o)
+  local first, last
+  if o.range > 0 then
+    first, last = o.line1, o.line2
+  end
+  require("relay").send(first, last)
+end, { range = true, desc = "relay: refer the running agent to the lines or the file" })
+
+-- A conversation of its own; with a range, the lines go along.
+vim.api.nvim_create_user_command("RelayChat", function(o)
+  local first, last
+  if o.range > 0 then
+    first, last = o.line1, o.line2
+  end
+  require("relay").chat(first, last, o.args)
+end, { range = true, nargs = "*", desc = "relay: start a conversation with the agent" })
+
+-- The answers split, with the last session's conversations in it the
+-- first time.
+vim.api.nvim_create_user_command("RelayAnswers", function()
+  require("relay.answer").toggle()
+end, { desc = "relay: show or close the answers" })
+
+-- A conversation picked up by its id, wherever it was started.
+vim.api.nvim_create_user_command("RelayResume", function(o)
+  require("relay").resume(o.args)
+end, { nargs = "?", desc = "relay: resume a conversation by its id" })
+
+-- What the agent may do in the conversation: read-only, ask, ...
+vim.api.nvim_create_user_command("RelayMode", function(o)
+  require("relay").mode(o.args)
+end, {
+  nargs = "?",
+  complete = function()
+    return require("relay").mode_names()
+  end,
+  desc = "relay: switch the conversation's mode",
+})
+
+vim.api.nvim_create_user_command("RelayCancel", function()
+  require("relay").cancel()
+end, { desc = "relay: stop the requests in flight" })
+
+require("relay.keys").bind()

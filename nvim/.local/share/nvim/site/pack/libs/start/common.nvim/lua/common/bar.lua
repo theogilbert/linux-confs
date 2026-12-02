@@ -62,4 +62,18 @@ function M.hints(pairs, opts)
   return "%#" .. desc .. "#" .. table.concat(out, sep) .. "%<%*"
 end
 
+--- A key as a hint shows it: `<CR>` as `⏎`, `<S-CR>` as `⇧⏎`, `<C-s>`
+--- as `ctrl-s`; anything else as written.
+function M.pretty(lhs)
+  local named = { ["<CR>"] = "⏎", ["<S-CR>"] = "⇧⏎", ["<Esc>"] = "esc", ["<Tab>"] = "tab" }
+  if named[lhs] then
+    return named[lhs]
+  end
+  local ctrl = lhs:match("^<[Cc]%-(.+)>$")
+  if ctrl then
+    return "ctrl-" .. ctrl:lower()
+  end
+  return lhs
+end
+
 return M

@@ -265,8 +265,6 @@ end
 --- `opts.hl`     -- { shown, hidden }: CommonColumnShown/Hidden
 --- `opts.signs`  -- { shown = "󰄲", hidden = "󰄱" }
 --- `opts.ns`     -- the namespace its signs go in
---- `opts.win_ns` -- a highlight namespace for its window, for a plugin
----                  whose groups live in one
 --- Returns the window.
 function M.open(all, visible, on_change, opts)
   if p.win and vim.api.nvim_win_is_valid(p.win) then
@@ -284,7 +282,6 @@ function M.open(all, visible, on_change, opts)
     ),
     signs = vim.tbl_extend("force", { shown = "󰄲", hidden = "󰄱" }, opts.signs or {}),
     ns = opts.ns,
-    win_ns = opts.win_ns,
   }
 
   local shown = {}
@@ -331,9 +328,6 @@ function M.open(all, visible, on_change, opts)
     title_pos = "center",
   })
   p.win = win
-  if opts.win_ns then
-    vim.api.nvim_win_set_hl_ns(win, opts.win_ns)
-  end
   vim.wo[win].signcolumn = "yes:1"
   -- A space after the sign, so a name never sits flush against it.
   vim.wo[win].statuscolumn = "%s "

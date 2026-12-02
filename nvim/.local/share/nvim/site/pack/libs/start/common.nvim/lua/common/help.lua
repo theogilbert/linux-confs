@@ -172,8 +172,6 @@ end
 ---                  CommonHelp* ones, for a plugin with its own colours
 --- `opts.zindex` -- 200 by default: over any float of the caller's, as
 ---                  a help asked for from inside one has to be
---- `opts.win_ns` -- a highlight namespace for its window, for a plugin
----                  whose groups live in one
 function M.float(rows, opts)
   opts = opts or {}
   local lines, marks = M.lines(rows, opts)
@@ -231,9 +229,6 @@ function M.float(rows, opts)
     })
   )
   vim.wo[win].wrap = false
-  if opts.win_ns then
-    vim.api.nvim_win_set_hl_ns(win, opts.win_ns)
-  end
 
   -- Back to the window it was asked from: Neovim would otherwise pick
   -- the successor itself, the top-left window of the layout.

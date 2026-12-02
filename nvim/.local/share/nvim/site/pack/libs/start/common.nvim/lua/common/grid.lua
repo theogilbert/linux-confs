@@ -302,7 +302,8 @@ end
 --- `t.widths()`   -- the drawn columns' widths
 --- `t.row()`      -- the row `scroll` carries the cursor to, if any
 --- `t.column()`   -- the name of the column under the cursor, or nil
---- `t.all()`, `t.visible()` -- every column, and those shown in order
+--- `t.all()`, `t.visible()` -- every column (nil before there is a
+---                             table: `c` does nothing), and those shown
 --- `t.set_visible(list)`    -- shows `list`, in that order, and redraws
 --- `t.after()`    -- called after a scroll (to redraw `indicators`)
 --- `t.picker`     -- opts for `common.columns.open`
@@ -341,7 +342,12 @@ function M.bindings(t)
     table.insert(out, {
       keys.pick,
       function()
-        columns.open(t.all(), t.visible(), t.set_visible, t.picker)
+        -- Nothing to choose from before a table is drawn: a pane still
+        -- waiting on its first result.
+        local all = t.all()
+        if all then
+          columns.open(all, t.visible(), t.set_visible, t.picker)
+        end
       end,
       "choose and order the columns shown",
       group = t.group,

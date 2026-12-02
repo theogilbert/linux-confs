@@ -130,7 +130,10 @@ end
 --- `opts.wrap`       -- true by default
 --- `opts.winhighlight`, `opts.zindex`, `opts.border` ("rounded"),
 --- `opts.filetype`
---- `opts.events`     -- what closes it, on the buffer it is over
+--- `opts.events`     -- what closes it, on the buffer it is over: by
+---                      default a move, an edit, leaving the buffer, or
+---                      the window scrolling -- a float placed at the
+---                      cursor stays put while the text runs past it
 --- `opts.buf`        -- that buffer, the current one by default
 function Hover:open(lines, opts)
   opts = opts or {}
@@ -197,7 +200,7 @@ function Hover:open(lines, opts)
   self.win, self.buf, self.key = win, buf, opts.key
 
   self.dismiss = vim.api.nvim_create_autocmd(
-    opts.events or { "CursorMoved", "CursorMovedI", "InsertEnter", "BufLeave" },
+    opts.events or { "CursorMoved", "CursorMovedI", "InsertEnter", "BufLeave", "WinScrolled" },
     {
       buffer = from,
       once = true,

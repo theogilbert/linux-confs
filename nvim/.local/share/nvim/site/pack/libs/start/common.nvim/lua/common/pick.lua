@@ -120,21 +120,23 @@ function M.select(items, opts, cb)
   end)
 end
 
---- Asks a yes-or-no `question`; `cb()` on yes only. The no comes first,
---- so a reflexive `<CR>` does nothing.
+--- Asks a yes-or-no `question` (`common.confirm`); `cb()` on yes only.
+--- The no comes first, so a reflexive `<CR>` does nothing.
 ---
---- `opts.yes`, `opts.no` -- what the two answers say ("Yes", "No")
+--- `opts.yes`, `opts.no` -- what the two answers say ("Yes", "No"),
+---                          the key marked with `&` or the first letter
 --- `opts.on_no`          -- `f()` on no or on nothing chosen
+--- `opts.title`          -- whose question it is
 function M.confirm(question, cb, opts)
   opts = opts or {}
-  local yes, no = opts.yes or "Yes", opts.no or "No"
-  vim.ui.select({ no, yes }, { prompt = question }, function(choice)
-    if choice == yes then
+  local yes, no = opts.yes or "&Yes", opts.no or "&No"
+  require("common.confirm").ask(question, function(index)
+    if index == 2 then
       cb()
     elseif opts.on_no then
       opts.on_no()
     end
-  end)
+  end, { choices = { no, yes }, title = opts.title })
 end
 
 return M

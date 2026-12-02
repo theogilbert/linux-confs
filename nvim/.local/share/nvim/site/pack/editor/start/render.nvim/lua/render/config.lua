@@ -130,5 +130,7 @@ return {
     bullets = { "•", "◦", "▪" },
     tasks = { "☐", "✓" },
     citation = "▎ ",
+    -- In front of a picture's words; `false` for none.
+    image = "🖼",
   },
 }

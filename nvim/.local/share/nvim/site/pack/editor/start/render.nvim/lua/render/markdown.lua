@@ -23,7 +23,11 @@
 --   headings, tables,          true unless it is `false`
 --   citations, lists
 --   groups                     `{ bold, italic, strike, code, math,
---                              link }`, the highlight each is drawn in
+--                              link, image }`, the highlight each is
+--                              drawn in; `image` goes over a picture's
+--                              words, on top of the link's colour
+--   image                      the glyph in front of a picture's
+--                              words (M.IMAGE), or `false` for none
 --   link(url, words, image)    a link the caller knows better than
 --                              "a page": `{ text, hl, ref }` to draw it
 --                              so, nil for the ordinary reading
@@ -46,7 +50,12 @@ M.GROUPS = {
   code = "RenderCode",
   math = "RenderMath",
   link = "RenderLink",
+  image = "RenderImage",
 }
+
+-- What says the words after it stood for a picture, which a terminal
+-- has nowhere to put.
+M.IMAGE = "🖼"
 
 --- Whether a reading is on: everything is, unless it was turned off.
 local function on(opts, what)
@@ -268,10 +277,15 @@ local function styled(runs, named)
   at = 0
   for _, run in ipairs(runs) do
     local piece, style = {}, nil
-    --- What has been gathered so far, as a run of its own.
+    --- What has been gathered so far, as a run of its own: with the
+    --- run's own style -- a picture's -- under the emphasis on it.
     local function keep()
       if #piece > 0 then
-        table.insert(out, { table.concat(piece), run[2], ref = run.ref, style = style })
+        local both = style
+        if run.style then
+          both = vim.list_extend(vim.list_extend({}, run.style), style or {})
+        end
+        table.insert(out, { table.concat(piece), run[2], ref = run.ref, style = both })
       end
       piece = {}
     end
@@ -349,13 +363,24 @@ function M.inline(text, opts)
   --- better claim already has them. In the order they are looked for: a
   --- link owns the URL inside it, a URL owns whatever is at the end of
   --- it.
-  local function claim(from, to, drawn, hl, ref, code)
+  local function claim(from, to, drawn, hl, ref, code, image)
     for _, taken in ipairs(found) do
       if from <= taken.to and to >= taken.from then
         return
       end
     end
-    table.insert(found, { from = from, to = to, text = drawn, hl = hl, ref = ref, code = code })
+    table.insert(
+      found,
+      { from = from, to = to, text = drawn, hl = hl, ref = ref, code = code, image = image }
+    )
+  end
+
+  -- A picture's words are not the author's sentence but what the
+  -- picture showed: said so by a glyph in front of them, and by a
+  -- highlight on them.
+  local glyph = opts.image == nil and M.IMAGE or opts.image
+  if glyph then
+    glyph = require("render.emoji").picture(glyph) .. " "
   end
 
   --- The words of a link whose `[` is at `from`, as they are drawn.
@@ -367,18 +392,19 @@ function M.inline(text, opts)
   --- its backticks. One that only starts in there and runs on past the
   --- bracket is left alone, and so is the link.
   local function worded(from, label)
-    local spanned = false
+    local spanned, pictured = false, false
     for i = #found, 1, -1 do
       local span = found[i]
-      if span.code and span.from > from and span.to <= from + #label then
+      if span.from > from and span.to <= from + #label then
+        pictured = pictured or span.image
         table.remove(found, i)
         spanned = true
       end
     end
     if spanned then
-      return (M.inline(label, opts))
+      return (M.inline(label, vim.tbl_extend("force", opts, { image = false }))), pictured
     end
-    return unescaped(label)
+    return unescaped(label), false
   end
 
   --- A formula, claimed: what is inside one is TeX and not markdown --
@@ -484,7 +510,8 @@ function M.inline(text, opts)
       end
     end
     local function link(from, to, label, url)
-      label = worded(from, label)
+      local pictured
+      label, pictured = worded(from, label)
       -- `![alt](src)` is a picture, which a terminal has nowhere to
       -- put: it is drawn as what its author said it was, and the `!`
       -- that made it a picture goes with the brackets.
@@ -501,22 +528,78 @@ function M.inline(text, opts)
           kind = where(url),
           text = label,
           href = url,
-        })
+        }, nil, image or pictured)
       end
     end
+    local function coded(i)
+      for _, taken in ipairs(found) do
+        if taken.code and i >= taken.from and i <= taken.to then
+          return taken
+        end
+      end
+    end
+    local function escaped(i)
+      local n = 0
+      while i - n > 1 and text:sub(i - n - 1, i - n - 1) == "\\" do
+        n = n + 1
+      end
+      return n % 2 == 1
+    end
+    -- The `[` a `]` closes is the one that balances it, as CommonMark
+    -- has it, and not the first on the line: `[[x](a)](b)` is a
+    -- bracket, a link and the rest of the brackets. Brackets in a code
+    -- span are code.
+    local function opener(close)
+      local depth, i = 0, close - 1
+      while i >= 1 do
+        local span = coded(i)
+        if span then
+          i = span.from
+        else
+          local c = text:sub(i, i)
+          if c == "\n" then
+            return nil
+          elseif c == "]" and not escaped(i) then
+            depth = depth + 1
+          elseif c == "[" and not escaped(i) then
+            if depth == 0 then
+              return i
+            end
+            depth = depth - 1
+          end
+        end
+        i = i - 1
+      end
+    end
+    -- Where the links are, to keep one out of another: a link's words
+    -- may hold a picture but not another link, so in `[[x](a)](b)` the
+    -- inner one is the link and the outer brackets are text, which is
+    -- what GitLab draws.
+    local linked = {}
     local at = 1
     while true do
-      local from, open, label = text:find("%[([^%]\n]*)%]%(", at)
-      if not from then
+      local close = text:find("%]%(", at)
+      if not close then
         break
       end
-      local to, url = address(open)
+      at = close + 1
+      local from = not coded(close) and not escaped(close) and opener(close)
+      local inside = false
+      for _, other in ipairs(linked) do
+        inside = inside or (from and other.from > from and other.to < close)
+      end
+      local to, url
+      if from and not inside then
+        to, url = address(close + 1)
+      end
       if to then
+        local image = from > 1 and text:sub(from - 1, from - 1) == "!"
         -- `\_` in an address is the `_` it escapes, as in prose.
-        link(from, to, label, (url:gsub("\\(%p)", "%1")))
+        link(from, to, text:sub(from + 1, close - 1), (url:gsub("\\(%p)", "%1")))
+        if not image then
+          table.insert(linked, { from = from, to = to })
+        end
         at = to + 1
-      else
-        at = open + 1
       end
     end
   end
@@ -540,11 +623,12 @@ function M.inline(text, opts)
         local after = text:sub(to + 1, to + 1)
         local image = from > 1 and text:sub(from - 1, from - 1) == "!"
         if href and after ~= "(" and after ~= ":" then
-          claim(image and from - 1 or from, to, worded(from, label), groups.link, {
+          local words, pictured = worded(from, label)
+          claim(image and from - 1 or from, to, words, groups.link, {
             kind = where(href),
             text = label,
             href = href,
-          })
+          }, nil, image or pictured)
         end
       end
     end
@@ -612,7 +696,16 @@ function M.inline(text, opts)
     if mark.from > cursor then
       table.insert(runs, { text:sub(cursor, mark.from - 1) })
     end
-    table.insert(runs, { mark.text, mark.hl, ref = mark.ref, code = mark.code })
+    if mark.image and glyph then
+      table.insert(runs, { glyph, nil, ref = mark.ref })
+    end
+    table.insert(runs, {
+      mark.text,
+      mark.hl,
+      ref = mark.ref,
+      code = mark.code,
+      style = mark.image and { groups.image } or nil,
+    })
     cursor = mark.to + 1
   end
   if cursor <= #text then

@@ -109,6 +109,8 @@ function M.setup()
   weight("RenderBold", "bold")
   weight("RenderItalic", "italic")
   weight("RenderStrike", "strikethrough")
+  -- A picture's words, slanted: what it showed, not what was said.
+  weight("RenderImage", "italic")
   -- A code span: the colour quoted text is drawn in, on a chip of its
   -- own where there is a colour to mix one from, since the backticks
   -- that said where it starts and stops are not drawn.

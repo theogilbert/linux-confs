@@ -198,7 +198,8 @@ markdown        Each reading on its own -- `links`, `styles`, `math`,
                 `emoji` (`:tada:` as the picture) and `syntax` (fences in
                 the colours of their language, where treesitter has a
                 parser); and the glyphs: `bullets` `{ "•", "◦", "▪" }`,
-                `tasks` `{ "☐", "✓" }`, `citation` `"▎ "`.
+                `tasks` `{ "☐", "✓" }`, `citation` `"▎ "`, and `image`
+                `"🖼"`, in front of a picture's words (`false` for none).
 
                                                                   *render-csv*
 csv             The table readers (|render-tables|): `delimiter` `nil`
@@ -245,6 +246,7 @@ RenderStrike
 RenderCode              A code span, on a chip mixed from |hl-Normal|,
                         in the colour of `String`.
 RenderLink              A link: `DiagnosticInfo`, underlined.
+RenderImage             A picture's words, italic, over the link's colour.
 RenderMath              A formula: `Constant`.
 RenderMeta              The rules of a table, a fence's lines: `Comment`.
 RenderCitation          What was quoted, and its bar: `Comment`.

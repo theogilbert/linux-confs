@@ -18,6 +18,7 @@ function M.render(lines, opts)
     tables = c.tables,
     citations = c.citations,
     lists = c.lists,
+    image = c.image,
   }
   local emoji = c.emoji and require("render.emoji").render or function(text)
     return text

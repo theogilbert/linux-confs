@@ -310,6 +310,7 @@ local function picture(char)
   end
   return char
 end
+M.picture = picture
 
 --- `text` with every `:name:` this knows drawn as the character it
 --- names, and every one it does not left exactly as it was written.

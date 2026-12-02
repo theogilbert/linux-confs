@@ -119,6 +119,23 @@ vim.opt.splitbelow = true
 -- Preview substitutions live, as you type!
 vim.opt.inccommand = "split"
 
+-- Clear the search highlight left behind once a substitution is executed
+local substitute_cmds = { substitute = true, ["&"] = true, ["&&"] = true, ["~"] = true, smagic = true, snomagic = true, global = true, vglobal = true }
+vim.api.nvim_create_autocmd("CmdlineLeave", {
+	group = vim.api.nvim_create_augroup("substitute-nohlsearch", { clear = true }),
+	pattern = ":",
+	callback = function()
+		if vim.v.event.abort then
+			return
+		end
+		local ok, parsed = pcall(vim.api.nvim_parse_cmd, vim.fn.getcmdline(), {})
+		if ok and substitute_cmds[parsed.cmd] then
+			-- :nohlsearch has no effect from within an autocommand, so defer it
+			vim.schedule(function() vim.cmd.nohlsearch() end)
+		end
+	end,
+})
+
 -- Show which line your cursor is on
 vim.opt.cursorline = true
 -- vim.opt.cursorcolumn = true

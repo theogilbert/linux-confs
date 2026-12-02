@@ -1,4 +1,4 @@
-# attire.nvim
+# ambactos.nvim
 
 `vim.ui.input` and `vim.ui.select` drawn with
 [common.nvim](../common.nvim)'s prompt and menu, so the questions every
@@ -17,9 +17,9 @@ Needs Neovim 0.10 or newer and common.nvim.
 ## Setup
 
 ```lua
-require("attire").setup()            -- both
-require("attire").setup({ select = false })  -- input only
-require("attire").restore()          -- put back what was there
+require("ambactos").setup()            -- both
+require("ambactos").setup({ select = false })  -- input only
+require("ambactos").restore()          -- put back what was there
 ```
 
 Nothing happens until `setup()`.
@@ -52,7 +52,7 @@ common.menu: numbered rows under a filter line.
 
 ## Highlights
 
-`AttireSecret` (the dots), `AttireHint` (the server name), plus
+`AmbactosSecret` (the dots), `AmbactosHint` (the server name), plus
 common.nvim's `CommonMenu*` groups and the floats' `NormalFloat` and
 `FloatBorder`.
 

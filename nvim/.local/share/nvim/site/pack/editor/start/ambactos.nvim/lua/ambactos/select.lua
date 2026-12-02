@@ -2,7 +2,7 @@
 -- filters them.
 
 local menu = require("common.menu")
-local util = require("attire.util")
+local util = require("ambactos.util")
 
 local M = {}
 
@@ -14,7 +14,7 @@ local function codeaction(format)
     local id = type(item) == "table" and item.ctx and item.ctx.client_id
     local client = id and vim.lsp.get_client_by_id(id)
     if client then
-      table.insert(drawn, { "  " .. client.name, "AttireHint" })
+      table.insert(drawn, { "  " .. client.name, "AmbactosHint" })
     end
     return drawn
   end

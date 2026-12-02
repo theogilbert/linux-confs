@@ -1,20 +1,20 @@
-*attire.txt*  vim.ui.input and vim.ui.select drawn with common.nvim
+*ambactos.txt*  vim.ui.input and vim.ui.select drawn with common.nvim
 
 ==============================================================================
-CONTENTS                                                     *attire*
+CONTENTS                                                            *ambactos*
 
-  1. Setup ........................................... |attire-setup|
-  2. Input ........................................... |attire-input|
-  3. Select .......................................... |attire-select|
-  4. Highlights ...................................... |attire-highlights|
+  1. Setup ........................................... |ambactos-setup|
+  2. Input ........................................... |ambactos-input|
+  3. Select .......................................... |ambactos-select|
+  4. Highlights ...................................... |ambactos-highlights|
 
 Needs Neovim 0.10 or newer and common.nvim.
 
 ==============================================================================
-1. SETUP                                                     *attire-setup*
+1. SETUP                                                      *ambactos-setup*
 
-                                                             *attire.setup()*
-attire.setup({opts})
+                                                            *ambactos.setup()*
+ambactos.setup({opts})
     Replaces |vim.ui.input()| and |vim.ui.select()|. Nothing happens until
     it is called.
 
@@ -22,12 +22,12 @@ attire.setup({opts})
       input   false to leave |vim.ui.input()| as it is
       select  false to leave |vim.ui.select()| as it is
 
-                                                             *attire.restore()*
-attire.restore()
-    Puts back what |vim.ui| held before |attire.setup()|.
+                                                          *ambactos.restore()*
+ambactos.restore()
+    Puts back what |vim.ui| held before |ambactos.setup()|.
 
 ==============================================================================
-2. INPUT                                                     *attire-input*
+2. INPUT                                                      *ambactos-input*
 
 A one-line float with the prompt as its title, a trailing colon dropped.
 
@@ -42,7 +42,7 @@ A one-line float with the prompt as its title, a trailing colon dropped.
 mode, or the cursor leaving the window cancels: the callback gets nil.
 
 ==============================================================================
-3. SELECT                                                    *attire-select*
+3. SELECT                                                    *ambactos-select*
 
 Numbered rows under a filter line (common.menu).
 
@@ -59,10 +59,10 @@ the name of each action's language server. An empty list answers nil at
 once, with a message.
 
 ==============================================================================
-4. HIGHLIGHTS                                            *attire-highlights*
+4. HIGHLIGHTS                                            *ambactos-highlights*
 
-  AttireSecret  the dots over a secret
-  AttireHint    the language server's name after a code action
+  AmbactosSecret  the dots over a secret
+  AmbactosHint    the language server's name after a code action
 
 The rows use common.nvim's CommonMenu* groups.
 

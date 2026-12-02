@@ -107,7 +107,7 @@ require("fzf-lua").setup({
 })
 -- vim.ui.input and vim.ui.select drawn with common.nvim's prompt and
 -- menu: completion kept on inputs, numbered and filterable selects.
-require('attire').setup()
+require('ambactos').setup()
 
 -- Which key
 local wk = require("which-key")

@@ -10,8 +10,8 @@ local hl = require("common.hl")
 local M = {}
 
 hl.define({
-  AttireSecret = { link = "Comment" },
-  AttireHint = { link = "Comment" },
+  AmbactosSecret = { link = "Comment" },
+  AmbactosHint = { link = "Comment" },
 })
 
 -- What `vim.ui` held before `setup()`, for `restore()`.
@@ -26,8 +26,8 @@ function M.setup(opts)
   if not original then
     original = { input = vim.ui.input, select = vim.ui.select }
   end
-  vim.ui.input = opts.input ~= false and require("attire.input").input or original.input
-  vim.ui.select = opts.select ~= false and require("attire.select").select or original.select
+  vim.ui.input = opts.input ~= false and require("ambactos.input").input or original.input
+  vim.ui.select = opts.select ~= false and require("ambactos.select").select or original.select
 end
 
 --- Puts back what `vim.ui` held before `setup()`.

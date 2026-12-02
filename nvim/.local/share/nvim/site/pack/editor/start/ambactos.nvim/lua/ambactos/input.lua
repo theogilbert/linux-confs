@@ -3,11 +3,11 @@
 -- usual replacements drop, which is the reason this one exists.
 
 local prompt = require("common.prompt")
-local util = require("attire.util")
+local util = require("ambactos.util")
 
 local M = {}
 
-local ns = vim.api.nvim_create_namespace("attire_secret")
+local ns = vim.api.nvim_create_namespace("ambactos_secret")
 
 --- The candidates for `line` from a `completion` spec, as `:command
 --- -complete` takes it ("file", "customlist,MyFunc", ...). Each
@@ -36,7 +36,7 @@ local function mask(buf)
     local n = vim.fn.strchars(line)
     if n > 0 then
       vim.api.nvim_buf_set_extmark(buf, ns, 0, 0, {
-        virt_text = { { ("•"):rep(n), "AttireSecret" } },
+        virt_text = { { ("•"):rep(n), "AmbactosSecret" } },
         virt_text_pos = "overlay",
       })
     end

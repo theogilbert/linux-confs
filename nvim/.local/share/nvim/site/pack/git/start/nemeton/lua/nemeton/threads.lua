@@ -878,40 +878,9 @@ end
 --- whether the conversation is still warm; past that, "63d" is a number
 --- nobody converts back into a date, and the date is what you wanted.
 ---
---- GitLab timestamps are UTC. `os.time` reads a broken-down time as
---- local, so `now` is built the same way -- `os.date("!*t")` -- and the
---- offset each of them is wrong by is the same one, and cancels.
+--- `now` is epoch seconds, the present if not given (common.time).
 function M.age(iso, now)
-  if type(iso) ~= "string" then
-    return nil
-  end
-  local y, mo, d, h, mi, sec = iso:match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-  if not y then
-    return nil
-  end
-  local at = os.time({
-    year = tonumber(y),
-    month = tonumber(mo),
-    day = tonumber(d),
-    hour = tonumber(h),
-    min = tonumber(mi),
-    sec = tonumber(sec),
-    isdst = false,
-  })
-  now = now or os.time(os.date("!*t"))
-  local since = now - at
-  if since < 60 then
-    return "now"
-  elseif since < 3600 then
-    return ("%dm"):format(since / 60)
-  elseif since < 86400 then
-    return ("%dh"):format(since / 3600)
-  elseif since < 7 * 86400 then
-    return ("%dd"):format(since / 86400)
-  end
-  local then_ = os.date("!*t", at)
-  local fmt = then_.year == os.date("!*t", now).year and "!%-d %b" or "!%-d %b %Y"
-  return os.date(fmt, at)
+  return require("common.time").ago(iso, { now = now, date_after = 7 * 86400 })
 end
 
 -- What a line of the quoted code is drawn on, by whether the file

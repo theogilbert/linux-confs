@@ -78,16 +78,10 @@ function M.open(back)
   M.buf = vim.api.nvim_create_buf(false, true)
   vim.bo[M.buf].bufhidden = "wipe"
   back = back or win.came_from()
-  M.win = vim.api.nvim_open_win(M.buf, true, {
-    relative = "editor",
+  M.win = require("common.float").open(M.buf, {
     width = width,
     height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
-    style = "minimal",
-    border = "rounded",
     title = (" pipeline #%s "):format(pipeline.id),
-    title_pos = "center",
   })
   vim.wo[M.win].cursorline = true
 

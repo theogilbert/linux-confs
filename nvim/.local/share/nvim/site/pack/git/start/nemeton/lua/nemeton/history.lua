@@ -302,8 +302,8 @@ local function show(i)
   -- something to something, and the heading is what says of what.
   vim.wo[w].winbar = ("%%#NemetonAuthor#%s%%*  %s  %%#NemetonAuthor#%s%%*  %%#NemetonMeta#%s · %d/%d%%*  %s"):format(
     c.sha:sub(1, 8),
-    c.subject:gsub("%%", "%%%%"),
-    c.author:gsub("%%", "%%%%"),
+    require("common.bar").escape(c.subject),
+    require("common.bar").escape(c.author),
     c.date,
     i,
     #commits,
@@ -349,16 +349,10 @@ function M.open(bufnr, first, last)
   M.buf = vim.api.nvim_create_buf(false, true)
   vim.bo[M.buf].bufhidden = "wipe"
   local back = win.came_from()
-  M.win = vim.api.nvim_open_win(M.buf, true, {
-    relative = "editor",
+  M.win = require("common.float").open(M.buf, {
     width = width,
     height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
-    style = "minimal",
-    border = "rounded",
     title = (" %s "):format(about),
-    title_pos = "center",
   })
   vim.wo[M.win].cursorline = true
 

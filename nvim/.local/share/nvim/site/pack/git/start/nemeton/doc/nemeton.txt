@@ -127,8 +127,8 @@ A review, end to end:
 :Nemeton open {iid}     Check merge request {iid} out with `glab mr
                         checkout` and load its threads. The review
                         already open is left as it is -- no checkout,
-                        the pane where it was -- and its threads are
-                        refetched behind it.
+                        no refetch, the pane where it was -- and is
+                        said to be open.
 
                         Without {iid} it asks for one, completing over
                         what is open -- by number and by title, since
@@ -637,14 +637,24 @@ without its backticks, emphasis as weight, a table ruled
     o               open it on GitLab
     r               refetch it: its pipeline, approvals and diff
     <C-]>           follow the link, sha or reference under the
-                    cursor in the description |nemeton-follow|
-    K               where the link under the cursor goes
+                    cursor in the description |nemeton-follow|; on
+                    the CI status, what `p` does
+    K               where the link under the cursor goes; on the CI
+                    status, its stages and jobs
     q               close
     g?              all of the above, in a float
 
 `t`, `a`, `p` and `e` open their window in place of this one, and `q` in it
 -- or the window closed either way -- comes back here; `q` here is
 the one that goes back to the file.
+
+The CI status -- `passed`, `failed` -- is where the question starts, not
+where it ends, so the cursor resting on it (or `K`) puts up the stages
+and the jobs in each, as the page does on hovering a pipeline: what the
+jobs window |nemeton-jobs-window| lists, in a float that the next move
+takes away. A pipeline that is over is asked for once; one still
+running is asked again each time, since what is running is what you
+hovered for. `comments.hover = false` leaves only the key.
 
 `x` approves as it resolves a thread. Which way it goes is asked of the forge when it is pressed, not read
 off what this window last showed: an approval withdrawn on the web page,
@@ -893,6 +903,7 @@ wherever the two do the same thing:
     r               refetch it
     <C-]>           follow the link under the cursor in the description
                     |nemeton-follow|
+    K               what the `#12` or `!7` under the cursor is called
     q               close the tab, back to the one it was opened from
     g?              all of the above, in a float
 
@@ -1756,6 +1767,19 @@ address, whole -- a path or a fragment resolved against the forge the
 way |nemeton-follow| would. The key only again: a link sits in the
 middle of a sentence.
 
+A `#12` or a `!7` -- of this project, or written `group/proj#12`, of
+another -- answers the cursor resting on it as well as `K`, with what
+it is called:
+>
+    !7  rework the cache · merged
+<
+The state is said only where it is no longer open. The review open and
+the issues kept for searching |nemeton-issues-cache| are named on the spot;
+anything else is asked of the forge, once an editor, and the float
+comes up when it answers -- if the cursor is still there. Every window
+a comment or a description is read in has it, the issue's tab
+|nemeton-issue-window| included.
+
 `K` a second time goes into whichever of those floats is up, as it does
 over an LSP hover, to scroll it or yank out of it. `q` or `<Esc>` closes
 it and goes back to where it was opened, and leaving it any other way
@@ -1951,7 +1975,7 @@ the cursor", doing what it has always done: a tag jump, into a forge
 instead of a tags file. On a line with nothing on it to follow it does
 nothing and says nothing -- it is pressed while reading.
 
-Seven kinds of thing, and one setting each in `comments.follow`:
+Eight kinds of thing, and one setting each in `comments.follow`:
 
     mention   @alice                 the person's page on the forge
     commit    a1b2c3d4               the commit's page on the project
@@ -1961,6 +1985,8 @@ Seven kinds of thing, and one setting each in `comments.follow`:
     thread    !7 (comment 1234)      the conversation itself, in here
     path      a link written as one  a page on this forge
     url       a link to a page       wherever it points
+    pipeline  the CI status of a     the jobs window, for the review
+              merge request          open; its page, for another
 
 A path is measured from wherever the forge measures it from, which is
 not one place. `/group/proj/-/issues/3` is from the root of the forge.
@@ -1971,7 +1997,7 @@ and GitLab takes you to that file on the target branch, not to a page of
 that name on the forge. A bare `#anchor` is somewhere on the merge
 request's own page.
 
-`true` is the default for all seven. For all but one it is the quietest
+`true` is the default for all eight. For all but two it is the quietest
 thing that is still an answer: it says what is under the cursor and puts
 the link on the clipboard. Nothing is opened and no window moves -- a
 key that took the editor somewhere would be a key pressed once by
@@ -1988,6 +2014,11 @@ comment on the merge request itself opens the comments window
 |nemeton-notes-window| with it under the cursor. The window the link was
 read in is left first -- `:edit` from inside a float opens the file in
 the float -- so a float closes and the pane stays where it is.
+
+PIPELINE is the other: the CI row of a merge request's window
+|nemeton-detail-window|, and for the review open `true` opens its jobs
+|nemeton-jobs-window|. Any other merge request's pipeline is a page on
+the forge, copied like one.
 
 A comment this review cannot show is not silently nothing: one in a
 thread resolved while resolved threads are not drawn
@@ -2400,6 +2431,7 @@ COMMENTS                                             *nemeton-config-comments*
         thread = true,       -- true: go to the thread, in here
         path = true,         -- a page on this forge
         url = true,          -- a page anywhere
+        pipeline = true,     -- true: the jobs window, for the review open
       },
       show_resolved = true,  -- draw resolved threads at all
       walk_resolved = false, -- `]m` stops at resolved threads too
@@ -2644,7 +2676,7 @@ the forge: a fetch, a page more, a sync, the checkout of the merge
 request picked. The words in the window say what it is waiting for;
 this says the call has not died. `false` for nothing turning.
 
-The same frames turn at the end of the winbar of a window being asked
+The same frames turn at the front of the winbar of a window being asked
 for again -- the window `refresh` was pressed in, the thread pane on any
 refresh of the review (a comment posted is one), |nemeton-detail-window|,
 the comments, every thread, the activity, the jobs, a job's log, the
@@ -2652,7 +2684,9 @@ to-do list, an issue and its comments -- and stop when the forge has
 answered. The winbar rather than the title, since some of those
 windows are splits with no title, and rather than a corner of the
 window, which would cover its first line; a window with no winbar,
-such as the code, has it in its top right corner instead.
+such as the code, has it in its top right corner instead. At the
+front, so that it is always in the same place: a winbar whose hints
+fill it loses the last of them rather than the glyph.
 
 COMPOSER                                              *nemeton-config-compose*
 >

@@ -109,6 +109,9 @@ function M.open()
   local k = config.keys.detail
   local back = require("nemeton.win").came_from()
   local lines, hls, refs = drawn()
+  local jobs = instead(back, function(again)
+    require("nemeton.jobs").open(again)
+  end)
   M.win, M.buf = detail.float(lines, (" !%d "):format(mr.iid), {
     winbar = hint(),
     hls = hls,
@@ -151,13 +154,7 @@ function M.open()
         end),
         "everything that has happened to it, newest first",
       },
-      {
-        k.pipeline,
-        instead(back, function(again)
-          require("nemeton.jobs").open(again)
-        end),
-        "what CI did, job by job",
-      },
+      { k.pipeline, jobs, "what CI did, job by job" },
       {
         k.merge,
         function()
@@ -205,11 +202,25 @@ function M.open()
         end,
         "refetch",
       },
-      { k.follow, follow.here, "follow the link, sha or reference under the cursor" },
+      {
+        k.follow,
+        function()
+          -- The CI row is `p` by another key, and comes back here the
+          -- way `p` does; `follow` alone would leave for the file.
+          local pos = vim.api.nvim_win_get_cursor(0)
+          local ref = follow.at(M.buf, pos[1] - 1, pos[2])
+          if ref and ref.kind == "pipeline" and config.comments.follow.pipeline == true then
+            return jobs()
+          end
+          follow.here()
+        end,
+        "follow the link, sha, reference or pipeline under the cursor",
+      },
       { k.who, require("nemeton.who").show, "where the link under the cursor goes" },
     },
   })
   follow.set(M.buf, refs, M.close)
+  require("nemeton.who").attach(M.buf)
   return M.win
 end
 

@@ -2005,6 +2005,15 @@ function M.issue_get(root, iid, cb)
   }, { cwd = root }, cb)
 end
 
+--- Issue or merge request `iid` (`kind` "issue" or "mr"), for what a
+--- `#12` or `!7` in a comment is called: of the project in `root`'s
+--- checkout, or of `path`, a project's, where the reference named one.
+function M.titled(root, path, kind, iid, cb)
+  local where = path and vim.uri_encode(path, "rfc2396") or ":fullpath"
+  local page = kind == "issue" and "issues" or "merge_requests"
+  json({ "api", ("projects/%s/%s/%d"):format(where, page, iid) }, { cwd = root }, cb)
+end
+
 --- The merge requests that say they close the issue or mention it, for
 --- the line of the window that says what is being done about it.
 function M.issue_related(root, iid, cb)

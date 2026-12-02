@@ -242,7 +242,7 @@ local function bar(pieces)
   local out = {}
   for _, piece in ipairs(pieces) do
     if piece[1] ~= "" then
-      table.insert(out, ("%%#%s#%s%%*"):format(piece[2], (piece[1]:gsub("%%", "%%%%"))))
+      table.insert(out, ("%%#%s#%s%%*"):format(piece[2], require("common.bar").escape(piece[1])))
     end
   end
   return table.concat(out)

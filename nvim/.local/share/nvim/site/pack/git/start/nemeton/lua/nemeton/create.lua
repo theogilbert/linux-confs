@@ -712,16 +712,10 @@ local function window(mr, done, closed)
   M.buf = vim.api.nvim_create_buf(false, true)
   vim.bo[M.buf].bufhidden = "wipe"
   local back = win.came_from()
-  M.win = vim.api.nvim_open_win(M.buf, true, {
-    relative = "editor",
+  M.win = require("common.float").open(M.buf, {
     width = width,
     height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
-    style = "minimal",
-    border = "rounded",
     title = mr and (" !%d "):format(mr.iid) or " new merge request ",
-    title_pos = "center",
   })
   vim.wo[M.win].cursorline = true
   vim.wo[M.win].wrap = false

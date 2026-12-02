@@ -186,20 +186,19 @@ end
 --- keeps no copy and neither do we -- and the suite has to be able to
 --- answer a prompt that a headless Neovim cannot see.
 ---
---- `vim.ui.select` rather than `vim.fn.confirm`, and for the same
---- reason the note is chosen with one: whatever the user has put in
---- front of `vim.ui.select` is the picker they answer questions in
---- every day, and a modal on the command line is the one window in
---- this plugin that would not look like the rest of their editor.
---- "Cancel" is first, so the reflex answer is the harmless one.
+--- common.confirm rather than `vim.ui.select`: behind the hook a
+--- question is two rows in whatever picker the user has, fzf for "Delete
+--- this comment?", where one key would do. Nor `vim.fn.confirm`, a
+--- modal on the command line, where nothing else in this plugin is
+--- drawn. "Cancel" is first, so the reflex `<CR>` is the harmless answer.
 ---
 --- `verb` is the other answer, "Delete" unless said: the merge request
 --- window asks the same way before it merges or closes anything.
 function M.confirm(question, done, verb)
   verb = verb or "Delete"
-  vim.ui.select({ "Cancel", verb }, { prompt = question }, function(choice)
-    done(choice == verb)
-  end)
+  require("common.confirm").ask(question, function(index)
+    done(index == 2)
+  end, { choices = { "Cancel", verb }, title = "nemeton" })
 end
 
 --- Runs `go` once it is settled that what is about to be rewritten is

@@ -10,7 +10,7 @@
 -- cursor of whoever is reading them.
 --
 -- The windows that are asked for again rather than filled -- a review,
--- its pane, an issue -- turn one at the end of their winbar, or in a
+-- its pane, an issue -- turn one at the front of their winbar, or in a
 -- corner when they have none (`M.busy`).
 
 local config = require("nemeton.config")
@@ -75,8 +75,8 @@ function M.on(name)
 end
 
 -- What `M.busy` turns over: buffer -> how many refreshes of it are out,
--- window -> the float turning in its corner, and window -> what was
--- added to the end of its winbar.
+-- window -> the float turning in its corner, and the windows whose
+-- winbar it was put in front of.
 local busy, corners, barred = {}, {}, {}
 
 -- Asked for by the winbar itself, of the window it is drawing: a
@@ -106,29 +106,29 @@ local function ground(win)
   return base
 end
 
---- Takes the glyph back off the end of a winbar, if the winbar still
---- ends in it: one drawn again since never had it.
+--- Takes the glyph back off the front of a winbar, if the winbar
+--- still starts with it: one drawn again since never had it.
 local function unbar(win)
-  local tail = barred[win]
   barred[win] = nil
-  if tail and vim.api.nvim_win_is_valid(win) then
+  if vim.api.nvim_win_is_valid(win) then
     local wb = vim.wo[win].winbar
-    if wb:sub(-#tail) == tail then
-      vim.wo[win].winbar = wb:sub(1, -#tail - 1)
+    if wb:sub(1, #MARK) == MARK then
+      vim.wo[win].winbar = wb:sub(#MARK + 1)
     end
   end
 end
 
---- Puts the glyph at the end of `win`'s winbar, right-aligned: after
---- what is already on the right, or pushed there when nothing is.
+--- Puts the glyph at the front of `win`'s winbar. Always there, so it
+--- is looked for in one place: at the end it was after the `%<` a hint
+--- row ends in, and one that filled its window was cut from there on,
+--- glyph first. In front, a full row loses its last hint instead.
 local function enbar(win)
   local wb = vim.wo[win].winbar
   if wb:find(MARK, 1, true) then
     return
   end
-  local tail = (wb:find("%=", 1, true) and "" or "%=") .. MARK
-  vim.wo[win].winbar = wb .. tail
-  barred[win] = tail
+  vim.wo[win].winbar = MARK .. wb
+  barred[win] = true
 end
 
 --- The glyph, for the winbar of the window it is drawing.
@@ -138,7 +138,7 @@ function M.bar()
   if not (ok and busy[buf] and config.spinner) then
     return ""
   end
-  return "%#NemetonKey# " .. (frame("busy") or config.spinner.frames[1]) .. " %*"
+  return "%#NemetonKey#" .. (frame("busy") or config.spinner.frames[1]) .. " %*"
 end
 
 local function drop(win)
@@ -234,7 +234,7 @@ function M.after(n, fn)
   end
 end
 
---- Turns a glyph at the end of the winbar of every window showing
+--- Turns a glyph at the front of the winbar of every window showing
 --- `buf` until the function handed back is called: what a window shows
 --- while it is asked for again. On the winbar's own ground, where it
 --- covers nothing of what is being read; a window with no winbar -- a

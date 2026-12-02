@@ -26,7 +26,19 @@
 -- a sentence, and a float over the next line of it is in the way of
 -- the reading the link was shortened for.
 --
--- `K` again, on any of the three, goes into the float: to scroll a
+-- And what CI did, on the "failed" of a merge request's window: its
+-- stages and the jobs in each, the way the page shows them on hovering
+-- the pipeline's icon. On the cursor resting as well as on the key,
+-- like a reaction -- it is a word on a row of its own, not one in the
+-- middle of a sentence, and the question it starts is always the same
+-- one.
+--
+-- And what a `#12` or a `!7` is called. A number is what a comment has
+-- room for and not what anybody remembers a thing by; the page says
+-- the title on hovering it, and so does this -- on the cursor resting,
+-- since the question is the same every time and the answer one line.
+--
+-- `K` again, on any of them, goes into the float: to scroll a
 -- long list of names, or to yank the URL out of it.
 
 local config = require("nemeton.config")
@@ -193,6 +205,104 @@ local function commit(ref, on)
   return lines, hls
 end
 
+-- pipeline id -> its jobs, once it is over: a finished pipeline's jobs
+-- do not change, and one still running is asked again on every hover,
+-- because what is running is the thing being hovered for.
+local finished = {}
+local OVER = { success = true, failed = true, canceled = true, skipped = true }
+
+--- The jobs of `ref`'s pipeline to `cb`, as lines and highlights --
+--- stage by stage, as the jobs window draws them -- or nil and why.
+local function jobs_of(ref, on, cb)
+  local function drawn(jobs)
+    local lines, hls = require("nemeton.jobs").lines(jobs)
+    cb(lines, hls)
+  end
+  if finished[ref.id] then
+    return drawn(finished[ref.id])
+  end
+  local session = require("nemeton.session")
+  local root = (on and on.root) or (session.current and session.current.root) or session.root()
+  require("nemeton.glab").pipeline_jobs(root, ref.id, function(jobs, err)
+    if not jobs then
+      cb(nil, nil, err)
+      return
+    end
+    if OVER[ref.status] then
+      finished[ref.id] = jobs
+    end
+    drawn(jobs)
+  end)
+end
+
+-- "issue group/proj 12" -> { title, state }, as the forge last said:
+-- a title is renamed rarely enough that asking once an editor is right
+-- often enough for a hover.
+local titles = {}
+
+--- What `ref` (an issue's or a merge request's) is called and the
+--- state it is in, out of what the editor already has where it can be,
+--- and otherwise asked: `cb({ title, state })`, or `cb(nil, why)`.
+local function title_of(ref, on, cb)
+  local project, number = ref.text:match("^(.-)[#!](%d+)$")
+  local iid = tonumber(number)
+  if not iid then
+    return cb(nil, "not a reference")
+  end
+  project = project ~= "" and project or nil
+  local session = require("nemeton.session")
+  local root = (on and on.root) or (session.current and session.current.root) or session.root()
+  local key = ("%s %s %d"):format(ref.kind, project or root or "", iid)
+  if titles[key] then
+    return cb(titles[key])
+  end
+  -- This project's own, where they are already in hand: the review
+  -- open, the issues kept for searching, the merge requests the queue
+  -- last listed.
+  if not project and root then
+    local current = session.current
+    if ref.kind == "mr" and current and current.iid == iid and current.root == root then
+      return cb({ title = current.title, state = current.state })
+    end
+    if ref.kind == "issue" then
+      local store = require("nemeton.issue_cache").peek(root)
+      local r = store and store.issues[iid]
+      if r then
+        return cb({ title = r.title, state = r.state })
+      end
+    end
+  end
+  require("nemeton.glab").titled(root, project, ref.kind, iid, function(data, err)
+    if type(data) ~= "table" or not data.title then
+      cb(nil, err or "no title")
+      return
+    end
+    titles[key] = { title = data.title, state = data.state }
+    cb(titles[key])
+  end)
+end
+
+--- The title as a hover: the reference as it was written, then what it
+--- is called, then its state where that is not "still open".
+local function titled(ref, t)
+  local text = ref.text .. "  " .. t.title
+  local hls = {
+    { row = 0, col = 0, end_col = #ref.text, hl = "NemetonKey" },
+    { row = 0, col = #ref.text + 2, end_col = #text, hl = "NemetonThread" },
+  }
+  if t.state and t.state ~= "opened" then
+    local from = #text
+    text = text .. " · " .. t.state
+    table.insert(hls, {
+      row = 0,
+      col = from,
+      end_col = #text,
+      hl = t.state == "merged" and "NemetonOk" or "NemetonMeta",
+    })
+  end
+  return { text }, hls
+end
+
 --- The float itself, under the cursor, `lines` painted with `hls`,
 --- at most `most` columns wide, and gone on the next move in `buf`.
 local function float(buf, ref, lines, hls, most)
@@ -208,7 +318,6 @@ local function float(buf, ref, lines, hls, most)
       require("nemeton.marks").paint(fbuf, hls)
     end,
     winhighlight = "NormalFloat:Normal",
-    events = { "CursorMoved", "InsertEnter", "BufLeave" },
   })
   return hover.win
 end
@@ -218,7 +327,8 @@ end
 --- anything else: this runs on every rest of the cursor in a window of
 --- prose, and a window that says "no" every time the cursor stops was
 --- a window to read past. `resting` is the hover asking rather than
---- the key, and a rest answers for a reaction only.
+--- the key, and a rest answers for a reaction, a pipeline and an
+--- issue's or a merge request's number only.
 function M.show(resting)
   local buf = vim.api.nvim_get_current_buf()
   local pos = vim.api.nvim_win_get_cursor(0)
@@ -230,11 +340,21 @@ function M.show(resting)
   if resting and link and hover.key == ref then
     return hover.win
   end
+  local pipeline = ref and ref.kind == "pipeline" and ref.id ~= nil
+  local numbered = ref and (ref.kind == "issue" or ref.kind == "mr") and ref.text ~= nil
   -- A sha the caller already knows to be a commit -- a push listed in
   -- the activity -- is the float the head of a note has.
   local sha = ref and ref.kind == "commit" and ref.sha
   if
-    not (ref and (ref.kind == "reaction" or (not resting and (ref.kind == "stamp" or link or sha))))
+    not (
+      ref
+      and (
+        ref.kind == "reaction"
+        or pipeline
+        or numbered
+        or (not resting and (ref.kind == "stamp" or link or sha))
+      )
+    )
   then
     M.close()
     return nil
@@ -248,6 +368,47 @@ function M.show(resting)
   M.close()
 
   local on = follow.subject(buf)
+  -- Asked of the forge, so put up when it answers -- and only if the
+  -- cursor is still on it: a float over where the cursor was is a
+  -- float over nothing. By what it names rather than which table: the
+  -- window may have been drawn again while the forge was answering.
+  -- Said only to the key: a rest that fails is a rest.
+  if pipeline or numbered then
+    local win = vim.api.nvim_get_current_win()
+    local function shown(lines, hls, err)
+      if not (vim.api.nvim_win_is_valid(win) and vim.api.nvim_get_current_win() == win) then
+        return
+      end
+      local now = vim.api.nvim_win_get_cursor(win)
+      local still = follow.under(buf, now[1] - 1, now[2])
+      if
+        not (still and still.kind == ref.kind and still.id == ref.id and still.text == ref.text)
+      then
+        return
+      end
+      if not lines then
+        if not resting then
+          require("nemeton.session").notify(
+            ("could not read %s: %s"):format(pipeline and "the jobs" or ref.text, tostring(err)),
+            vim.log.levels.WARN
+          )
+        end
+        return
+      end
+      float(buf, ref, lines, hls, 80)
+    end
+    if pipeline then
+      jobs_of(ref, on, shown)
+    else
+      title_of(ref, on, function(t, err)
+        if not t then
+          return shown(nil, nil, err)
+        end
+        shown(titled(ref, t))
+      end)
+    end
+    return hover.win
+  end
   local lines, hls = {}, {}
   if ref.kind == "reaction" then
     local picture = threads.emoji(":" .. ref.name .. ":")

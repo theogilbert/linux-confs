@@ -164,20 +164,7 @@ local function marked(text, hl, at)
   return out
 end
 
---- The longest prefix of `s` in `width` columns, whole characters.
-local function fit(s, width)
-  if vim.fn.strdisplaywidth(s) <= width then
-    return s
-  end
-  local out = ""
-  for _, ch in ipairs(vim.fn.split(s, "\\zs")) do
-    if vim.fn.strdisplaywidth(out .. ch .. "…") > width then
-      break
-    end
-    out = out .. ch
-  end
-  return out .. "…"
-end
+local fit = require("common.text").fit
 
 -- How wide the title is. The rest of a row is short and the same width
 -- on every row, so the columns after it line up; the labels go last,

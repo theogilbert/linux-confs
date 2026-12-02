@@ -227,6 +227,10 @@ function M.href(ref, on)
     -- shape of GitLab URL that has stayed the same since it had one.
     return host and (host .. "/" .. ref.text) or nil
   end
+  -- A pipeline carries its own page: the forge said where it is.
+  if ref.kind == "pipeline" then
+    return ref.url
+  end
   return nil
 end
 
@@ -563,6 +567,8 @@ local function said(ref, href)
     what = ("issue %s"):format(ref.text)
   elseif ref.kind == "mr" then
     what = ("merge request %s"):format(ref.text)
+  elseif ref.kind == "pipeline" then
+    what = ("pipeline #%s"):format(ref.id or "?")
   elseif ref.kind == "thread" then
     -- A comment this review cannot show. Said out loud rather than
     -- passed over in silence: the reader pressed the key expecting to
@@ -659,6 +665,20 @@ function M.go(ref, leave, on)
   end
   if thread then
     return shown(thread, leave)
+  end
+  -- ...and the pipeline of the review open, whose jobs are a window
+  -- this editor draws: the stages, the logs, a retry. Any other merge
+  -- request's is a page on the forge, since that window is the open
+  -- review's.
+  if ref.kind == "pipeline" then
+    local current = require("nemeton.session").current
+    if current and current.iid == ref.iid and not (on and on.root and on.root ~= current.root) then
+      if leave then
+        leave()
+      end
+      require("nemeton.jobs").open()
+      return true
+    end
   end
   -- ...and a comment this project has that this review does not -- on
   -- another merge request, linked to from an issue or from a thread

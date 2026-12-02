@@ -1434,23 +1434,19 @@ function M.complete(arg_lead)
   end, vim.tbl_keys(SUBCOMMANDS))
 end
 
---- Overlays `src` onto `dst` in place.
----
---- In place, and not `vim.tbl_deep_extend`, because every module in this
---- plugin holds a reference to the config table it required at load
---- time: replacing that table would leave nine modules reading the old
---- one. Lists are replaced wholesale rather than merged -- a user who
---- writes `fallbacks = { "trunk" }` means that list, not that list
---- appended to ours.
-local function merge(dst, src)
-  for k, v in pairs(src) do
-    if type(v) == "table" and type(dst[k]) == "table" and not vim.islist(v) then
-      merge(dst[k], v)
-    else
-      dst[k] = v
-    end
-  end
-end
+-- Options whose default is nil, and so absent from `config`.
+local OPTIONAL = {
+  "list.remember_path",
+  "issues.cache_dir",
+  "comments.old_side",
+  "compose.remember_path",
+  "clipboard",
+  "browser",
+  "log.path",
+  "glab.host",
+  "glab.backup_host",
+  "glab.token",
+}
 
 --- `require("nemeton").setup { ... }` -- anything in `config.lua`, in the
 --- same shape. The common one is a self-managed host and where to find a
@@ -1468,7 +1464,7 @@ end
 function M.setup(opts)
   wired = true
   if opts then
-    merge(config, opts)
+    require("common.config").merge(config, opts, { name = "nemeton", optional = OPTIONAL })
     -- The host and the token are resolved once and cached, and this is
     -- the moment they changed.
     glab.reset_credentials()

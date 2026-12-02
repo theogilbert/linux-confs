@@ -685,6 +685,7 @@ local function bind(entry)
       follow.here,
       "follow the link under the cursor",
     },
+    { k.who, require("nemeton.who").show, "what the #12 or !7 under the cursor is called" },
     {
       k.quit,
       function()
@@ -694,6 +695,7 @@ local function bind(entry)
     },
   }
   detail.bind(entry.buf, bindings, k.help, (" #%d "):format(entry.subject.iid))
+  require("nemeton.who").attach(entry.buf)
 end
 
 --- Asks the forge again, and puts what it says into the window and the

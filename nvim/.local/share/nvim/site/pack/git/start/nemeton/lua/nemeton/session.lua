@@ -1310,12 +1310,13 @@ function M.open(iid, opts)
 
   -- The review already open is not opened again: that was a checkout
   -- of the branch it is on and a session built from nothing over the
-  -- one in front of you, folding the pane and losing the place. What
-  -- asking for it again can still mean is "is this current", so it is
-  -- refetched behind what is drawn.
+  -- one in front of you, folding the pane and losing the place. Nor is
+  -- it refetched: that is `:Nemeton refresh`, and a key pressed out of
+  -- habit is not a question about the forge. It is said, so the key
+  -- does not look ignored.
   local open = M.current
   if open and open.iid == tonumber(iid) and open.root == root then
-    M.refresh()
+    notify(("!%d is already open"):format(open.iid))
     if opts.on_open then
       opts.on_open()
     end

@@ -191,16 +191,10 @@ local function draw(t, mr, code, iid, href)
   marks.paint(M.buf, hls)
   local back = win.came_from()
   local height = math.min(#lines, math.max(math.floor(vim.o.lines * 0.6), 4))
-  M.win = vim.api.nvim_open_win(M.buf, true, {
-    relative = "editor",
+  M.win = require("common.float").open(M.buf, {
     width = math.min(width, most),
     height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - math.min(width, most)) / 2),
-    style = "minimal",
-    border = "rounded",
     title = (" !%d · comment %s "):format(iid, t.notes[1] and t.notes[1].id or "?"),
-    title_pos = "center",
   })
   -- The editor's own background, as every window that draws a
   -- conversation has it: see `conversation.lua`.

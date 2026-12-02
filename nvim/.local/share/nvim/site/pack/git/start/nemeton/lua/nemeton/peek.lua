@@ -110,7 +110,6 @@ function M.show(list)
     -- against. So these windows are the editor's own background, and
     -- `comments.ground` means what it says in here.
     winhighlight = "NormalFloat:Normal",
-    events = { "CursorMoved", "InsertEnter", "BufLeave" },
   })
   require("nemeton.win").wrap(buf)
   return hover.win

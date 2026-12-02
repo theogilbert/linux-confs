@@ -162,16 +162,10 @@ function M.open(opts)
   vim.bo[M.buf].bufhidden = "wipe"
   local width = math.min(widest, vim.o.columns - 4)
   local height = math.max(1, math.min(p.count, vim.o.lines - 8))
-  M.win = vim.api.nvim_open_win(M.buf, true, {
-    relative = "editor",
+  M.win = require("common.float").open(M.buf, {
     width = width,
     height = height,
-    row = math.max(0, math.floor((vim.o.lines - height - 2) / 2)),
-    col = math.max(0, math.floor((vim.o.columns - width - 2) / 2)),
-    style = "minimal",
-    border = "rounded",
     title = " " .. opts.title .. " ",
-    title_pos = "center",
   })
   vim.wo[M.win].signcolumn = "yes:1"
   -- The mark, then a space, so a word never sits against its box.

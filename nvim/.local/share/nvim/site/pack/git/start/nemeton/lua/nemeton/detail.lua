@@ -36,40 +36,13 @@ function M.forget()
   talk = {}
 end
 
---- "3d" / "4h" / "12m" -- how long ago an ISO timestamp was.
+--- "3d" / "4h" / "12m" -- how long ago an ISO timestamp was (common.time).
 ---
 --- Here rather than in the list because both windows are read the same
 --- way: a queue is scanned for what is stale, and a changelog for what
 --- landed since you last looked.
 function M.ago(iso)
-  if type(iso) ~= "string" then
-    return ""
-  end
-  local y, mo, d, h, mi = iso:match("(%d+)-(%d+)-(%d+)T(%d+):(%d+)")
-  if not y then
-    return ""
-  end
-  local t = os.time({
-    year = tonumber(y),
-    month = tonumber(mo),
-    day = tonumber(d),
-    hour = tonumber(h),
-    min = tonumber(mi),
-    sec = 0,
-    -- As standard time, which is how `os.date("!*t")` below comes back:
-    -- left to guess, `os.time` reads a summer timestamp as daylight
-    -- time and the now beside it as standard, and every age is an hour
-    -- too old from March to October.
-    isdst = false,
-  })
-  -- os.time read the timestamp as local; GitLab wrote it as UTC.
-  local secs = os.difftime(os.time(os.date("!*t")), t)
-  if secs < 3600 then
-    return ("%dm"):format(math.max(secs, 0) / 60)
-  elseif secs < 86400 then
-    return ("%dh"):format(secs / 3600)
-  end
-  return ("%dd"):format(secs / 86400)
+  return require("common.time").ago(iso) or ""
 end
 
 -- GitLab's pipeline statuses, as the state this plugin draws them as
@@ -117,6 +90,7 @@ function M.ci(mr)
   local out = M.status(status)
   out.url = p.web_url
   out.id = p.id
+  out.status = status
   return out
 end
 
@@ -521,7 +495,23 @@ function M.description_chunks(mr)
     fact(facts, "Reviewers", { { table.concat(names, ", "), "NemetonAuthor" } })
   end
   if ci then
-    fact(facts, "CI", { { ci.glyph .. " " .. ci.word, ci.hl } })
+    -- A reference, as a link is: "failed" is where the question starts,
+    -- and the stages and jobs under it are a hover away (`who.lua`), and
+    -- the jobs window a `<C-]>` (`follow.lua`).
+    fact(facts, "CI", {
+      {
+        ci.glyph .. " " .. ci.word,
+        ci.hl,
+        ref = {
+          kind = "pipeline",
+          text = ci.word,
+          status = ci.status,
+          id = ci.id,
+          url = ci.url,
+          iid = mr.iid,
+        },
+      },
+    })
   end
   if approval then
     -- The count and the names in colours of their own: the count is a
@@ -931,16 +921,10 @@ function M.float(lines, title, opts)
   local width = math.min(opts.width or math.floor(vim.o.columns * 0.7), 100, vim.o.columns - 4)
   local height = math.max(3, math.min(#lines + 1, math.floor(vim.o.lines * 0.6)))
   local back = require("nemeton.win").came_from()
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "editor",
+  local win = require("common.float").open(buf, {
     width = width,
     height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
-    style = "minimal",
-    border = "rounded",
     title = title,
-    title_pos = "center",
   })
   require("nemeton.win").wrap(buf)
   vim.wo[win].linebreak = true

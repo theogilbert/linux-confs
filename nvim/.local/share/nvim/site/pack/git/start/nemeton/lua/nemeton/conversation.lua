@@ -284,16 +284,10 @@ function M.open()
   vim.bo[M.buf].bufhidden = "wipe"
   who.attach(M.buf)
   local back = win.came_from()
-  M.win = vim.api.nvim_open_win(M.buf, true, {
-    relative = "editor",
+  M.win = require("common.float").open(M.buf, {
     width = width,
     height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
-    style = "minimal",
-    border = "rounded",
     title = (" !%d · every thread "):format(session.current.iid),
-    title_pos = "center",
   })
   -- The ground a conversation is drawn on is mixed out of `Normal`, and
   -- so is every band inside it -- the head of a note, the code it was

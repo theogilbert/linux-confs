@@ -596,6 +596,9 @@ return {
       thread = true,
       url = true,
       path = true,
+      -- What CI made of the merge request: the jobs window for the
+      -- review open, and for any other its page, copied as a link is.
+      pipeline = true,
     },
 
     -- Which file and which revision a buffer is showing the OLD side
@@ -1310,6 +1313,7 @@ return {
       browser = "o",
       refresh = "r",
       follow = "<C-]>", -- the link under the cursor in the description
+      who = "K", -- what the #12 or !7 under the cursor is called
       quit = "q", -- closes the tab
       help = "g?", -- every key above, in a float
     },

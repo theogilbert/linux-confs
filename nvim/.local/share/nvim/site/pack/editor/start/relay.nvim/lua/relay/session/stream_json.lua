@@ -278,9 +278,10 @@ function Session:alive()
   return self.handle ~= nil
 end
 
--- claude's name for each of relay's modes.
+-- claude's name for each of relay's modes: accepting edits is relay's,
+-- claude asking about each so unsaved changes are not written over.
 local CLAUDE_MODES =
-  { read = "default", ask = "default", acceptEdits = "acceptEdits", plan = "plan", auto = "auto" }
+  { read = "default", ask = "default", acceptEdits = "default", plan = "plan", auto = "auto" }
 
 -- Claude Code clears a conversation on `/clear`, under a new id.
 function Session:can_clear()

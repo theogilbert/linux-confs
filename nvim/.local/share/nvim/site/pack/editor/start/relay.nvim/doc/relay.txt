@@ -60,17 +60,26 @@ instructions and questions.
                         seconds so far.
                         Key: `<leader>ra`.
 
+A warning the agent gives as text before its answer (copilot's
+"Warning: ...") is on a line of its own above it, `⚠ ` in
+`RelayWarning`, and not part of the answer.
+
 The answers buffer is read-only: `i`, `a`, `o` (and capitals) start a
 reply, `<C-c>` stops the answer being written, `]p` and `[p` go to the
 next and previous prompt, `q` closes the window (the conversations
 stay, back with |:RelayAnswers|), `Q` ends the conversations and
-forgets them after asking, and `g?` lists the keys.
+forgets them after asking (|vim.ui.select()|), and `g?` lists the
+keys.
 
 Each tool call (the call, what it gave, the first 20 lines of its
 output) and what the agent thought before answering (`∴ Thinking`,
 `RelayThinking`, where the agent says) are folds, closed to their first
 line. `zo`, `zc`, `za` open and close the one under the cursor, `zR` and
 `zM` all of them; one opened while the answer is written stays open.
+An edit's fold shows what it changed instead: the lines taken out and
+put in, `RelayDiffDelete` and `RelayDiffAdd` behind them, the code
+coloured as its language where treesitter has a parser (the first 40
+lines).
 
                                                                 *relay-plan*
 The agent's plan is a checklist in the answer, not the tool calls that
@@ -95,7 +104,9 @@ the latest conversation has used and what the account has left: >
 90%). The account's quota is claude's five-hour
 and weekly windows: `RelayUsage`, `RelayUsageWarn` past 90%,
 `RelayUsageError` once refused. Copilot reports only its conversation,
-the context and what it cost. Where the status line is global
+the context and what it cost: its AI credits (`58.46 AIC`), from its
+`/usage` asked out of sight after each answer (none for an account
+billed by premium request). Where the status line is global
 (`laststatus=3`) this is the window bar. Colours: `RelayStatus`,
 `RelayStatusAgent`, `RelayStatusMode`, and each mode in its colour as
 Claude Code shows it: `RelayStatusModeRead` (dim), `RelayStatusModeAsk`,
@@ -158,6 +169,10 @@ A question, reply or chat message that starts with `/` (`/compact`,
 conversation, and what the command says shows as the answer. `/` at the
 start of the prompt offers the commands the agent last listed.
 
+`/model` to an ACP agent (copilot, whose own picker needs its terminal)
+is relay's: the models it lists in |vim.ui.select|, with what each costs
+where it says (`3x`), or `/model <name>` straight to one.
+
 `/clear` goes to the agent where it clears on it (claude; an ACP agent
 listing a `clear` command), and closes the agent otherwise. Either way
 relay forgets what was said, so nothing is resent or kept for the next
@@ -169,8 +184,10 @@ greyed (`RelayCleared`) under a `conversation cleared` line.
                         Starts a conversation with the agent in the
                         answers split, not about one selection; with a
                         range, the lines go along with the first
-                        message. It is not closed when idle, and is
-                        replied to like any thread (|relay-reply|).
+                        message. Without a message it opens the answers
+                        and the first message is typed there, whatever
+                        `prompt.style`. It is not closed when idle, and
+                        is replied to like any thread (|relay-reply|).
                         Needs a backend with a `session`. Key:
                         `<leader>rc`.
 
@@ -325,14 +342,21 @@ ask.permissions         The mode a conversation starts in: what else the
                         refuses), any other tool as a question: deny
                         (the default), allow once, or always allow that
                         program or tool for the rest of the
-                        conversation. An edit to a file with unsaved
-                        changes is refused. claude's own
+                        conversation. Before an edit to a file with
+                        unsaved changes, |vim.ui.select| asks whether to
+                        refuse it or discard them and go on, in
+                        `"acceptEdits"` too (relay's, so claude still
+                        says each edit; not `"auto"`). A buffer whose
+                        file the agent changed is read again without
+                        asking. claude's own
                         `"acceptEdits"` (edits made without asking),
                         `"plan"` (it proposes, changing nothing) and
                         `"auto"` (its auto mode decides) ask you what
                         they do not settle; an agent without them asks
                         as `"ask"`. An ACP agent's own modes follow as
-                        `agent:<id>`.
+                        `agent:<id>`, except one that runs every tool
+                        without asking (copilot's Autopilot); an agent
+                        started in it is put back in one that asks.
                         Questions come one at a time, and stopping the
                         answer withdraws the one open. claude itself
                         lets harmless read-only commands (`echo`, `ls`)
@@ -342,9 +366,18 @@ ask.permissions         The mode a conversation starts in: what else the
 prompt.style            How an instruction, a question or a reply is
                         asked for: `"dock"`, a box across the bottom of
                         the code window; `"answers"`, typed into the
-                        answers buffer where the question will stay (an
-                        edit still asks docked); or `"float"`, in the
-                        middle of the editor. Default `"dock"`.
+                        answers buffer where the question will stay (a
+                        one-shot edit, without a session, still asks
+                        docked); or `"float"`, in the middle of the
+                        editor. Default `"dock"`. |:RelayChat| always
+                        asks in the answers, and so does a reply
+                        started from them, which a docked box would
+                        cover. There, `/` at the start
+                        offers the agent's commands, and a draft left
+                        for another window stays: `i` (or any key that
+                        starts typing) in the answers goes back to it,
+                        `<Esc>` drops it, and a question asked
+                        meanwhile takes over its text.
 prompt.paste            A long paste into the prompt shown collapsed,
                         `[Pasted text #1 +42 lines]`, past `lines`
                         lines or `bytes` bytes: the text is sent, the
@@ -354,8 +387,8 @@ prompt.paste            A long paste into the prompt shown collapsed,
                         told where (a session backend; a one-shot one
                         gets the text), and deleted `keep` days later
                         (false: kept). Any paste: the terminal's (over
-                        ssh too), `p`, `<C-r>`, `:put`, the mouse. Not
-                        with the `"answers"` style. Default `{ lines =
+                        ssh too), `p`, `<C-r>`, `:put`, the mouse; in
+                        the answers buffer too. Default `{ lines =
                         5, bytes = 800, file = 20000, keep = 7 }`; false
                         for none.
 
@@ -393,7 +426,8 @@ keys.mode               In the answers buffer: the conversation's next
                         mode (|:RelayMode|). Default `<S-Tab>`.
 keys.hide, keys.close   In the answers buffer: close the window, the
                         conversations kept; end them all and forget
-                        them, after asking. Defaults `q` and `Q`.
+                        them, after asking through `vim.ui.select`.
+                        Defaults `q` and `Q`.
 keys.submit, keys.newline
                         In the prompt for an instruction or a question,
                         which takes several lines: the insert-mode keys

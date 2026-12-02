@@ -64,7 +64,8 @@ return {
         -- mode. Not AskUserQuestion: a question is asked in the
         -- answer, and replied to there.
         tools = function(list, mode, builtin)
-          local claude_mode = ({ acceptEdits = "acceptEdits", plan = "plan", auto = "auto" })[mode]
+          -- Accepting edits is relay's, so that it sees each one.
+          local claude_mode = ({ plan = "plan", auto = "auto" })[mode]
           local flags = {
             "--permission-mode",
             claude_mode or "manual",

@@ -8,7 +8,9 @@
 --                  user: an edit as a diff in the review tab, anything
 --                  else in a question with deny, allow once and allow
 --                  for the rest of the conversation
---   "acceptEdits"  claude's: edits made without asking, the rest asked
+--   "acceptEdits"  claude's: edits made without asking, the rest asked;
+--                  relay's own rather than claude's, so that an edit
+--                  still comes here and unsaved changes are kept
 --   "plan"         claude's: it looks around and proposes, changing
 --                  nothing
 --   "auto"         claude decides with its own auto mode
@@ -114,6 +116,70 @@ local function replace(text, old, new, all)
   return table.concat(out)
 end
 
+-- `old` with the unified diff `patch` applied (a git diff, as copilot
+-- proposes an edit), or nil where it does not apply.
+local function patched(old, patch)
+  local a = vim.split(old, "\n", { plain = true })
+  local trailing = a[#a] == ""
+  if trailing then
+    table.remove(a)
+  end
+  local out, at, any = {}, 1, false
+  local lines = vim.split(patch, "\n", { plain = true })
+  local i = 1
+  while i <= #lines do
+    local from = lines[i]:match("^@@ %-(%d+)")
+    if from then
+      any = true
+      from = tonumber(from)
+      from = from == 0 and 1 or from
+      while at < from do
+        if a[at] == nil then
+          return nil
+        end
+        table.insert(out, a[at])
+        at = at + 1
+      end
+      i = i + 1
+      while i <= #lines and not lines[i]:match("^@@") and not lines[i]:match("^diff ") do
+        local l = lines[i]
+        local sign, text = l:sub(1, 1), l:sub(2)
+        if sign == " " or (l == "" and i < #lines) then
+          -- copilot counts the end of the last line as an empty line
+          -- of its own: past the end, nothing to keep.
+          if a[at] == nil and text == "" then
+            at = at + 1
+          elseif a[at] ~= text then
+            return nil
+          else
+            table.insert(out, text)
+            at = at + 1
+          end
+        elseif sign == "-" then
+          if a[at] ~= text then
+            return nil
+          end
+          at = at + 1
+        elseif sign == "+" then
+          table.insert(out, text)
+        end
+        i = i + 1
+      end
+    else
+      i = i + 1
+    end
+  end
+  if not any then
+    return nil
+  end
+  while at <= #a do
+    table.insert(out, a[at])
+    at = at + 1
+  end
+  local text = table.concat(out, "\n")
+  return (trailing or old == "") and text .. "\n" or text
+end
+
 -- `{ path, old, new }`: the file before and after the edit asked for;
 -- nil when it is not an edit, or one that cannot be worked out (an
 -- `old_string` that is not in the file: the tool fails on its own).
@@ -126,6 +192,12 @@ local function change(req)
     return { path = req.diff.path, old = old, new = req.diff.new or "" }
   end
   local input = req.input
+  -- copilot's: the file and a git diff of the change.
+  if type(input.fileName) == "string" and type(input.diff) == "string" then
+    local old = read_file(input.fileName)
+    local new = patched(old, input.diff)
+    return new and { path = input.fileName, old = old, new = new } or nil
+  end
   if not EDITS[req.name] or type(input.file_path) ~= "string" then
     return nil
   end
@@ -224,6 +296,41 @@ local function review(req, c, item, answer)
   end
 end
 
+-- The buffer of `path` where it has changes not yet saved.
+local function unsaved(path)
+  local want = vim.fs.normalize(vim.fn.fnamemodify(path, ":p"))
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].modified then
+      local name = vim.api.nvim_buf_get_name(b)
+      if name ~= "" and vim.fs.normalize(vim.fn.fnamemodify(name, ":p")) == want then
+        return b
+      end
+    end
+  end
+end
+
+-- An edit of a file with unsaved changes: refused, or those changes
+-- dropped and `go()` on with it, as the user says.
+local function overwrite(req, c, buf, answer, go)
+  local name = vim.fn.fnamemodify(c.path, ":.")
+  vim.ui.select({ "Refuse the edit", "Discard my changes and go on" }, {
+    prompt = ("%s wants to edit %s, which has unsaved changes"):format(
+      req.agent or "the agent",
+      name
+    ),
+  }, function(_, choice)
+    if choice ~= 2 then
+      return answer(false, "The user has unsaved changes in this file and refused the edit.")
+    end
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_call(buf, function()
+        vim.cmd("silent! edit!")
+      end)
+    end
+    go()
+  end)
+end
+
 -- Anything else, in a question.
 local function confirm(req, granted, item, answer)
   local t = require("relay.tools").describe(req)
@@ -297,15 +404,25 @@ function M.decide(req, granted, reply)
     reply(ok, arg)
     done(item)
   end
-  item.run = function()
-    if answered then
-      return done(item)
-    end
-    if c then
+  local accept = c and (req.mode or M.mode()) == "acceptEdits"
+  local function go()
+    if accept then
+      answer(true)
+    elseif c then
       review(req, c, item, answer)
     else
       confirm(req, granted, item, answer)
     end
+  end
+  item.run = function()
+    if answered then
+      return done(item)
+    end
+    local buf = c and unsaved(c.path)
+    if buf then
+      return overwrite(req, c, buf, answer, go)
+    end
+    go()
   end
   table.insert(queue, item)
   advance()

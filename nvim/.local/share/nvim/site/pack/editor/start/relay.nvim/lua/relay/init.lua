@@ -23,9 +23,10 @@ function M.setup(opts)
 end
 
 -- `text` when given, else what the user types in a prompt of several
--- lines; nothing when they type nothing. `draft` (`{ label, after }`)
--- is where a question goes in the answers buffer, for the "answers"
--- style; without it that style asks docked.
+-- lines; nothing when they type nothing. `draft` (`{ label, after,
+-- pane }`) is where a question goes in the answers buffer, for the
+-- "answers" style or with `pane` set; without it that style asks
+-- docked.
 -- `config.prompt.paste` as the prompt takes it: a file only for an
 -- agent that can read one.
 local function paste_options()
@@ -43,17 +44,39 @@ local function paste_options()
   }
 end
 
+-- The agent's slash commands for `line` as typed so far, when it is
+-- one being typed (`/` at its start), and the column they replace from.
+local function command_items(line)
+  local typed = line:match("^/(%S*)$")
+  if not typed then
+    return {}
+  end
+  local found = {}
+  for _, c in ipairs(require("relay.session").commands()) do
+    if c:sub(1, #typed) == typed then
+      table.insert(found, "/" .. c)
+    end
+  end
+  return found, 1
+end
+
 local function with_input(text, label, fn, draft)
   if text and text ~= "" then
     return fn(text)
   end
-  if config.prompt.style == "answers" and draft then
+  -- `draft.pane`: typed in the answers whatever the style, as a chat is;
+  -- and from the answers themselves, where a docked box would hide the
+  -- end of them.
+  local in_pane = vim.api.nvim_buf_get_name(0) == "relay://answers"
+  if draft and (config.prompt.style == "answers" or draft.pane or in_pane) then
     return require("relay.answer").draft({
       label = draft.label,
       after = draft.after,
       origin = vim.api.nvim_get_current_win(),
       submit = config.keys.submit,
       newline = config.keys.newline,
+      items = command_items,
+      paste = paste_options(),
     }, fn)
   end
   local ok, prompt_ui = pcall(require, "common.prompt")
@@ -65,19 +88,7 @@ local function with_input(text, label, fn, draft)
     title = label,
     multiline = true,
     -- `/` at the start offers the agent's slash commands.
-    items = function(line)
-      local typed = line:match("^/(%S*)$")
-      if not typed then
-        return {}
-      end
-      local found = {}
-      for _, c in ipairs(require("relay.session").commands()) do
-        if c:sub(1, #typed) == typed then
-          table.insert(found, "/" .. c)
-        end
-      end
-      return found, 1
-    end,
+    items = command_items,
     live = true,
     menu = false,
     -- Docked across the bottom of the code window, or a float.
@@ -385,7 +396,8 @@ function M.chat(first, last, message)
         section.fail(err)
       end
     end,
-    { label = sel and sel.label or ("chat · " .. project) }
+    -- A chat lives in the pane: it opens there, and is typed there.
+    { label = sel and sel.label or ("chat · " .. project), pane = true }
   )
 end
 
@@ -562,7 +574,9 @@ function M.cycle_mode()
   local th, modes = moded()
   local current = th and th.mode or require("relay.permission").mode()
   if th and th:alive() then
-    current = th:info().mode
+    -- Where the cycle last stopped: an agent's own mode leaves relay's
+    -- where it was, so that alone would go back to the same next one.
+    current = th:info().picked or th:info().mode
   end
   local at = 0
   for i, m in ipairs(modes) do

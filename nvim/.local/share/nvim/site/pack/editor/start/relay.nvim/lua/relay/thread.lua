@@ -29,6 +29,25 @@ function M.new(ctx, opts)
   return th
 end
 
+--- Reads again, without asking, each buffer whose file an agent may
+--- have changed: those with no changes of their own (the rest are
+--- asked about before an edit, `relay.permission`).
+function M.refresh()
+  local was = vim.o.autoread
+  vim.o.autoread = true
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if
+      vim.api.nvim_buf_is_loaded(b)
+      and vim.bo[b].buftype == ""
+      and not vim.bo[b].modified
+      and vim.api.nvim_buf_get_name(b) ~= ""
+    then
+      pcall(vim.cmd, "silent! checktime " .. b)
+    end
+  end
+  vim.o.autoread = was
+end
+
 -- A thread saved by `relay.history`, with no agent: the next message
 -- resends it to a new one.
 function M.load(t)
@@ -166,12 +185,92 @@ function Thread:forget(section)
   return true
 end
 
+-- Whether `/model` is relay's to answer: an agent that cannot run its
+-- own picker without a terminal (an ACP agent's), but lists its models.
+function Thread:can_pick_model()
+  if self:alive() then
+    return self.agent.set_model ~= nil
+  end
+  local spec = session.spec()
+  return spec ~= nil and spec.kind == "acp"
+end
+
+-- `/model`: the agent's models in `vim.ui.select`, or `name` (an id or
+-- a name) switched to straight away.
+function Thread:model(name, section)
+  if self:busy() then
+    return false, "still answering the last message"
+  end
+  table.insert(self.sections, section)
+  self.last = section
+  local function finish(err, said)
+    if err then
+      section.fail(err)
+    else
+      section.done(said, { quiet = true })
+    end
+    self:idle()
+  end
+  local function pick()
+    local models = self.agent:models()
+    if #models == 0 then
+      return finish(self.agent.info.agent .. " lists no models")
+    end
+    local function set(m)
+      self.agent:set_model(m.id, function(err)
+        finish(err, "model: " .. m.name)
+      end)
+    end
+    if name ~= "" then
+      for _, m in ipairs(models) do
+        if m.id == name or m.name:lower() == name:lower() then
+          return set(m)
+        end
+      end
+      return finish("no model " .. name)
+    end
+    vim.ui.select(models, {
+      prompt = "model",
+      format_item = function(m)
+        return m.usage and ("%s (%s)"):format(m.name, m.usage) or m.name
+      end,
+    }, function(m)
+      if m then
+        set(m)
+      else
+        finish(nil, "model unchanged")
+      end
+    end)
+  end
+  if self:alive() then
+    pick()
+    return true
+  end
+  local resume = self.session_id and session.can_resume(self.session_id) and self.session_id
+  local agent, err = session.open(self.mode, { resume = resume or nil })
+  if not agent then
+    return false, err
+  end
+  self.agent = agent
+  agent:on_ready(function(err2)
+    if err2 then
+      return finish(err2)
+    end
+    pick()
+  end)
+  return true
+end
+
 -- `display` is the question as the answers show it, where that is not
 -- what is sent (a long paste collapsed). `opts.edits`: a turn
 -- `:RelayEdit` asked for, its edits reviewed whatever the mode.
 function Thread:ask(question, section, attach, display, opts)
   if vim.trim(question) == "/clear" then
     return self:clear(section)
+  end
+  local model = question:match("^%s*/model%s*(.-)%s*$")
+  if model and self:can_pick_model() then
+    return self:model(model, section)
   end
   table.insert(self.sections, section)
   -- A slash command goes to the agent as it was typed.
@@ -215,12 +314,13 @@ function Thread:ask(question, section, attach, display, opts)
     on_text = section.stream,
     on_thinking = section.think,
     on_plan = section.plan,
+    on_warning = section.warn,
     on_tool = section.tool,
     on_tool_done = function(id, result)
       section.tool_done(id, result)
       -- A file it may have written is read again where it is open.
       if self.mode ~= "read" or (opts or {}).edits then
-        vim.cmd("silent! checktime")
+        M.refresh()
       end
     end,
     on_done = function(err, text, meta)

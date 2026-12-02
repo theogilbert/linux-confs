@@ -55,7 +55,19 @@ local function call_of(u, known)
     title = u.title or old.title,
     input = type(u.rawInput) == "table" and u.rawInput or old.input or {},
     locations = u.locations or old.locations,
+    diffs = old.diffs,
   }
+  -- The changes an edit carries, `{ path, old, new }`: in the call or
+  -- in an update to it.
+  local diffs = {}
+  for _, c in ipairs(type(u.content) == "table" and u.content or {}) do
+    if type(c) == "table" and c.type == "diff" and type(c.newText) == "string" then
+      table.insert(diffs, { path = c.path, old = c.oldText, new = c.newText })
+    end
+  end
+  if #diffs > 0 then
+    call.diffs = diffs
+  end
   known[u.toolCallId] = call
   return call
 end
@@ -107,6 +119,29 @@ function Session:update(u)
     end
     return
   end
+  -- The agent's `/usage`, asked between turns: read, not shown.
+  if self.tallying and not turn then
+    if u.sessionUpdate == "agent_message_chunk" then
+      table.insert(self.tallying.chunks, text_of(u.content))
+    end
+    return
+  end
+  -- A warning said as text (copilot's "Warning: Connected Connectors
+  -- could not be loaded; ..."), before any of the answer: not the
+  -- answer's, and said apart from it. One said while the session was
+  -- made waits for the first turn.
+  if u.sessionUpdate == "agent_message_chunk" and (not turn or #turn.chunks == 0) then
+    local warning = vim.trim(text_of(u.content)):match("^Warning:%s*(.+)$")
+    if warning then
+      if turn and turn.on_warning then
+        turn.on_warning(warning)
+      elseif not turn then
+        self.warnings = self.warnings or {}
+        table.insert(self.warnings, warning)
+      end
+      return
+    end
+  end
   if not turn then
     return
   end
@@ -154,7 +189,9 @@ function Session:tool_done(u)
   if content == "" and type(u.rawOutput) == "string" then
     content = u.rawOutput
   end
+  local call = self.calls[u.toolCallId] or {}
   turn.on_tool_done(u.toolCallId, {
+    diffs = call.diffs,
     error = u.status == "failed",
     content = content,
     meta = type(u.rawOutput) == "table" and u.rawOutput or {},
@@ -242,6 +279,42 @@ function Session:finish(err, text, meta)
     withdraw()
   end
   turn.on_done(err, text, meta)
+  if not err then
+    self:tally()
+  end
+end
+
+-- What the conversation has cost, where the agent says it only when
+-- asked (copilot's `/usage`, "Requests: 58.46 AI Credits (1h 9m)"):
+-- asked after each turn, its reply kept from the answers, the credits
+-- in `info.cost`. A count of premium requests (an account billed by
+-- request) is not shown.
+function Session:tally()
+  if
+    self.tallying
+    or not self.id
+    or not self:alive()
+    or not vim.tbl_contains(self.info.commands or {}, "usage")
+  then
+    return
+  end
+  local tallying = { chunks = {}, after = {} }
+  self.tallying = tallying
+  self:request("session/prompt", {
+    sessionId = self.id,
+    prompt = { { type = "text", text = "/usage" } },
+  }, function(err)
+    self.tallying = nil
+    local said = table.concat(tallying.chunks)
+    local n = said:match("Requests:%s*([%d%.,]+)%s*AI [Cc]redits")
+    if not err and n then
+      self.info.cost = n .. " AIC"
+      require("relay.session").changed()
+    end
+    for _, fn in ipairs(tallying.after) do
+      fn()
+    end
+  end)
 end
 
 -- Runs once the ACP session is open: the turns asked for meanwhile.
@@ -349,8 +422,15 @@ function Session:send(text, cbs)
     on_tool_done = cbs.on_tool_done,
     on_plan = cbs.on_plan,
     on_done = cbs.on_done,
+    on_warning = cbs.on_warning,
     edits = cbs.edits,
   }
+  if cbs.on_warning then
+    for _, w in ipairs(self.warnings or {}) do
+      cbs.on_warning(w)
+    end
+  end
+  self.warnings = nil
   local turn = self.turn
   local timer = vim.uv.new_timer()
   turn.timer = timer
@@ -361,7 +441,14 @@ function Session:send(text, cbs)
     end
   end)
   timer:start(config.timeout, 0, turn.expire)
-  if self.id then
+  if self.tallying then
+    -- After the `/usage` being asked, which is a turn of the agent's.
+    table.insert(self.tallying.after, function()
+      if self.turn == turn then
+        self:prompt(text)
+      end
+    end)
+  elseif self.id then
     self:prompt(text)
   else
     table.insert(self.queued, function(err)
@@ -393,6 +480,23 @@ function Session:alive()
   return self.handle ~= nil
 end
 
+-- An agent mode that runs every tool without asking (copilot's
+-- Autopilot): never offered, since relay's modes could not hold it.
+local function unasking(m)
+  local said = (tostring(m.id or "") .. " " .. tostring(m.name or "")):lower()
+  return said:find("autopilot") ~= nil
+end
+
+-- The agent's own mode that asks, for when it was put in one that does
+-- not: the first it lists that does.
+function Session:asking_mode()
+  for _, m in ipairs(self.agent_modes or {}) do
+    if not unasking(m) then
+      return m.id
+    end
+  end
+end
+
 function Session:mode_name(id)
   for _, m in ipairs(self.agent_modes or {}) do
     if m.id == id then
@@ -412,7 +516,9 @@ end
 function Session:modes()
   local list = require("relay.permission").modes("acp")
   for _, m in ipairs(self.agent_modes or {}) do
-    table.insert(list, { id = "agent:" .. m.id, name = m.name or m.id })
+    if not unasking(m) then
+      table.insert(list, { id = "agent:" .. m.id, name = m.name or m.id })
+    end
   end
   return list
 end
@@ -421,9 +527,16 @@ function Session:set_mode(id)
   local agent = id:match("^agent:(.+)$")
   if not agent then
     self.info.mode = id
+    self.info.picked = id
     require("relay.session").changed()
     return true
   end
+  for _, m in ipairs(self.agent_modes or {}) do
+    if m.id == agent and unasking(m) then
+      return false
+    end
+  end
+  self.info.picked = id
   if not self.id then
     return false
   end
@@ -434,6 +547,31 @@ function Session:set_mode(id)
     end
   end)
   return true
+end
+
+--- The models it can be switched to, `{ id, name, usage }`.
+function Session:models()
+  return self.model_list or {}
+end
+
+--- Switches it to model `id`; `cb(err)`.
+function Session:set_model(id, cb)
+  local method, params = "session/set_model", { sessionId = self.id, modelId = id }
+  if self.model_option then
+    method, params =
+      "session/set_config_option", { sessionId = self.id, configId = "model", value = id }
+  end
+  self:request(method, params, function(err)
+    if not err then
+      for _, m in ipairs(self:models()) do
+        if m.id == id then
+          self.info.model = m.name
+        end
+      end
+      require("relay.session").changed()
+    end
+    cb(err)
+  end)
 end
 
 function Session:busy()
@@ -577,10 +715,43 @@ function Session:opened(result)
   if modes.currentModeId then
     self.info.agent_mode = self:mode_name(modes.currentModeId)
   end
+  -- Started in a mode that does not ask (left so from the agent's own
+  -- interface): back to one that does, or nothing relay decides holds.
+  for _, m in ipairs(self.agent_modes or {}) do
+    local fallback = self:asking_mode()
+    if m.id == modes.currentModeId and unasking(m) and fallback then
+      self:request("session/set_mode", { sessionId = self.id, modeId = fallback }, function(err)
+        if not err then
+          self.info.agent_mode = self:mode_name(fallback)
+          require("relay.session").changed()
+        end
+      end)
+    end
+  end
   local models = type(result.models) == "table" and result.models or {}
+  -- What it can be switched to (`/model`), each once: copilot lists
+  -- some twice.
+  self.model_list = {}
+  local seen = {}
   for _, m in ipairs(type(models.availableModels) == "table" and models.availableModels or {}) do
     if m.modelId == models.currentModelId then
       self.info.model = m.name or m.modelId
+    end
+    if m.modelId and not seen[m.modelId] then
+      seen[m.modelId] = true
+      local meta = type(m._meta) == "table" and m._meta or {}
+      table.insert(self.model_list, {
+        id = m.modelId,
+        name = m.name or m.modelId,
+        usage = meta.copilotUsage,
+      })
+    end
+  end
+  -- Switched through its `model` option where it has one, by
+  -- `session/set_model` otherwise.
+  for _, o in ipairs(type(result.configOptions) == "table" and result.configOptions or {}) do
+    if o.id == "model" then
+      self.model_option = true
     end
   end
   require("relay.session").changed()

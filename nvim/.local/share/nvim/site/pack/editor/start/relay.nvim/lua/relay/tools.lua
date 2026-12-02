@@ -105,6 +105,75 @@ function M.describe(call)
   }
 end
 
+-- How many lines of a change an edit's fold shows.
+local CHANGE = 40
+
+local function with_newline(s)
+  s = tostring(s or "")
+  return (s == "" or s:sub(-1) == "\n") and s or s .. "\n"
+end
+
+local function split(s)
+  local lines = vim.split(s, "\n", { plain = true })
+  if lines[#lines] == "" then
+    table.remove(lines)
+  end
+  return lines
+end
+
+--- What an edit changed, the lines it took out and put in:
+--- `{ lang, lines = { { sign, text } }, more }`, `sign` "-", "+" or
+--- "…" between two hunks apart, `more` the lines left out past the
+--- first `CHANGE`. From claude's input (`Edit`, `MultiEdit`, `Write`)
+--- or an ACP agent's diffs (`call.diffs`). Nil for a tool that edits
+--- nothing.
+function M.change(call)
+  local input, name = call.input or {}, call.name
+  local path = input.file_path
+  local pairs_ = {}
+  if name == "Edit" then
+    table.insert(pairs_, { input.old_string, input.new_string })
+  elseif name == "MultiEdit" then
+    for _, e in ipairs(type(input.edits) == "table" and input.edits or {}) do
+      table.insert(pairs_, { e.old_string, e.new_string })
+    end
+  elseif name == "Write" then
+    table.insert(pairs_, { "", input.content })
+  end
+  for _, d in ipairs(call.diffs or {}) do
+    path = path or d.path
+    table.insert(pairs_, { d.old or "", d.new })
+  end
+  if #pairs_ == 0 then
+    return nil
+  end
+  local diff = vim.text and vim.text.diff or vim.diff
+  local out = {}
+  for _, p in ipairs(pairs_) do
+    local old, new = with_newline(p[1]), with_newline(p[2])
+    local a, b = split(old), split(new)
+    local hunks = diff(old, new, { result_type = "indices" }) or {}
+    for _, h in ipairs(hunks) do
+      if #out > 0 then
+        table.insert(out, { "…", "" })
+      end
+      for i = h[1], h[1] + h[2] - 1 do
+        table.insert(out, { "-", a[i] or "" })
+      end
+      for i = h[3], h[3] + h[4] - 1 do
+        table.insert(out, { "+", b[i] or "" })
+      end
+    end
+  end
+  if #out == 0 then
+    return nil
+  end
+  local ft = type(path) == "string" and vim.filetype.match({ filename = path }) or nil
+  local lang = ft and (vim.treesitter.language.get_lang(ft) or ft) or nil
+  local more = math.max(#out - CHANGE, 0)
+  return { lang = lang, lines = vim.list_slice(out, 1, math.min(#out, CHANGE)), more = more }
+end
+
 local function count_lines(text)
   local n = 0
   for line in (text or ""):gmatch("[^\n]+") do

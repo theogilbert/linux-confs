@@ -16,6 +16,16 @@ local threads = require("nemeton.threads")
 
 local M = {}
 
+-- The composers open on a posted or unsent comment, by which one: a
+-- comment deleted while its rewrite is still being written leaves a
+-- window whose send has nothing to land on, and whose words would be
+-- refused by the forge after they had been typed.
+local editing = {}
+
+local function key(thread, note)
+  return ((note.draft or thread.draft) and "draft:" or "note:") .. tostring(note.id)
+end
+
 --- What `thread` hangs off: the issue it was drawn from, which says so
 --- by carrying itself as `on`, or else the merge request under review.
 ---
@@ -124,7 +134,7 @@ end
 local function write(thread, note, after)
   local mr = on(thread)
   local suggest, lang = code_of(thread)
-  compose.open({
+  editing[key(thread, note)] = compose.open({
     suggest = suggest,
     lang = lang,
     title = ("%s  edit %s"):format(
@@ -262,6 +272,13 @@ local function remove(thread, note, after)
           return
         end
         session.notify("deleted")
+        local open = editing[key(thread, note)]
+        editing[key(thread, note)] = nil
+        if open and vim.api.nvim_buf_is_valid(open) then
+          for _, window in ipairs(vim.fn.win_findbuf(open)) do
+            vim.api.nvim_win_close(window, true)
+          end
+        end
         refresh(mr, after)
       end)
     end

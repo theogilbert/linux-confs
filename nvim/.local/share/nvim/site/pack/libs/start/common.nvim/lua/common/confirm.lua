@@ -40,8 +40,65 @@ local ns_row = vim.api.nvim_create_namespace("common_confirm_row")
 local answered, back = nil, nil
 
 -- Columns between two answers, and the widest the question is let be
--- before it wraps.
-local GAP, WIDEST = 3, 60
+-- before it wraps; the widest a wrapped detail is.
+local GAP, WIDEST, WIDEST_DETAIL = 3, 60, 100
+
+-- Segments `{ { text, hl } }` as lines of segments at most `w` cells
+-- wide: broken at their own line breaks, and at the last space that
+-- fits (inside a word where there is none), the colours kept. The
+-- lines after the first of a break are indented two cells.
+local function wrap_segments(segs, w)
+  local lines, line, cells = {}, {}, 0
+  local function flush()
+    table.insert(lines, line)
+    line, cells = { { "  " } }, 2
+  end
+  for _, s in ipairs(segs) do
+    for _, ch in ipairs(vim.fn.split(s[1], [[\zs]])) do
+      if ch == "\n" then
+        flush()
+      elseif ch ~= "\r" then
+        local wide = vim.fn.strdisplaywidth(ch)
+        if cells + wide > w and cells > 2 then
+          -- Back to the last space, what follows it carried over.
+          local at
+          for i = #line, 2, -1 do
+            if line[i][1] == " " then
+              at = i
+              break
+            end
+          end
+          local carried = {}
+          if at then
+            carried = vim.list_slice(line, at + 1)
+            line = vim.list_slice(line, 1, at)
+          end
+          flush()
+          for _, c in ipairs(carried) do
+            table.insert(line, c)
+            cells = cells + vim.fn.strdisplaywidth(c[1])
+          end
+        end
+        table.insert(line, { ch, s[2] })
+        cells = cells + wide
+      end
+    end
+  end
+  table.insert(lines, line)
+  -- Runs of one colour joined back into segments.
+  return vim.tbl_map(function(chars)
+    local out = {}
+    for _, c in ipairs(chars) do
+      local prev = out[#out]
+      if prev and prev[2] == c[2] then
+        prev[1] = prev[1] .. c[1]
+      else
+        table.insert(out, { c[1], c[2] })
+      end
+    end
+    return out
+  end, lines)
+end
 
 --- `{ label, key, at }` out of "&Yes": the label without its marker,
 --- the key lower-cased, and the byte the key is at in the label. With
@@ -117,6 +174,8 @@ end
 ---                   segments `{ { text, hl } }`: what it is about (a
 ---                   command, a path), coloured as it is elsewhere and
 ---                   cut at the edge rather than wrapped
+--- `opts.wrap`    -- true: the detail wrapped instead, nothing of it
+---                   cut, its own line breaks kept (a command to run)
 --- `opts.hl`      -- `{ text, key, choice, selected }` over the
 ---                   `CommonConfirm*` groups
 ---
@@ -155,17 +214,21 @@ function M.ask(question, cb, opts)
   for _, l in ipairs(lines) do
     width = math.max(width, vim.fn.strdisplaywidth(l))
   end
-  -- Each detail line as its segments, cut to fit.
+  -- Each detail line as its segments, cut to fit or wrapped.
   local details = {}
+  local wide = math.max(limit, math.min(WIDEST_DETAIL, vim.o.columns - 6))
   for _, d in ipairs(opts.detail or {}) do
     local segs = type(d) == "table" and d or { { tostring(d) } }
-    local plain = ""
-    for _, s in ipairs(segs) do
-      plain = plain .. s[1]
+    local pieces = opts.wrap and wrap_segments(segs, wide) or { segs }
+    for _, p in ipairs(pieces) do
+      local plain = ""
+      for _, s in ipairs(p) do
+        plain = plain .. s[1]
+      end
+      local shown = opts.wrap and plain or text.fit(plain, limit)
+      width = math.max(width, vim.fn.strdisplaywidth(shown))
+      table.insert(details, { text = shown, segs = p })
     end
-    local shown = text.fit(plain, limit)
-    width = math.max(width, vim.fn.strdisplaywidth(shown))
-    table.insert(details, { text = shown, segs = segs })
   end
   local title = opts.title and (" %s "):format(opts.title) or nil
   if title then
@@ -235,11 +298,14 @@ function M.ask(question, cb, opts)
     end
   end
 
+  -- No taller than the editor: past that it scrolls, the answers (where
+  -- the cursor is) in view.
+  local tall = math.min(#body, math.max(vim.o.lines - 4, 3))
   M.win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
     width = width + 2,
-    height = #body,
-    row = math.max(math.floor((vim.o.lines - #body) / 3), 1),
+    height = tall,
+    row = math.max(math.floor((vim.o.lines - tall) / 3), 1),
     col = math.max(math.floor((vim.o.columns - width - 2) / 2), 0),
     style = "minimal",
     border = "rounded",

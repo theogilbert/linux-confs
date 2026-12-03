@@ -270,7 +270,10 @@ that is something else -- and `groups` for the highlights it names.
 `{ text, hl }` chunks, the shape virtual text takes as it is, and
 `flatten(lines)` to plain lines, highlights and links for a real buffer.
 Groups, margin, glyphs and widths are options, and `custom` draws a block
-it does not know.
+it does not know. Given `tables`, a width, a table too wide for it has its
+cells wrapped inside their rows, a dashed rule between rows of several
+lines, and each row drawn as a record (`name: value`) where a column would
+be narrower than 8.
 
 The head comment of each module is its documentation.
 

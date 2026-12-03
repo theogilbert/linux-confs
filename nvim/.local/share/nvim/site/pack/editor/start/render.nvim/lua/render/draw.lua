@@ -18,6 +18,13 @@
 --   code         the same for what means what it means by its columns
 --                -- a fence, a table -- and `false` for never; `width`
 --                when it is left out
+--   tables       the most a table may reach, `lead` included, where
+--                its cells may wrap: its columns narrowed and the
+--                words in them wrapped onto more lines of the row, and
+--                each row drawn as a record (`head: value` on a line
+--                each) where a column would be narrower than
+--                `M.NARROWEST`. nil for a table held to `code`, a cell
+--                that does not fit cut with an ellipsis
 --   lead         what stands in front of every line (a rail, a margin),
 --                in `lead_hl`
 --   hl           the colour of the words; nil for the window's own
@@ -166,6 +173,11 @@ function M.measure(chunks)
   return w
 end
 
+--- How narrow a column of a table whose cells wrap may get: narrower,
+--- and the words in it are broken more than they are read, so the
+--- table is drawn as records instead.
+M.NARROWEST = 8
+
 -- The rules of a table: the corners, the tees and the cross.
 local RULE = {
   top = { "┌", "┬", "┐" },
@@ -268,6 +280,52 @@ function M.blocks(blocks, opts)
     end
   end
 
+  --- A table too wide to be one in `room`: each row a record, its
+  --- values one under the other behind the column's name, wrapped
+  --- under themselves, and a rule between records.
+  local function records(lead, grid, columns, room, hl)
+    local head = grid[1] or {}
+    local names, widest = {}, 0
+    for c = 1, columns do
+      local name = vim.trim(head[c] and head[c].text or "")
+      names[c] = (name ~= "" and name or ("#" .. c)) .. ":"
+      widest = math.max(widest, vim.fn.strdisplaywidth(names[c]))
+    end
+    -- The names take a third of the room at most; one longer is on a
+    -- line of its own, above its value.
+    widest = math.min(widest, math.max(math.floor(room / 3), 4))
+    local value = math.max(room - widest - 1, 1)
+    local first = row
+    for r = 2, #grid do
+      row = first + r
+      if r > 2 then
+        local line = front(lead)
+        table.insert(line, { ("╌"):rep(math.min(room, 40)), groups.meta })
+        emit(line)
+      end
+      for c = 1, columns do
+        local name = names[c]
+        if vim.fn.strdisplaywidth(name) > widest then
+          local line = front(lead)
+          table.insert(line, { name, groups.head })
+          emit(line)
+          name = ""
+        end
+        local cell = grid[r][c] or { text = "" }
+        for n, piece in ipairs(M.pieces(cell.text, cell.runs, value)) do
+          local line = front(lead)
+          local label = n == 1 and name or ""
+          table.insert(line, { label, groups.head })
+          table.insert(line, { (" "):rep(widest - vim.fn.strdisplaywidth(label) + 1) })
+          for _, run in ipairs(piece.runs or { { piece.text } }) do
+            table.insert(line, { run[1], run[2] or hl, ref = run.ref, style = run.style })
+          end
+          emit(line)
+        end
+      end
+    end
+  end
+
   --- A pipe table, drawn as a table.
   ---
   --- Markdown's own is a table only in the sense that the columns are
@@ -277,9 +335,13 @@ function M.blocks(blocks, opts)
   --- reached for a table instead of a list.
   ---
   --- Too wide for the room, the columns give up room from the widest
-  --- first -- a table of ids and sentences is nearly all sentence -- and
-  --- a cell that then does not fit is cut with an ellipsis. A ruled
-  --- table cannot wrap: a rule that wraps is two rules.
+  --- first -- a table of ids and sentences is nearly all sentence. Held
+  --- to `code`, a cell that then does not fit is cut with an ellipsis:
+  --- a ruled table cannot wrap at the window's edge, a rule that wraps
+  --- being two rules. Given `tables`, its cells wrap inside their rows
+  --- instead, nothing cut, with a rule between rows once one takes more
+  --- than a line; and where even that leaves a column too narrow to
+  --- read, each row is a record.
   local function tabled(lead, block, hl)
     local grid, widths, columns = {}, {}, 0
     for r, cells in ipairs(block.rows) do
@@ -298,10 +360,15 @@ function M.blocks(blocks, opts)
       widths[c] = widths[c] or 0
     end
 
+    local wrap = opts.tables ~= nil
     -- Three columns per cell that are not the cell: a rule and the
     -- space on either side of the words, plus the rule that closes the
     -- last one.
-    local room = code and (code - vim.fn.strdisplaywidth(lead))
+    local fence = wrap and opts.tables or code
+    local room = fence and (fence - vim.fn.strdisplaywidth(lead))
+    -- The narrowest a column is made: a column of cells wrapped keeps
+    -- room for a few words, one cut keeps room for its ellipsis.
+    local floor = wrap and M.NARROWEST or 3
     if room then
       local total = 1
       for c = 1, columns do
@@ -314,19 +381,24 @@ function M.blocks(blocks, opts)
             widest, at = widths[c], c
           end
         end
-        -- Nothing left to give: a window this narrow gets a table that
-        -- runs past its edge, which is at least a table.
-        if not at or widest <= 3 then
+        -- Nothing left to give.
+        if not at or widest <= floor then
           break
         end
         widths[at], total = widths[at] - 1, total - 1
       end
+      -- Too narrow even so: records, which any width can hold. Held to
+      -- `code`, a window this narrow gets a table that runs past its
+      -- edge, which is at least a table.
+      if wrap and total > room then
+        return records(lead, grid, columns, room, hl)
+      end
     end
 
-    local function rule(kind)
+    local function rule(kind, dash)
       local parts = { RULE[kind][1] }
       for c = 1, columns do
-        table.insert(parts, ("─"):rep(widths[c] + 2))
+        table.insert(parts, (dash or "─"):rep(widths[c] + 2))
         table.insert(parts, c < columns and RULE[kind][2] or RULE[kind][3])
       end
       local line = front(lead)
@@ -334,42 +406,69 @@ function M.blocks(blocks, opts)
       return line
     end
 
+    -- Each row's cells as the lines they take: one, cut to fit, held to
+    -- `code`; as many as their words need, given `tables`.
+    local tall = false
+    local laid = {}
+    for r, cells in ipairs(grid) do
+      laid[r] = {}
+      for c = 1, columns do
+        local cell = cells[c] or { text = "" }
+        local text, runs = cell.text, cell.runs
+        if wrap then
+          laid[r][c] = M.pieces(text, runs, widths[c])
+          tall = tall or (r > 1 and #laid[r][c] > 1)
+        else
+          if vim.fn.strdisplaywidth(text) > widths[c] then
+            local kept = M.fit(text, math.max(widths[c] - 1, 0))
+            runs = runs and M.slice(runs, 1, #kept + 1) or nil
+            text = kept .. "…"
+            if runs then
+              table.insert(runs, { "…" })
+            end
+          end
+          laid[r][c] = { { text = text, runs = runs } }
+        end
+      end
+    end
+
     local first = row
     emit(rule("top"))
-    for r, cells in ipairs(grid) do
+    for r = 1, #grid do
       -- The source has a delimiter row under the head, so the second
       -- row of the table is the third line of it.
       row = first + (r == 1 and 0 or r)
       -- The head in a colour of its own: it is what the columns are
       -- called and not one of the values in them.
       local colour = r == 1 and groups.head or hl
-      local line = front(lead)
+      local height = 1
       for c = 1, columns do
-        local cell = cells[c] or { text = "" }
-        local text, runs = cell.text, cell.runs
-        if vim.fn.strdisplaywidth(text) > widths[c] then
-          local kept = M.fit(text, math.max(widths[c] - 1, 0))
-          runs = runs and M.slice(runs, 1, #kept + 1) or nil
-          text = kept .. "…"
-          if runs then
-            table.insert(runs, { "…" })
-          end
-        end
-        local slack = widths[c] - vim.fn.strdisplaywidth(text)
-        local left = (block.align[c] == "right" and slack)
-          or (block.align[c] == "center" and math.floor(slack / 2))
-          or 0
-        table.insert(line, { "│", groups.meta })
-        table.insert(line, { (" "):rep(left + 1), colour })
-        for _, run in ipairs(runs or { { text } }) do
-          table.insert(line, { run[1], run[2] or colour, ref = run.ref, style = run.style })
-        end
-        table.insert(line, { (" "):rep(slack - left + 1), colour })
+        height = math.max(height, #laid[r][c])
       end
-      table.insert(line, { "│", groups.meta })
-      emit(line)
+      for n = 1, height do
+        local line = front(lead)
+        for c = 1, columns do
+          local piece = laid[r][c][n] or { text = "" }
+          local text, runs = piece.text, piece.runs
+          local slack = widths[c] - vim.fn.strdisplaywidth(text)
+          local left = (block.align[c] == "right" and slack)
+            or (block.align[c] == "center" and math.floor(slack / 2))
+            or 0
+          table.insert(line, { "│", groups.meta })
+          table.insert(line, { (" "):rep(left + 1), colour })
+          for _, run in ipairs(runs or { { text } }) do
+            table.insert(line, { run[1], run[2] or colour, ref = run.ref, style = run.style })
+          end
+          table.insert(line, { (" "):rep(slack - left + 1), colour })
+        end
+        table.insert(line, { "│", groups.meta })
+        emit(line)
+      end
       if r == 1 then
         emit(rule("head"))
+      elseif tall and r < #grid then
+        -- Rows of several lines each, told apart.
+        emit(rule("head", "╌"))
       end
     end
     emit(rule("bottom"))

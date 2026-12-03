@@ -7,7 +7,8 @@ local draw = require("render.draw")
 local M = {}
 
 --- `lines` as lines of chunks (`render.draw.blocks`). `opts.width` is
---- the most a line of prose may reach.
+--- the most a line of prose may reach; `opts.tables`, where given, the
+--- most a table may, its cells wrapped to fit (`render.draw`).
 function M.render(lines, opts)
   local c = config.markdown
   local read = {
@@ -33,6 +34,7 @@ function M.render(lines, opts)
     -- A window scrolls sideways; a fence folded at its edge is not the
     -- code any more.
     code = false,
+    tables = opts.tables,
     glyphs = { bullets = c.bullets, tasks = c.tasks, citation = c.citation },
     headings = c.headings and c.heading or nil,
     inline = function(text)

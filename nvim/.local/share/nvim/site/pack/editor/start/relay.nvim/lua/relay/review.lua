@@ -178,6 +178,10 @@ function M.open(buf, proposal, line, opts)
   pcall(vim.api.nvim_win_set_cursor, right, { math.min(line, #proposal), 0 })
   local bar = require("common.bar")
   vim.wo[right].winbar = title:gsub("%%", "%%%%") .. "  " .. bar.hints(hints)
+  -- One on the file's side too: a winbar on one window only would put
+  -- the two sides a row apart.
+  local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":~:.")
+  vim.wo[left].winbar = (name ~= "" and name or "[No Name]"):gsub("%%", "%%%%")
   return state
 end
 

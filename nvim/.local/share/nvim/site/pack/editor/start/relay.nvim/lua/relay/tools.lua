@@ -82,6 +82,13 @@ function M.describe(call, opts)
       ref = input.file_path and { file = input.file_path, line = 1 } or nil,
     }
   end
+  -- claude loading tools it was not given up front: the tools by name,
+  -- or what it looked for.
+  if name == "ToolSearch" and type(input.query) == "string" then
+    local picked = input.query:match("^select:(.*)$")
+    local what = picked and picked:gsub(",%s*", ", ") or ('"' .. short(input.query, 60) .. '"')
+    return { call = "ToolSearch  " .. what, doing = "loading tools" }
+  end
   -- A tool of an MCP server the CLI is configured with:
   -- `mcp__<server>__<tool>`, said as `server · tool`.
   local server, tool = name:match("^mcp__(.-)__(.+)$")
@@ -199,6 +206,81 @@ end
 
 local function plural(n, one, many)
   return ("%d %s"):format(n, n == 1 and one or many)
+end
+
+-- The sort of a tool, for saying what a run of them did: claude's by
+-- name, an ACP agent's by its kind.
+local SORTS = {
+  Read = "read",
+  NotebookRead = "read",
+  Edit = "edit",
+  MultiEdit = "edit",
+  Write = "edit",
+  NotebookEdit = "edit",
+  Grep = "search",
+  Glob = "search",
+  WebSearch = "search",
+  Bash = "run",
+  WebFetch = "fetch",
+}
+local KINDS = {
+  read = "read",
+  edit = "edit",
+  delete = "edit",
+  move = "edit",
+  search = "search",
+  execute = "run",
+  fetch = "fetch",
+}
+local SAID = {
+  read = { "read", "file", "files" },
+  edit = { "edited", "file", "files" },
+  search = { "searched for", "pattern", "patterns" },
+  run = { "ran", "command", "commands" },
+  fetch = { "fetched", "page", "pages" },
+  other = { "called", "tool", "tools" },
+}
+
+--- What a run of tool calls did, in a few words, as Claude Code says
+--- it: "Read 2 files, ran 3 commands", each sort in the order it first
+--- came. `calls` is `{ name, kind, pattern, file, error }` each,
+--- `pattern` true for a call searching for one; a file read or
+--- edited twice counts once, and a call that failed or was refused
+--- only as one of those that failed: "Read 1 file, 1 failed".
+function M.group(calls)
+  local order, seen = {}, {}
+  local failed = 0
+  for _, c in ipairs(calls) do
+    local sort = SORTS[c.name] or (c.pattern and "search") or KINDS[c.kind] or "other"
+    if c.error then
+      failed = failed + 1
+      sort = nil
+    end
+    if sort then
+      local s = seen[sort]
+      if not s then
+        s = { n = 0, files = {} }
+        seen[sort] = s
+        table.insert(order, sort)
+      end
+      local file = (sort == "read" or sort == "edit") and c.file or nil
+      if not (file and s.files[file]) then
+        s.n = s.n + 1
+      end
+      if file then
+        s.files[file] = true
+      end
+    end
+  end
+  local parts = {}
+  for _, sort in ipairs(order) do
+    local said = SAID[sort]
+    table.insert(parts, said[1] .. " " .. plural(seen[sort].n, said[2], said[3]))
+  end
+  if failed > 0 then
+    table.insert(parts, ("%d failed"):format(failed))
+  end
+  return (table.concat(parts, ", "):gsub("^%l", string.upper))
 end
 
 -- A few words for what `name` gave back: `result` is `{ error,

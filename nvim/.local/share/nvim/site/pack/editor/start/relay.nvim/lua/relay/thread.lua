@@ -48,6 +48,20 @@ function M.refresh()
   vim.o.autoread = was
 end
 
+-- What a new agent is told of an exchange, when the thread is resent
+-- to one: nothing of a slash command, or of a message that failed;
+-- an answer the user stopped, as far as it went.
+local function turn_of(e, question)
+  if e.command or (e.error and e.error ~= "cancelled") then
+    return nil
+  end
+  local answer = e.answer or ""
+  if e.error then
+    answer = vim.trim(answer .. "\n\n(The user stopped this answer here.)")
+  end
+  return { question = question, answer = answer }
+end
+
 -- A thread saved by `relay.history`, with no agent: the next message
 -- resends it to a new one.
 function M.load(t)
@@ -63,8 +77,9 @@ function M.load(t)
     restored = true,
   }, Thread)
   for _, e in ipairs(t.entries) do
-    if not e.command then
-      table.insert(th.turns, { question = e.sent or e.question, answer = e.answer })
+    local turn = turn_of(e, e.sent or e.question)
+    if turn then
+      table.insert(th.turns, turn)
     end
   end
   return th
@@ -311,15 +326,20 @@ function Thread:ask(question, section, attach, display, opts)
   if aside then
     return self:aside(aside, section)
   end
+  -- Typed while it is still answering: sent once the answer is done.
+  if self:busy() then
+    self.queued = self.queued or {}
+    table.insert(self.queued, { question, section, attach, display, opts })
+    section.wait("queued, sent once the answer is done")
+    self.last = section
+    return true
+  end
   table.insert(self.sections, section)
   -- A slash command goes to the agent as it was typed.
   local command = question:match("^/%S") ~= nil
   local shown = display or question
   if attach and attach ~= "" and not command then
     question = question .. "\n\n" .. attach
-  end
-  if self:busy() then
-    return false, "still answering the last message"
   end
   -- Picked up by its id where the agent can, rather than resent: the
   -- agent has what was said, tools and all.
@@ -362,31 +382,51 @@ function Thread:ask(question, section, attach, display, opts)
       M.refresh()
     end,
     on_done = function(err, text, meta)
+      self.session_id = self.agent and self.agent.info.session_id or self.session_id
       if err then
         section.fail(err)
       else
-        self.session_id = self.agent and self.agent.info.session_id or self.session_id
         section.done(text, meta)
-        if not command then
-          table.insert(self.turns, { question = question, answer = text })
-        end
-        table.insert(self.entries, {
-          question = shown,
-          -- What was sent, where the answers show it otherwise.
-          sent = display and question or nil,
-          answer = section.raw or text,
-          label = section.label,
-          file = section.file,
-          line = section.line,
-          command = command or nil,
-        })
-        require("relay.history").save()
       end
+      local entry = {
+        question = shown,
+        -- What was sent, where the answers show it otherwise.
+        sent = display and question or nil,
+        answer = section.raw or (not err and text) or "",
+        items = section.kept(),
+        error = err,
+        label = section.label,
+        file = section.file,
+        line = section.line,
+        command = command or nil,
+      }
+      local turn = turn_of(entry, question)
+      if turn then
+        table.insert(self.turns, turn)
+      end
+      table.insert(self.entries, entry)
+      require("relay.history").save()
       self:idle()
+      vim.schedule(function()
+        self:send_queued()
+      end)
     end,
   })
   self.last = section
   return true
+end
+
+-- The next message typed while it was answering, now sent.
+function Thread:send_queued()
+  local q = table.remove(self.queued or {}, 1)
+  if not q then
+    return
+  end
+  q[2].wait(nil)
+  local ok, err = self:ask(q[1], q[2], q[3], q[4], q[5])
+  if not ok then
+    q[2].fail(err)
+  end
 end
 
 return M

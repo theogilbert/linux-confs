@@ -71,6 +71,12 @@ stay, back with |:RelayAnswers|), `Q` ends the conversations and
 forgets them after asking (|vim.ui.select()|), and `g?` lists the
 keys.
 
+An answer stopped (`<C-c>`, |:RelayCancel|) keeps what it had said,
+under `relay: cancelled`, the question and all of it in a grey with
+some red in it (`RelayCancelled`, worked out from `Comment` and
+`DiagnosticError`). The agent remembers it as far as it went, and so
+do the answers.
+
 Each tool call (the call, what it gave, the first 20 lines of its
 output) and what the agent thought before answering (`∴ Thinking`,
 `RelayThinking`, where the agent says) are folds, closed to their first
@@ -80,6 +86,11 @@ An edit's fold shows what it changed instead: the lines taken out and
 put in, `RelayDiffDelete` and `RelayDiffAdd` behind them, the code
 coloured as its language where treesitter has a parser (the first 40
 lines).
+
+Several tool calls in a row, with nothing said between them, fold
+under one line that says what they did, as Claude Code says it:
+`● Read 2 files, ran 3 commands`. Opened, it shows a line for each
+call, each a fold of its own; a call alone is not grouped.
 
                                                                 *relay-plan*
 The agent's plan is a checklist in the answer, not the tool calls that
@@ -140,7 +151,7 @@ Calendar, Drive...) are left out of relay's claude: `session.env`.
 The conversations of a project are kept between sessions, in
 `stdpath("state")/relay` (one file per working directory, the latest
 20). The first time the answers are opened after a restart they are
-back as they were. A reply to one picks it up by its id where the agent
+back as they were, tool calls and stopped answers included. A reply to one picks it up by its id where the agent
 still has it (claude keeps its conversations, relay's too, under
 `~/.claude/projects`), and resends it to a new agent otherwise.
 Nothing is sent until then: the first reply, |:RelayAsk|,
@@ -179,10 +190,15 @@ where it says (`3x`), or `/model <name>` straight to one.
 `/btw <question>` goes to an agent that lists it; otherwise relay
 answers it itself (copilot over ACP): a one-off request to the
 backend's `cmd`, without tools, with the conversation so far. The
-answer is kept out of the conversation, never resent nor saved, and it
-can be asked while an answer is still coming: the reply prompt opens
-then too, and anything else typed in it waits there until the answer
-is done. Each one sends the
+answer is kept out of the conversation, never resent nor saved, and set
+apart from it (`btw · apart from the conversation` under the question,
+the background `RelayAside`). It can be asked while an answer is
+still coming.
+
+A message sent to a conversation while it is still answering (a reply,
+|:RelayAsk|, |:RelayEdit|, |:RelaySend|) is queued: it shows under the
+answer as `queued`, and goes once the answer is done or stopped, in
+the order sent. Each one sends the
 conversation again, so it costs.
 
 `/clear` goes to the agent where it clears on it (claude; an ACP agent
@@ -356,10 +372,14 @@ ask.permissions         The mode a conversation starts in: what else the
                         refuses), any other tool as a question: deny
                         (the default), allow once, or always allow that
                         program or tool for the rest of the
-                        conversation, the command shown whole and in its
+                        conversation (a command that chains others,
+                        with `;`, `&&`, `|`, `$(` or a redirection, only
+                        as itself), the command shown whole and in its
                         colours, wrapped rather than cut. Before an edit to a file with
                         unsaved changes, |vim.ui.select| asks whether to
-                        refuse it or discard them and go on, in
+                        refuse it, save them and have the agent read
+                        the file again and redo its edit on them, or
+                        discard them and go on, in
                         `"acceptEdits"` too (relay's, so claude still
                         says each edit; not `"auto"`). A buffer whose
                         file the agent changed is read again without

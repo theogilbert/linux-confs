@@ -82,7 +82,6 @@ local function with_input(text, label, fn, draft)
       newline = config.keys.newline,
       items = command_items,
       paste = paste_options(),
-      refuse = draft.refuse,
     }, fn)
   end
   local ok, prompt_ui = pcall(require, "common.prompt")
@@ -151,8 +150,11 @@ local function post(th, text, shown, opts)
   if opts.icon and opts.icon ~= "" then
     display = opts.icon .. " " .. display
   end
+  -- A side question relay answers apart is shown apart.
+  local aside = th:aside_of(text) ~= nil
   local section = require("relay.answer").start(display, {
-    label = opts.label,
+    label = aside and "btw · apart from the conversation" or opts.label,
+    aside = aside,
     file = opts.file,
     line = opts.line,
     origin = opts.origin,
@@ -192,27 +194,19 @@ local function settle(th, go, fresh)
         config.backend
       ),
     },
+    -- A sentence: wrapped rather than cut at the edge.
+    wrap = true,
     choices = { "&New conversation", "&Resume" },
   })
 end
 
 -- Asks the next question of thread `th`, under its last answer, as
--- `post` does once it is typed. While it is still answering, the
--- prompt opens all the same: what relay answers apart (`/btw`) goes,
--- the rest waits in it.
+-- `post` does once it is typed; while it is still answering, queued.
 local function follow_up(th, opts)
   opts = opts or {}
   with_input(nil, opts.title or "reply", function(text, shown)
     post(th, text, shown, opts)
-  end, {
-    after = th.last,
-    label = opts.label,
-    refuse = function(text)
-      if th:busy() and not th:aside_of(text) then
-        return "still answering the last message; /btw <question> can be asked meanwhile"
-      end
-    end,
-  })
+  end, { after = th.last, label = opts.label })
 end
 
 -- The conversation the next ask or edit goes to: the latest one in
@@ -243,9 +237,6 @@ function M.edit(first, last, instruction)
       return notify("this buffer has no file for the agent to edit", vim.log.levels.WARN)
     end
     local th = ongoing()
-    if th and th:busy() then
-      return notify("still answering the last message", vim.log.levels.WARN)
-    end
     if th and th.restored then
       return settle(th, function()
         M.edit(first, last, instruction)
@@ -322,9 +313,6 @@ function M.ask(first, last, question)
   local label = range and ("ask · %s:%d-%d"):format(name, first, last)
     or ("ask · %s:%d"):format(name, cursor)
   local going = ongoing()
-  if going and going:busy() then
-    return notify("still answering the last message", vim.log.levels.WARN)
-  end
   if going and going.restored then
     return settle(going, function()
       M.ask(first, last, question)
@@ -568,6 +556,10 @@ function M.resume(id)
         M.resume(s.id)
       end)
     end)
+  end
+  -- Already in the answers: gone to rather than shown twice.
+  if require("relay.answer").reveal(id) then
+    return
   end
   if spec.kind ~= "acp" then
     local transcript = require("relay.transcript")

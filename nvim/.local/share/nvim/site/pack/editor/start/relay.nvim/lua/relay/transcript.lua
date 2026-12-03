@@ -72,7 +72,21 @@ end
 
 -- What a question relay sent was, out of the prompt around it.
 local function question_of(text)
-  return text:match("\nQuestion: ([^\n]+)") or text
+  local asked = text:match("\nQuestion: ([^\n]+)")
+  if asked then
+    return asked
+  end
+  -- The note on a mode switched since the last message.
+  text = text:gsub("^%(The user switched to [^\n]-%)\n\n", "")
+  -- A chat's first message, between what relay says of the editor and
+  -- of the agent's reach; then the code a question is about, or an
+  -- edit's instructions, after it.
+  local chat = "^The user is talking to you from their editor[^\n]*\n[^\n]*\n\n"
+    .. "(.-)\n\n[^\n]*\n\nAnswer in markdown, briefly%.%s*$"
+  return text:match(chat)
+    or text:match("^(.-)\n\nThe question is about ")
+    or text:match("^(Edit [^\n]+)\n\nMake the change with your edit tool")
+    or text
 end
 M.question = question_of
 

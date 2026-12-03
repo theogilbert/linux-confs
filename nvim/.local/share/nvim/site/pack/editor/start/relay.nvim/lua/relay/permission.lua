@@ -70,10 +70,16 @@ end
 
 -- What "allow for this conversation" covers, and how the choice says
 -- it: a command by its program (`npm`), any other tool by its name or
--- kind.
+-- kind. A command that chains or nests others (`;`, `&&`, `|`, `$(`,
+-- a redirection, a second line) only as itself: allowing its first
+-- program would allow whatever comes after it.
 local function grant(req)
   if req.name == "Bash" and type(req.input.command) == "string" then
-    local program = req.input.command:match("^%s*(%S+)") or "?"
+    local command = req.input.command
+    if command:find("[;&|`$<>\n]") then
+      return "Bash= " .. vim.trim(command), "this command"
+    end
+    local program = command:match("^%s*(%S+)") or "?"
     return "Bash " .. program, program
   end
   local what = req.kind or req.name
@@ -309,17 +315,38 @@ local function unsaved(path)
   end
 end
 
--- An edit of a file with unsaved changes: refused, or those changes
--- dropped and `go()` on with it, as the user says.
+-- An edit of a file with unsaved changes: refused; those changes
+-- saved and the edit refused so that the agent makes it again on them;
+-- or those changes dropped and `go()` on with it, as the user says.
 local function overwrite(req, c, buf, answer, go)
   local name = vim.fn.fnamemodify(c.path, ":.")
-  vim.ui.select({ "Refuse the edit", "Discard my changes and go on" }, {
+  vim.ui.select({
+    "Refuse the edit",
+    "Save my changes, and have it redo the edit on them",
+    "Discard my changes and go on",
+  }, {
     prompt = ("%s wants to edit %s, which has unsaved changes"):format(
       req.agent or "the agent",
       name
     ),
   }, function(_, choice)
-    if choice ~= 2 then
+    if choice == 2 then
+      local ok, err = pcall(vim.api.nvim_buf_call, buf, function()
+        vim.cmd("silent write")
+      end)
+      if not ok then
+        require("common.notify").new("relay").warn("could not save " .. name .. ": " .. err)
+        return answer(false, "The user has unsaved changes in this file and refused the edit.")
+      end
+      return answer(
+        false,
+        ("The user had changes of their own in %s and has saved them, so the file is not "):format(
+          name
+        )
+          .. "what you read: read it again, then make your edit on it as it is now."
+      )
+    end
+    if choice ~= 3 then
       return answer(false, "The user has unsaved changes in this file and refused the edit.")
     end
     if vim.api.nvim_buf_is_valid(buf) then

@@ -103,8 +103,13 @@ function Session:event(ev)
       end
     end
     if type(ev.slash_commands) == "table" then
-      self.info.commands = ev.slash_commands
-      require("relay.session").saw_commands(ev.slash_commands)
+      -- Not claude's own internals (`__remote-workflow`), which it
+      -- lists with the rest.
+      local commands = vim.tbl_filter(function(name)
+        return type(name) == "string" and not name:find("^__")
+      end, ev.slash_commands)
+      self.info.commands = commands
+      require("relay.session").saw_commands(commands)
     end
     require("relay.session").changed()
   end

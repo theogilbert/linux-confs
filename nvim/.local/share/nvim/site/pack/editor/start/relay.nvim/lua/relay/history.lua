@@ -25,6 +25,16 @@ function M.add(th)
   table.insert(threads, th)
 end
 
+--- The thread of this session, restored ones included, that goes on
+--- with the agent's conversation `id`; nil where there is none.
+function M.find(id)
+  for i = #threads, 1, -1 do
+    if threads[i].session_id == id then
+      return threads[i]
+    end
+  end
+end
+
 --- Writes every thread with something said in it.
 function M.save()
   if not config.answer.persist then

@@ -9,7 +9,8 @@ local M = {}
 
 local NAME = "relay://answers"
 -- The fold level of each row, as `foldexpr` reads it: ">1" where a
--- fold starts (a tool's call, thinking's header), "1" in it. Kept with
+-- fold starts (a tool's call, thinking's header, the line over a run
+-- of tools), "1" in it; ">2" and "2" for a tool's in a run. Kept with
 -- the lines as they are written, rather than marked after, so the
 -- levels are right when nvim works the folds out.
 local levels = {}
@@ -32,6 +33,7 @@ local ns = vim.api.nvim_create_namespace("relay.answer")
 local refs_ns = vim.api.nvim_create_namespace("relay.answer.refs")
 -- The icon before a prompt (`answer.icons`), in its action's colour.
 local icons_ns = vim.api.nvim_create_namespace("relay.answer.icons")
+local aside_ns = vim.api.nvim_create_namespace("relay.answer.aside")
 local ICON_GROUPS = { ask = "RelayIconAsk", edit = "RelayIconEdit" }
 
 local hl = require("common.hl")
@@ -73,6 +75,9 @@ hl.define({
   RelayPlanDone = { link = "Comment" },
   -- A conversation from before its `/clear`.
   RelayCleared = { link = "Comment" },
+  -- A side question (`/btw`) and its answer, apart from the
+  -- conversation.
+  RelayAside = { link = "ColorColumn" },
   -- How long an answer took, under it; what the account has left, in
   -- the winbar.
   RelayFooter = { link = "Comment" },
@@ -112,6 +117,15 @@ hl.watch("relay.reference", function()
     "RelayReference",
     { default = true, fg = hl.get("Comment", "fg"), italic = true }
   )
+end)
+
+-- A question whose answer was stopped, and what it said before: a
+-- grey with some of the error's red in it, worked out from both.
+hl.watch("relay.cancelled", function()
+  vim.api.nvim_set_hl(0, "RelayCancelled", {
+    default = true,
+    fg = hl.mix(hl.get("Comment", "fg"), hl.get("DiagnosticError", "fg"), 0.45),
+  })
 end)
 
 -- Where each reference under a question points, by its mark's id.
@@ -189,6 +203,9 @@ local function buffer()
   vim.bo[buf].bufhidden = "hide"
   vim.bo[buf].filetype = "markdown"
   vim.bo[buf].modifiable = false
+  -- What a wrapped line hangs under: a question's `> ` (and its icon),
+  -- a bullet or a number, a step of a plan.
+  vim.bo[buf].formatlistpat = [[^\s*\(> \(\S \)\=\|[-*+•☐☑◐]\s\+\|\d\+[.)]\s\+\)]]
   -- Bound with `common.help`, so `g?` lists them as they are. Typing
   -- in it answers back: every key that would start insert mode starts
   -- a reply instead, listed on the reply key's line.
@@ -307,8 +324,10 @@ local function buffer()
   return buf
 end
 
---- Shows `entries` (`{ question, answer, label, file, line }`) as the
---- sections of thread `th`, answered already.
+--- Shows `entries` (`{ question, answer, label, file, line, items,
+--- error }`) as the sections of thread `th`, answered already: with
+--- the tools called between the text where `items` has them, and as
+--- stopped or failed where there is an `error`.
 function M.replay(th, entries)
   for _, e in ipairs(entries) do
     local section = M.start(e.question, {
@@ -319,7 +338,14 @@ function M.replay(th, entries)
       after = th.last,
       restored = true,
     })
-    section.done(e.answer ~= "" and e.answer or "…")
+    if type(e.items) == "table" then
+      section.restore(e.items)
+    end
+    if e.error then
+      section.fail(e.error)
+    else
+      section.done(e.answer ~= "" and e.answer or "…")
+    end
     table.insert(th.sections, section)
     th.last = section
   end
@@ -350,6 +376,10 @@ local function show(buf)
   local wo = {
     wrap = true,
     linebreak = true,
+    -- A question's lines, and a list item's, wrapped under their text
+    -- rather than under the `> ` or the bullet ('formatlistpat').
+    breakindent = true,
+    breakindentopt = "list:-1",
     statuscolumn = "",
     statusline = STATUS,
     winbar = vim.o.laststatus == 3 and STATUS or "",
@@ -383,6 +413,20 @@ local function show(buf)
     size = config.answer.size or (vertical and 80 or 15),
     wo = wo,
   })
+end
+
+--- Shows the answers at the end of the thread that goes on with the
+--- agent's conversation `id`, if one is in them (restored from the
+--- last session too): true where there was one.
+function M.reveal(id)
+  local buf = buffer()
+  local th = require("relay.history").find(id)
+  if not th or not th.last then
+    return false
+  end
+  local win = show(buf)
+  pcall(vim.api.nvim_win_set_cursor, win, { th.last.tail() + 1, 0 })
+  return true
 end
 
 --- Closes the answers' window in this tab, the buffer kept.
@@ -532,8 +576,10 @@ function M.statusline()
     }
   end
   local left = { "%#RelayStatusAgent# " .. escape(info.agent or "relay") }
+  local model
   if info.model then
-    table.insert(left, "%#RelayStatus#" .. escape(tostring(info.model):gsub("^claude%-", "")))
+    model = "%#RelayStatus#" .. escape(tostring(info.model):gsub("^claude%-", ""))
+    table.insert(left, model)
   end
   if info.mode then
     local mode = require("relay.permission").name(info.mode)
@@ -552,11 +598,30 @@ function M.statusline()
   end
   local session_part = table.concat(right, "%#RelayUsage# · ")
   local account = usage.colored(info.agent == "claude" and "claude" or info.agent)
-  local tail = session_part
-  if account ~= "" then
-    tail = tail ~= "" and (tail .. "%#RelayUsage#  │  " .. account) or account
+  local function line(with_session, with_account, with_model)
+    local tail = with_session and session_part or ""
+    if with_account and account ~= "" then
+      tail = tail ~= "" and (tail .. "%#RelayUsage#  │  " .. account) or account
+    end
+    local shown = vim.tbl_filter(function(part)
+      return with_model or part ~= model
+    end, left)
+    return table.concat(shown, "%#RelayStatus# · ") .. "%#RelayStatus#%=" .. tail .. " %*"
   end
-  return table.concat(left, "%#RelayStatus# · ") .. "%#RelayStatus#%=" .. tail .. " %*"
+  -- What fits the pane: the account's usage left out first where it
+  -- is narrow, then the conversation's, then the model.
+  local winid = vim.g.statusline_winid
+  local width = winid and vim.api.nvim_win_is_valid(winid) and vim.api.nvim_win_get_width(winid)
+  for _, parts in ipairs({ { true, true, true }, { true, false, true }, { false, false, true } }) do
+    local out = line(unpack(parts))
+    -- Measured without the `%=` between, which fills whatever room
+    -- it is given.
+    local need = vim.api.nvim_eval_statusline(out:gsub("%%=", " "), { maxwidth = 1000 }).width
+    if not width or need <= width then
+      return out
+    end
+  end
+  return line(false, false, false)
 end
 
 -- The thread a selection goes to with `:RelaySend`: the latest one in
@@ -589,6 +654,7 @@ end
 -- highlights, or nil to keep the markdown as it was written.
 local drawn_ns = vim.api.nvim_create_namespace("relay.answer.drawn")
 local fade_ns = vim.api.nvim_create_namespace("relay.answer.faded")
+local stopped_ns = vim.api.nvim_create_namespace("relay.answer.stopped")
 local wired = false
 local function draw(text, buf)
   if not config.answer.render then
@@ -720,11 +786,10 @@ end
 -- go back to with any key that starts typing in the answers
 -- (`M.resume`).
 --
--- `opts` is `{ label, origin, submit, newline, items, paste, refuse }`:
+-- `opts` is `{ label, origin, submit, newline, items, paste }`:
 -- `items(line)` the menu for the first line as typed (the agent's
 -- slash commands), and the column it replaces from; `paste` as
--- `common.paste` takes it, a long paste collapsed; `refuse(text)` why
--- what was typed cannot be sent yet, nil when it can.
+-- `common.paste` takes it, a long paste collapsed.
 function M.draft(opts, on_text)
   -- What a question left unsent held, carried into this one rather
   -- than lost.
@@ -909,14 +974,6 @@ function M.draft(opts, on_text)
     if done then
       return
     end
-    -- Not to be sent yet (`opts.refuse` says why): kept, typed on.
-    if send and opts.refuse and vim.api.nvim_buf_is_valid(buf) then
-      local typed = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))
-      local why = opts.refuse(pasting and pasting.expand(typed) or typed)
-      if why then
-        return notify.warn(why)
-      end
-    end
     vim.cmd("stopinsert")
     local lines = close()
     local shown = vim.trim(table.concat(lines, "\n"))
@@ -1100,11 +1157,13 @@ end
 --   done(text)     the answer, whole, in place of what streamed
 --   tail()         the row of its last line
 --
--- `about` is `{ label, file, line, origin, waiting, thread, after }`:
+-- `about` is `{ label, file, line, origin, waiting, thread, after,
+-- aside }`:
 -- the reference shown under the question (none for a reply), the file
 -- and line `<C-]>` on it goes to, the window it was asked from, what
--- the request is, the thread it belongs to, and the section it follows
--- (the end of the buffer otherwise).
+-- the request is, the thread it belongs to, the section it follows
+-- (the end of the buffer otherwise), and whether it is a side question
+-- (`/btw`), set apart by its background.
 function M.start(question, about)
   local buf = buffer()
   local start = insertion(buf, about.after)
@@ -1124,6 +1183,7 @@ function M.start(question, about)
   local began = vim.uv.now()
   -- What it is doing right now, while a tool runs: "reading x.py".
   local activity
+  local planned = about.waiting
   local function waiting()
     local secs = math.floor((vim.uv.now() - began) / 1000)
     return ("%s · %ds · <C-c> to stop"):format(activity or about.waiting or "waiting", secs)
@@ -1187,9 +1247,91 @@ function M.start(question, about)
   -- Where each tool line that points at code ended up, by row offset.
   local row_refs = {}
 
+  -- A tool call as its lines and their highlights, rows from 0: the
+  -- call, what it gave, an edit's change and the first lines of its
+  -- output.
+  local function tool_block(item)
+    local lines, hls = {}, {}
+    local function mark(row, from, to, group, priority)
+      table.insert(hls, { row = row, col = from, end_col = to, hl = group, priority = priority })
+    end
+    local dot = item.summary and "●" or "○"
+    local line = dot .. " " .. item.call
+    table.insert(lines, line)
+    local status = not item.summary and "RelayToolRunning"
+      or item.error and "RelayToolFailed"
+      or "RelayToolDone"
+    mark(#lines - 1, 0, #dot, status)
+    mark(#lines - 1, #dot, #line, "RelayToolCall")
+    if item.code then
+      local at = #dot + 1 + item.code.from
+      local command = line:sub(at + 1)
+      for _, s in ipairs(require("relay.highlight").spans(command, item.code.lang, "RelayCommand")) do
+        mark(#lines - 1, at + s[1], at + s[2], s[3], 201)
+      end
+    end
+    if item.summary then
+      local under = "  ⎿ " .. item.summary
+      table.insert(lines, under)
+      mark(#lines - 1, 0, #under, item.error and "RelayError" or "RelayToolResult")
+    end
+    -- An edit: what it changed, coloured as a diff and as its code,
+    -- rather than what the tool said back.
+    if item.change and not item.error then
+      for _, l in ipairs(item.change.lines) do
+        local sign, code = l[1], l[2]:gsub("\t", "  ")
+        local text = "    " .. sign .. " " .. code
+        table.insert(lines, text)
+        local row = #lines - 1
+        if sign == "…" then
+          mark(row, 0, #text, "RelayToolResult")
+        else
+          local group = sign == "+" and "RelayDiffAdd" or "RelayDiffDelete"
+          table.insert(hls, { row = row, line = group })
+          mark(row, 4, 5, group)
+          if item.change.lang and code ~= "" then
+            for _, s in ipairs(require("relay.highlight").spans(code, item.change.lang, group)) do
+              mark(row, 6 + s[1], 6 + s[2], s[3], 201)
+            end
+          end
+        end
+      end
+      if item.change.more > 0 then
+        local more = ("    … %d more lines"):format(item.change.more)
+        table.insert(lines, more)
+        mark(#lines - 1, 0, #more, "RelayToolResult")
+      end
+    end
+    -- What it gave back, under the summary: the first lines of it.
+    local output = vim.split(vim.trim(item.output or ""), "\n", { plain = true })
+    if item.change and not item.error then
+      output = { "" }
+    end
+    -- Not again where the summary is the whole of it.
+    if #output == 1 and (output[1] == item.summary or "error: " .. output[1] == item.summary) then
+      output = { "" }
+    end
+    if output[1] ~= "" then
+      for i = 1, math.min(#output, OUTPUT) do
+        local l = "    " .. output[i]:gsub("\t", "  ")
+        table.insert(lines, l)
+        mark(#lines - 1, 0, #l, "RelayToolResult")
+      end
+      local beyond = #output - OUTPUT + (item.more or 0)
+      if beyond > 0 then
+        local more = ("    … %d more lines"):format(beyond)
+        table.insert(lines, more)
+        mark(#lines - 1, 0, #more, "RelayToolResult")
+      end
+    end
+    return lines, hls
+  end
+
   -- The items as lines and the highlights over them, rows from 0: the
   -- text as written while it streams, drawn once it is `final`.
-  -- `folds` is `{ from, to, item }` rows of each fold.
+  -- `folds` is `{ from, to, level, state, parent }` for each fold: its
+  -- rows and level, the table that keeps whether it was open, and the
+  -- state of the fold it is in, if any.
   local function compose(final)
     local lines, hls, folds = {}, {}, {}
     row_refs = {}
@@ -1197,8 +1339,12 @@ function M.start(question, about)
       table.insert(hls, { row = row, col = from, end_col = to, hl = group, priority = priority })
     end
     local last
-    for _, item in ipairs(items) do
-      if item.kind == "text" then
+    -- The tools after the first of a run, drawn with it.
+    local skip = 0
+    for n, item in ipairs(items) do
+      if n <= skip then -- luacheck: ignore 542
+        -- Drawn with the first of its run.
+      elseif item.kind == "text" then
         local text = vim.trim(item.text)
         if text ~= "" then
           if #lines > 0 then
@@ -1216,85 +1362,85 @@ function M.start(question, about)
           last = "text"
         end
       elseif item.kind == "tool" then
+        -- A run of calls with nothing said between: under a line that
+        -- says what they did where there are several, a fold holding a
+        -- fold for each.
+        -- Text of nothing but blanks, which an agent may send between
+        -- two calls, does not end the run.
+        local run = { item }
+        local j = n + 1
+        while items[j] do
+          local next_item = items[j]
+          if next_item.kind == "tool" then
+            table.insert(run, next_item)
+          elseif next_item.kind ~= "text" or vim.trim(next_item.text) ~= "" then
+            break
+          end
+          j = j + 1
+        end
+        skip = j - 1
         if last == "text" then
           table.insert(lines, "")
         end
-        local dot = item.summary and "●" or "○"
-        local line = dot .. " " .. item.call
-        table.insert(lines, line)
-        local status = not item.summary and "RelayToolRunning"
-          or item.error and "RelayToolFailed"
-          or "RelayToolDone"
-        mark(#lines - 1, 0, #dot, status)
-        mark(#lines - 1, #dot, #line, "RelayToolCall")
-        if item.code then
-          local at = #dot + 1 + item.code.from
-          local command = line:sub(at + 1)
-          for _, s in
-            ipairs(require("relay.highlight").spans(command, item.code.lang, "RelayCommand"))
-          do
-            mark(#lines - 1, at + s[1], at + s[2], s[3], 201)
+        local group, outer, indent = nil, nil, ""
+        if #run > 1 then
+          run[1].group = run[1].group or { open = run[1].open }
+          group = run[1].group
+          local running, failed = false, false
+          local calls = {}
+          for _, t in ipairs(run) do
+            running = running or not t.summary
+            failed = failed or t.error
+            table.insert(calls, {
+              name = t.name,
+              kind = t.sort,
+              pattern = t.pattern,
+              file = t.ref and t.ref.file,
+              error = t.error,
+            })
           end
+          local dot = running and "○" or "●"
+          local line = dot .. " " .. tools.group(calls)
+          table.insert(lines, line)
+          mark(
+            #lines - 1,
+            0,
+            #dot,
+            running and "RelayToolRunning" or failed and "RelayToolFailed" or "RelayToolDone"
+          )
+          mark(#lines - 1, #dot, #line, "RelayToolCall")
+          outer = { from = #lines - 1, level = 1, state = group }
+          table.insert(folds, outer)
+          indent = "  "
         end
-        if item.ref then
-          row_refs[#lines - 1] = item.ref
-        end
-        local top = #lines - 1
-        if item.summary then
-          local under = "  ⎿ " .. item.summary
-          table.insert(lines, under)
-          mark(#lines - 1, 0, #under, item.error and "RelayError" or "RelayToolResult")
-        end
-        -- An edit: what it changed, coloured as a diff and as its code,
-        -- rather than what the tool said back.
-        if item.change and not item.error then
-          for _, l in ipairs(item.change.lines) do
-            local sign, code = l[1], l[2]:gsub("\t", "  ")
-            local text = "    " .. sign .. " " .. code
-            table.insert(lines, text)
-            local row = #lines - 1
-            if sign == "…" then
-              mark(row, 0, #text, "RelayToolResult")
+        for _, t in ipairs(run) do
+          local block, block_hls = tool_block(t)
+          local top = #lines
+          for _, l in ipairs(block) do
+            table.insert(lines, indent .. l)
+          end
+          for _, h in ipairs(block_hls) do
+            if h.line then
+              table.insert(hls, { row = top + h.row, line = h.line })
             else
-              local group = sign == "+" and "RelayDiffAdd" or "RelayDiffDelete"
-              table.insert(hls, { row = row, line = group })
-              mark(row, 4, 5, group)
-              if item.change.lang and code ~= "" then
-                for _, s in ipairs(require("relay.highlight").spans(code, item.change.lang, group)) do
-                  mark(row, 6 + s[1], 6 + s[2], s[3], 201)
-                end
-              end
+              mark(top + h.row, h.col + #indent, h.end_col + #indent, h.hl, h.priority)
             end
           end
-          if item.change.more > 0 then
-            local more = ("    … %d more lines"):format(item.change.more)
-            table.insert(lines, more)
-            mark(#lines - 1, 0, #more, "RelayToolResult")
+          if t.ref then
+            row_refs[top] = t.ref
+          end
+          if #lines - 1 > top then
+            table.insert(folds, {
+              from = top,
+              to = #lines - 1,
+              level = group and 2 or 1,
+              state = t,
+              parent = group,
+            })
           end
         end
-        -- What it gave back, under the summary: the first lines of it.
-        local output = vim.split(vim.trim(item.output or ""), "\n", { plain = true })
-        if item.change and not item.error then
-          output = { "" }
-        end
-        -- Not again where the summary is the whole of it.
-        if #output == 1 and output[1] == item.summary then
-          output = { "" }
-        end
-        if output[1] ~= "" then
-          for i = 1, math.min(#output, OUTPUT) do
-            local l = "    " .. output[i]:gsub("\t", "  ")
-            table.insert(lines, l)
-            mark(#lines - 1, 0, #l, "RelayToolResult")
-          end
-          if #output > OUTPUT then
-            local more = ("    … %d more lines"):format(#output - OUTPUT)
-            table.insert(lines, more)
-            mark(#lines - 1, 0, #more, "RelayToolResult")
-          end
-        end
-        if #lines - 1 > top then
-          table.insert(folds, { from = top, to = #lines - 1, item = item })
+        if outer then
+          outer.to = #lines - 1
         end
         last = "tool"
       elseif item.kind == "thinking" then
@@ -1310,7 +1456,7 @@ function M.start(question, about)
             table.insert(lines, "  " .. l)
             mark(#lines - 1, 0, #lines[#lines], "RelayThinking")
           end
-          table.insert(folds, { from = top, to = #lines - 1, item = item })
+          table.insert(folds, { from = top, to = #lines - 1, level = 1, state = item })
           last = "thinking"
         end
       elseif item.kind == "plan" then
@@ -1358,6 +1504,24 @@ function M.start(question, about)
   local follow, placed = true, nil
   local folds = {}
 
+  -- A side question's background, from the question to the end of
+  -- its answer as it stands.
+  local shaded
+  local function shade()
+    local at = about.aside and vim.api.nvim_buf_get_extmark_by_id(buf, quote_ns, quote, {})[1]
+    local row = region()
+    if not at or not row then
+      return
+    end
+    shaded = vim.api.nvim_buf_set_extmark(buf, aside_ns, at, 0, {
+      id = shaded,
+      end_row = math.min(row + count, vim.api.nvim_buf_line_count(buf)),
+      hl_group = "RelayAside",
+      hl_eol = true,
+      priority = 50,
+    })
+  end
+
   -- The items in place of the answer so far, the waiting line under
   -- them while it is still waited on.
   local function render(still)
@@ -1376,16 +1540,19 @@ function M.start(question, about)
     -- Which folds are open, to open them again once rewritten.
     if win ~= -1 then
       vim.api.nvim_win_call(win, function()
+        -- One in a closed fold keeps what it was: it cannot be seen.
         for _, f in ipairs(folds) do
-          f.item.open = vim.fn.foldclosed(row + f.from + 1) == -1
+          if not f.parent or f.parent.open then
+            f.state.open = vim.fn.foldclosed(row + f.from + 1) == -1
+          end
         end
       end)
     end
     local lv = {}
     for _, f in ipairs(new_folds) do
-      lv[f.from] = ">1"
+      lv[f.from] = ">" .. f.level
       for r = f.from + 1, f.to do
-        lv[r] = "1"
+        lv[r] = tostring(f.level)
       end
     end
     write(buf, row, row + count, lines, lv)
@@ -1393,8 +1560,9 @@ function M.start(question, about)
     folds = new_folds
     if win ~= -1 then
       vim.api.nvim_win_call(win, function()
+        -- The outer before those in them, which open only where it is.
         for _, f in ipairs(folds) do
-          if f.item.open then
+          if f.state.open and (not f.parent or f.parent.open) then
             vim.cmd(("silent! %dfoldopen"):format(row + f.from + 1))
           end
         end
@@ -1433,6 +1601,7 @@ function M.start(question, about)
       vim.api.nvim_win_set_cursor(win, { placed, 0 })
       keep_end(buf)
     end
+    shade()
   end
   render(true)
 
@@ -1465,6 +1634,7 @@ function M.start(question, about)
   if about.restored then
     stop()
   end
+  shade()
 
   local section = {
     buf = buf,
@@ -1480,6 +1650,16 @@ function M.start(question, about)
 
   local function live()
     return timer ~= nil and vim.api.nvim_buf_is_valid(buf)
+  end
+
+  -- What the line under it says it waits for (`nil`: what it was
+  -- started with), counted from now.
+  function section.wait(text)
+    about.waiting = text or planned
+    began = vim.uv.now()
+    if timer and vim.api.nvim_buf_is_valid(buf) then
+      render(true)
+    end
   end
 
   function section.stream(chunk)
@@ -1520,6 +1700,10 @@ function M.start(question, about)
       ref = t.ref,
       code = t.code,
       name = call.name,
+      sort = call.kind,
+      -- A search, whatever kind the agent gives it (copilot's grep is
+      -- "other", its glob "read").
+      pattern = type(call.input) == "table" and call.input.pattern ~= nil or nil,
       change = tools.change(call),
     })
     activity = t.doing
@@ -1567,9 +1751,15 @@ function M.start(question, about)
     end
     for _, item in ipairs(items) do
       if item.kind == "tool" and item.id == id then
+        -- Paths in it as the calls show them, from the project.
+        if type(result.content) == "string" then
+          local here = vim.pesc(vim.fn.getcwd() .. "/")
+          result = vim.tbl_extend("force", result, { content = result.content:gsub(here, "") })
+        end
         item.summary = tools.summary(item.name, result)
         item.error = result.error
-        item.output = not result.error and result.content or nil
+        -- An error's too: its summary is its first line, cut.
+        item.output = result.content
         if result.diffs then
           item.change = tools.change({ name = item.name, diffs = result.diffs }) or item.change
         end
@@ -1608,7 +1798,8 @@ function M.start(question, about)
     if n > 0 then
       table.insert(parts, ("%d tool%s"):format(n, n == 1 and "" or "s"))
     end
-    if meta and meta.tokens then
+    -- None at all is a slash command's, which no model answered.
+    if meta and meta.tokens and meta.tokens > 0 then
       table.insert(parts, ("%d tokens"):format(meta.tokens))
     end
     return table.concat(parts, " · ")
@@ -1641,6 +1832,20 @@ function M.start(question, about)
       vim.api.nvim_buf_set_extmark(buf, drawn_ns, row + count - 1, 0, {
         virt_lines = { { { "" } }, { { footer(meta), "RelayFooter" } } },
       })
+      -- Followed to its end: scrolled so the footer under the last line
+      -- is seen too, which keeping the cursor's line in view does not.
+      local pane = vim.fn.bufwinid(buf)
+      if
+        follow
+        and pane ~= -1
+        and placed == row + count
+        and placed == vim.api.nvim_buf_line_count(buf)
+        and vim.api.nvim_win_get_cursor(pane)[1] == placed
+      then
+        vim.api.nvim_win_call(pane, function()
+          vim.cmd("normal! zb")
+        end)
+      end
     end
     local at = vim.api.nvim_buf_get_extmark_by_id(buf, quote_ns, quote, {})[1]
     if at then
@@ -1649,17 +1854,72 @@ function M.start(question, about)
   end
 
   -- An error in place of the answer, under any tools that ran: plain,
-  -- in the error colour, and nothing for `gy` to copy.
+  -- in the error colour; `gy` copies what was said before it. One
+  -- stopped by the user (`cancelled`) is, question and all, in
+  -- `RelayCancelled`.
   function section.fail(err)
     if not settle() then
       return
     end
+    local said = {}
+    for _, item in ipairs(items) do
+      if item.kind == "text" and vim.trim(item.text) ~= "" then
+        table.insert(said, vim.trim(item.text))
+      end
+    end
+    section.raw = #said > 0 and table.concat(said, "\n\n") or nil
     table.insert(items, { kind = "error", text = err })
     render(false)
     local at = vim.api.nvim_buf_get_extmark_by_id(buf, quote_ns, quote, {})[1]
     if at then
       paint("RelayQuestion", at, quote)
     end
+    local row = region()
+    if err == "cancelled" and at and row then
+      vim.api.nvim_buf_set_extmark(buf, stopped_ns, at, 0, {
+        end_row = row + count,
+        hl_group = "RelayCancelled",
+        hl_eol = true,
+        priority = 300,
+      })
+    end
+  end
+
+  -- What the history keeps of the answer: its text and its tool calls,
+  -- in order, each tool's output cut to the lines it shows.
+  function section.kept()
+    local out = {}
+    for _, item in ipairs(items) do
+      if item.kind == "text" and vim.trim(item.text) ~= "" then
+        table.insert(out, { kind = "text", text = item.text })
+      elseif item.kind == "tool" then
+        local output = vim.split(vim.trim(item.output or ""), "\n", { plain = true })
+        local more = math.max(0, #output - OUTPUT) + (item.more or 0)
+        table.insert(out, {
+          kind = "tool",
+          name = item.name,
+          sort = item.sort,
+          pattern = item.pattern,
+          call = item.call,
+          code = item.code,
+          ref = item.ref,
+          summary = item.summary,
+          error = item.error,
+          change = item.change,
+          output = item.output and table.concat(vim.list_slice(output, 1, OUTPUT), "\n") or nil,
+          more = more > 0 and more or nil,
+        })
+      elseif item.kind == "plan" then
+        table.insert(out, vim.deepcopy(item))
+      end
+    end
+    return out
+  end
+
+  -- The answer as the history kept it (`kept`), before `done` or
+  -- `fail` draws it.
+  function section.restore(saved)
+    items = vim.deepcopy(saved)
   end
 
   -- Greyed, question and answer, over their own colours: what was said

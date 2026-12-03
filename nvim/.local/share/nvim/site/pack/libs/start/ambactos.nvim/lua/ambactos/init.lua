@@ -21,8 +21,12 @@ local original = nil
 ---
 --- `opts.input`  -- false to leave `vim.ui.input` as it is
 --- `opts.select` -- false to leave `vim.ui.select` as it is
+--- `opts.format` -- `{ [kind] = f(item) }`: how `vim.ui.select` draws
+---                  the items of that `kind`, a string or segments
+---                  `{ { text, group } }`, or nil for `format_item`
 function M.setup(opts)
   opts = opts or {}
+  require("ambactos.select").formats = opts.format or {}
   if not original then
     original = { input = vim.ui.input, select = vim.ui.select }
   end
@@ -35,6 +39,7 @@ function M.restore()
   if original then
     vim.ui.input, vim.ui.select = original.input, original.select
     original = nil
+    require("ambactos.select").formats = {}
   end
 end
 

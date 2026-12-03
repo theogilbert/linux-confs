@@ -21,6 +21,10 @@ ambactos.setup({opts})
     {opts}:
       input   false to leave |vim.ui.input()| as it is
       select  false to leave |vim.ui.select()| as it is
+      format  `{ [kind] = f(item) }`: how |vim.ui.select()| draws the
+              items of that `kind`, in place of `format_item`. `f`
+              returns a string, segments `{ { text, group } }` to colour
+              the row, or nil to keep `format_item`.
 
                                                           *ambactos.restore()*
 ambactos.restore()
@@ -55,7 +59,8 @@ Numbered rows under a filter line (common.menu).
   q  <C-c>     cancel
 
 A list of more than ten opens in the filter. `kind = "codeaction"` adds
-the name of each action's language server. An empty list answers nil at
+the name of each action's language server, after the setup's `format`
+if there is one. An empty list answers nil at
 once, with a message.
 
 ==============================================================================

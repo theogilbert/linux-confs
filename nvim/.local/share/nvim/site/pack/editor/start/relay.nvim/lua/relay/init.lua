@@ -52,10 +52,12 @@ local function command_items(line)
     return {}
   end
   local found = {}
-  -- `/btw` is relay's own where the agent has none.
+  -- `/btw` is relay's own where the agent has none, `/resume` always.
   local commands = vim.deepcopy(require("relay.session").commands())
-  if not vim.tbl_contains(commands, "btw") then
-    table.insert(commands, "btw")
+  for _, own in ipairs({ "btw", "resume" }) do
+    if not vim.tbl_contains(commands, own) then
+      table.insert(commands, own)
+    end
   end
   for _, c in ipairs(commands) do
     if c:sub(1, #typed) == typed then
@@ -65,7 +67,19 @@ local function command_items(line)
   return found, 1
 end
 
+-- Defined further down: the conversation going, and a message to it.
+local ongoing, post
+
 local function with_input(text, label, fn, draft)
+  -- `/resume [id]` is relay's, as `:RelayResume` is, wherever typed.
+  local given = fn
+  fn = function(typed, shown)
+    local id = typed:match("^%s*/resume%s*(%S*)%s*$")
+    if id then
+      return M.resume(id)
+    end
+    return given(typed, shown)
+  end
   if text and text ~= "" then
     return fn(text)
   end
@@ -74,10 +88,23 @@ local function with_input(text, label, fn, draft)
   -- end of them.
   local in_pane = vim.api.nvim_buf_get_name(0) == "relay://answers"
   if draft and (config.prompt.style == "answers" or draft.pane or in_pane) then
+    local origin = vim.api.nvim_get_current_win()
     return require("relay.answer").draft({
+      -- The prompt stays up once sent: what is typed next goes on in
+      -- the conversation the first message went to.
+      again = function(typed, shown)
+        if typed:match("^%s*/resume%s*%S*%s*$") then
+          return fn(typed, shown)
+        end
+        local th = ongoing()
+        if th then
+          return post(th, typed, shown, { origin = origin })
+        end
+        fn(typed, shown)
+      end,
       label = draft.label,
       after = draft.after,
-      origin = vim.api.nvim_get_current_win(),
+      origin = origin,
       submit = config.keys.submit,
       newline = config.keys.newline,
       items = command_items,
@@ -145,7 +172,7 @@ end
 -- `opts.label`/`file`/`line` a reference shown under it, `opts.attach`
 -- what is sent along, `opts.icon` put before it in the answers,
 -- `opts.edits` for a turn `:RelayEdit` asked for.
-local function post(th, text, shown, opts)
+function post(th, text, shown, opts)
   local display = shown or text
   if opts.icon and opts.icon ~= "" then
     display = opts.icon .. " " .. display
@@ -211,7 +238,7 @@ end
 
 -- The conversation the next ask or edit goes to: the latest one in
 -- the answers, while there is one.
-local function ongoing()
+function ongoing()
   if not require("relay.session").spec() then
     return nil
   end

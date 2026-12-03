@@ -151,7 +151,8 @@ Calendar, Drive...) are left out of relay's claude: `session.env`.
 The conversations of a project are kept between sessions, in
 `stdpath("state")/relay` (one file per working directory, the latest
 20). The first time the answers are opened after a restart they are
-back as they were, tool calls and stopped answers included. A reply to one picks it up by its id where the agent
+back as they were, thinking, tool calls and stopped answers included.
+A reply to one picks it up by its id where the agent
 still has it (claude keeps its conversations, relay's too, under
 `~/.claude/projects`), and resends it to a new agent otherwise.
 Nothing is sent until then: the first reply, |:RelayAsk|,
@@ -166,7 +167,8 @@ buffer forgets them; `answer.persist = false` keeps nothing.
                         was said in a claude conversation is shown in
                         the answers, and a reply goes on with it.
                         Without an id, a list of this project's
-                        conversations, latest first. The backend's
+                        conversations, latest first. `/resume [id]`
+                        typed in a prompt does the same. The backend's
                         `session.resume(id)` gives the flags (claude:
                         `--resume <id>`). Relay's own can be continued
                         with `claude --resume <id>`. An ACP agent
@@ -204,8 +206,8 @@ conversation again, so it costs.
 `/clear` goes to the agent where it clears on it (claude; an ACP agent
 listing a `clear` command), and closes the agent otherwise. Either way
 relay forgets what was said, so nothing is resent or kept for the next
-session. What the answers show of it is
-greyed (`RelayCleared`) under a `conversation cleared` line.
+session, and it is taken out of the answers, leaving a
+`conversation cleared` line; other conversations there stay.
 
                                                                   *:RelayChat*
 :[range]RelayChat [message]
@@ -371,8 +373,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         as you left the proposal for claude; `q`
                         refuses), any other tool as a question: deny
                         (the default), allow once, or always allow that
-                        program or tool for the rest of the
-                        conversation (a command that chains others,
+                        program (any agent's command) or tool for the
+                        rest of the conversation (a command that chains
+                        others,
                         with `;`, `&&`, `|`, `$(` or a redirection, only
                         as itself), the command shown whole and in its
                         colours, wrapped rather than cut. Before an edit to a file with
@@ -394,9 +397,22 @@ ask.permissions         The mode a conversation starts in: what else the
                         one that runs every tool without asking
                         (copilot's Autopilot); an agent started in it
                         is put back in one that asks. copilot's own
-                        permissions (Allow All or Assisted, as in a
-                        folder you trusted) are set back to Manual, so
-                        that every tool is asked of relay. With
+                        permissions (Allow All or Assisted) are set back
+                        to Manual, so that every tool is asked of relay;
+                        it is started with `COPILOT_ALLOW_ALL=false`, and
+                        not at all with `--allow-all`,
+                        `--allow-all-tools`, `--allow-all-urls`,
+                        `--allow-tool` or `--yolo` in its command. An
+                        edit or a fetch that runs though relay was not
+                        asked stops the turn, with an error saying so.
+                        copilot runs its reads, searches and the
+                        commands it holds to be read-only (`ls`, `cat`,
+                        `git status`) without asking, in any mode. A
+                        refused tool's line shows relay's reason (read-
+                        only mode, say) in place of copilot's "Operation
+                        cancelled by user", and the reason goes to the
+                        agent with the next message, ACP having no room
+                        for it. With
                         `$RELAY_ACP_LOG` set to a file, every message
                         to and from an ACP agent is appended to it.
                         Questions come one at a time, and stopping the
@@ -417,10 +433,14 @@ prompt.style            How an instruction, a question or a reply is
                         |:RelayChat| always asks over the answers, and
                         so does a reply started from them, which a
                         docked box would cover. There, `/` at the start
-                        offers the agent's commands, and the question
-                        stays open in another window: `i` (or any key
-                        that starts typing) in the answers goes back to
-                        it, `<Esc>` or `:q` in it drops it, and a
+                        offers the agent's commands. The prompt stays
+                        open once sent, emptied and typed in again, and
+                        what is sent next goes on in that conversation.
+                        `<Esc>` leaves it for the window it came from,
+                        as going to another window does, what was typed
+                        kept: `i` (or any key that starts typing) in
+                        the answers goes back to it, `q` there closes
+                        the pane. `<C-c>` or `:q` in it drops it, and a
                         question asked meanwhile takes over its text.
 prompt.paste            A long paste into the prompt shown collapsed,
                         `[Pasted text #1 +42 lines]`, past `lines`
@@ -441,7 +461,12 @@ answer.size             Columns (vertical) or rows (horizontal) of the
                         split; nil for 80 or 15, never more than half
                         the editor.
 answer.render           Draw a finished answer as it reads with
-                        render.nvim, when it is installed. Default true.
+                        render.nvim, when it is installed: a table to
+                        the pane's width, its cells wrapped (or as one
+                        record per row where too narrow), drawn again
+                        when the pane is resized. The agent is told the
+                        pane's width with the first message, and again
+                        with the next once it is resized. Default true.
 answer.idle             Milliseconds a thread's agent is kept running
                         with nothing asked. A reply after that starts a
                         new one and resends the thread. Default 600000.
@@ -460,9 +485,13 @@ keys.answers            Global key, normal mode: |:RelayAnswers|.
                         Default `<leader>rp`.
 keys.accept, keys.reject
                         In the review. Defaults `<CR>` and `q`.
-keys.copy               In the answers buffer: copy the markdown of the
-                        answer under the cursor, as written, to `"` and
-                        `+` where there is a clipboard. Default `gy`.
+keys.copy               In the answers buffer: copy the code block under
+                        the cursor, else the answer's last one above it,
+                        else its first, without its fences; on a tool's
+                        line, the whole command it ran. To `"` and `+`
+                        where there is a clipboard. Each block's opening
+                        fence ends with a hint of the key
+                        (`RelayCopyHint`). Default `gy`.
 keys.reply              In the answers buffer: reply to the answer under
                         the cursor, in its thread (|relay-reply|).
                         Default `r`.

@@ -236,8 +236,9 @@ return {
     -- In the answers buffer: reply to the answer under the cursor, in
     -- its thread (backends with a `session` only).
     reply = "r",
-    -- In the answers buffer: the answer under the cursor's markdown,
-    -- as written, into the unnamed register.
+    -- In the answers buffer: the code block under the cursor (else the
+    -- answer's nearest) or a tool's command, into the unnamed
+    -- register; shown at the end of each block's opening fence.
     copy = "gy",
     -- In the answers buffer: close its window, the conversations kept;
     -- end them all, their agents stopped and nothing kept for the next

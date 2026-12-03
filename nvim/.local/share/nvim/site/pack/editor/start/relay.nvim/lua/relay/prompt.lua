@@ -215,6 +215,18 @@ function M.btw(ctx, turns, question)
   return table.concat(parts, "\n")
 end
 
+-- How wide the user reads the answer, for what is drawn to it: a
+-- table wider than that has its cells wrapped, which reads worse than
+-- a narrower one. `again`: said again since, the pane resized.
+function M.width(columns, again)
+  if again then
+    return ("(The user's answers pane is now %d columns wide.)"):format(columns)
+  end
+  return ("The user reads your answers in a pane %d columns wide: keep a table to the few short "):format(
+    columns
+  ) .. "columns that fit it, and put long text in a list instead."
+end
+
 -- Put before the next message when the user has switched mode since
 -- the last: what the agent may do now.
 function M.switched(mode, tools)

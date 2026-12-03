@@ -186,18 +186,19 @@ function Thread:clear(section)
   return true
 end
 
--- What a `/clear` leaves: nothing said, a new conversation's id.
+-- What a `/clear` leaves: nothing said, a new conversation's id, and
+-- in the answers only the `/clear` itself.
 function Thread:forget(section)
   self.turns, self.entries, self.switched = {}, {}, nil
   self.session_id = self:alive() and self.agent.info.session_id or nil
   require("relay.history").save()
-  section.done("conversation cleared", { quiet = true })
   for _, s in ipairs(self.sections) do
-    if s.fade then
-      s.fade()
+    if s ~= section and s.remove then
+      s.remove()
     end
   end
-  self.sections = {}
+  section.done("conversation cleared", { quiet = true })
+  self.sections = { section }
   self.last = section
   return true
 end
@@ -361,6 +362,17 @@ function Thread:ask(question, section, attach, display, opts)
     message = prompt.resume(self.ctx, self.turns, question, tools, self.mode)
   end
   self.switched = nil
+  -- How wide the answers are read: with the first message, and again
+  -- once the pane has been resized.
+  if not command then
+    local width = require("relay.answer").pane_width()
+    if not (resume or self:alive()) then
+      message = message .. "\n\n" .. prompt.width(width)
+    elseif width ~= self.width then
+      message = prompt.width(width, self.width ~= nil) .. "\n\n" .. message
+    end
+    self.width = width
+  end
   if not self:alive() then
     local agent, err = session.open(self.mode, { resume = resume })
     if not agent then

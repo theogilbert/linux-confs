@@ -168,6 +168,11 @@ function Session:update(u)
   end
   if u.sessionUpdate == "agent_message_chunk" then
     local text = text_of(u.content)
+    -- copilot's word for a tool relay refused, which the tool's line
+    -- already says with relay's reason.
+    if turn.refused and vim.trim(text):match("^Info: Operation cancelled by user%.?$") then
+      return
+    end
     if text ~= "" then
       table.insert(turn.chunks, text)
       if turn.on_text then
@@ -189,15 +194,43 @@ function Session:update(u)
     if turn.on_tool then
       turn.on_tool(call)
     end
+    self:unasked(call, u.status)
     if u.status == "completed" or u.status == "failed" then
       self:tool_done(u)
     end
   elseif u.sessionUpdate == "tool_call_update" then
-    call_of(u, self.calls)
+    self:unasked(call_of(u, self.calls), u.status)
     if u.status == "completed" or u.status == "failed" then
       self:tool_done(u)
     end
   end
+end
+
+-- What an agent asks before, unless its own permissions were opened
+-- up (copilot's `--allow-all-tools`, `--allow-tool`, COPILOT_ALLOW_ALL
+-- or an approval it remembers): a change to a file or a fetch. Its
+-- reads, and commands it holds to be read-only, it runs unasked.
+local ASKED_FIRST = { edit = true, delete = true, move = true, fetch = true }
+
+-- A call of that kind running though relay was never asked: the
+-- agent is past relay's modes, so the turn is stopped and said why.
+function Session:unasked(call, status)
+  local turn = self.turn
+  if
+    not turn
+    or turn.bypassed
+    or not ASKED_FIRST[call.kind]
+    or (status ~= "in_progress" and status ~= "completed")
+    or self.asked[call.id]
+  then
+    return
+  end
+  turn.bypassed = ("%s ran %s without asking relay: its own permissions let it, so "):format(
+    self.name,
+    call.title or call.kind
+  ) .. "relay's modes cannot hold it; the turn was stopped"
+  require("common.notify").new("relay").error(turn.bypassed)
+  self:cancel()
 end
 
 function Session:tool_done(u)
@@ -206,7 +239,7 @@ function Session:tool_done(u)
     return
   end
   turn.reported[u.toolCallId] = true
-  local content = text_of(u.content)
+  local content = self.refused[u.toolCallId] or text_of(u.content)
   if content == "" and type(u.rawOutput) == "string" then
     content = u.rawOutput
   end
@@ -224,13 +257,21 @@ end
 function Session:permission(id, params)
   local tool = params.toolCall or {}
   local call = call_of(tool, self.calls)
+  self.asked[call.id or ""] = true
   local diff
   for _, c in ipairs(type(tool.content) == "table" and tool.content or {}) do
     if type(c) == "table" and c.type == "diff" then
       diff = { path = c.path, old = c.oldText, new = c.newText }
     end
   end
-  local function reply(allowed)
+  local function reply(allowed, why)
+    if not allowed and type(why) == "string" then
+      self.refused[call.id or ""] = why
+      self.untold = why
+      if self.turn then
+        self.turn.refused = true
+      end
+    end
     local want = allowed and { allow_once = true, allow_always = true }
       or { reject_once = true, reject_always = true }
     for _, option in ipairs(params.options or {}) do
@@ -256,9 +297,9 @@ function Session:permission(id, params)
       edits = self.turn and self.turn.edits or nil,
     },
     self.granted,
-    function(ok)
+    function(ok, why)
       release()
-      reply(ok)
+      reply(ok, why)
     end
   )
   if self.turn then
@@ -408,6 +449,15 @@ end
 
 function Session:prompt(text)
   local turn = self.turn
+  -- ACP has no room for why a tool was refused, and copilot takes it
+  -- for the user's cancelling: said with the next message.
+  if self.untold then
+    text = ("(relay, the user's editor, refused your last tool call: %s)\n\n%s"):format(
+      self.untold,
+      text
+    )
+    self.untold = nil
+  end
   self:request("session/prompt", {
     sessionId = self.id,
     prompt = { { type = "text", text = text } },
@@ -419,6 +469,9 @@ function Session:prompt(text)
       return self:finish(err)
     end
     local stop = (result or {}).stopReason
+    if turn.bypassed then
+      return self:finish(turn.bypassed)
+    end
     if stop == "cancelled" or turn.cancelled then
       return self:finish("cancelled")
     end
@@ -624,8 +677,24 @@ end
 
 -- Runs `cmd`, an ACP agent on stdio, and opens a session in nvim's
 -- working directory.
+-- copilot's flags that let it run tools without asking relay.
+local UNASKING =
+  { "--allow-all", "--allow-all-tools", "--allow-all-urls", "--allow-tool", "--yolo" }
+
 function M.start(cmd, opts)
   opts = opts or {}
+  for _, arg in ipairs(cmd) do
+    for _, flag in ipairs(UNASKING) do
+      if arg == flag or vim.startswith(arg, flag .. "=") then
+        error(
+          ("%s lets the agent run tools without asking relay: take it out of the command"):format(
+            flag
+          ),
+          0
+        )
+      end
+    end
+  end
   local self = setmetatable({
     info = { agent = opts.agent, model = opts.model, mode = opts.mode or "read" },
     next_id = 0,
@@ -633,6 +702,10 @@ function M.start(cmd, opts)
     calls = {},
     queued = {},
     granted = {},
+    -- The calls relay was asked about, by id, and why it refused
+    -- those it did.
+    asked = {},
+    refused = {},
     stderr = {},
     opening = true,
     plan = require("relay.plan").new(),
@@ -657,7 +730,9 @@ function M.start(cmd, opts)
     end
   end
   self.handle = vim.system(cmd, {
-    env = opts.env,
+    -- Not copilot's allow-all, wherever it was set: every tool asked
+    -- of relay.
+    env = vim.tbl_extend("force", opts.env or {}, { COPILOT_ALLOW_ALL = "false" }),
     stdin = true,
     text = true,
     stdout = function(_, data)

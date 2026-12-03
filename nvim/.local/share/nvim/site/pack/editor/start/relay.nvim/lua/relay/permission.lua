@@ -74,7 +74,10 @@ end
 -- a redirection, a second line) only as itself: allowing its first
 -- program would allow whatever comes after it.
 local function grant(req)
-  if req.name == "Bash" and type(req.input.command) == "string" then
+  -- claude's Bash, or an ACP agent's command (kind "execute"): by its
+  -- program, rather than every command it may run.
+  local command_tool = req.name == "Bash" or req.kind == "execute"
+  if command_tool and type(req.input.command) == "string" then
     local command = req.input.command
     if command:find("[;&|`$<>\n]") then
       return "Bash= " .. vim.trim(command), "this command"

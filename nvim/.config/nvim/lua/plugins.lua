@@ -107,7 +107,10 @@ require("fzf-lua").setup({
 })
 -- vim.ui.input and vim.ui.select drawn with common.nvim's prompt and
 -- menu: completion kept on inputs, numbered and filterable selects.
-require('ambactos').setup()
+-- Code actions from ty are drawn in colour (utilities.code_actions).
+require('ambactos').setup({
+	format = { codeaction = require('utilities.code_actions').format },
+})
 
 -- Which key
 local wk = require("which-key")

@@ -131,11 +131,12 @@ local function enbar(win)
   barred[win] = true
 end
 
---- The glyph, for the winbar of the window it is drawing.
+--- The glyph, for the winbar of the window it is drawing. That window
+--- is the current one while a `%{}` item is evaluated: `statusline_winid`
+--- is only set for a `%!` expression, and is nil here.
 function M.bar()
-  local win = vim.g.statusline_winid
-  local ok, buf = pcall(vim.api.nvim_win_get_buf, win)
-  if not (ok and busy[buf] and config.spinner) then
+  local buf = vim.api.nvim_get_current_buf()
+  if not (busy[buf] and config.spinner) then
     return ""
   end
   return "%#NemetonKey#" .. (frame("busy") or config.spinner.frames[1]) .. " %*"

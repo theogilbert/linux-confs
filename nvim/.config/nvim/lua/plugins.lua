@@ -242,6 +242,23 @@ require("relay").setup({ backend = "claude" })
 
 local uatis = require("uatis")
 
+-- The other way between the two: the push of this branch's merge request
+-- you last commented on or approved, as a base <leader>gp offers -- what
+-- changed since you last looked. The rest of the list is uatis's default.
+uatis.setup({
+    base = {
+        offer = {
+            function(root, cb)
+                local last = require("nemeton").reviewed(root)
+                cb(last and last.sha, last and last.label)
+            end,
+            "HEAD",
+            { "main", "origin/main" },
+            { "develop", "origin/develop" },
+        },
+    },
+})
+
 require("nemeton").setup({
     -- Over OSC 52 rather than into `+`: a link is copied to be pasted
     -- somewhere on the physical machine, whichever backend `+` is on.

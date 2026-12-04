@@ -100,8 +100,9 @@ local function wrap_segments(segs, w)
   end, lines)
 end
 
---- `{ label, key, at }` out of "&Yes": the label without its marker,
---- the key lower-cased, and the byte the key is at in the label. With
+--- `{ label, key, at, bytes }` out of "&Yes": the label without its
+--- marker, the key lower-cased, and the byte the key is at in the label
+--- and how many it takes. With
 --- no marker, the first letter not taken by an earlier answer.
 local function parse(choices)
   local out, taken = {}, {}
@@ -120,14 +121,16 @@ local function parse(choices)
         end
       end
     end
-    local key = at and label:sub(at, at):lower() or nil
+    -- The whole character at `at`: `&É` marks É, not its first byte.
+    local char = at and label:match("^[%z\1-\127\194-\244][\128-\191]*", at) or nil
+    local key = char and vim.fn.tolower(char) or nil
     if key and taken[key] then
-      key, at = nil, nil
+      key, at, char = nil, nil, nil
     end
     if key then
       taken[key] = true
     end
-    table.insert(out, { label = label, key = key, at = at })
+    table.insert(out, { label = label, key = key, at = at, bytes = char and #char })
   end
   return out
 end
@@ -178,6 +181,9 @@ end
 ---                   cut, its own line breaks kept (a command to run)
 --- `opts.hl`      -- `{ text, key, choice, selected }` over the
 ---                   `CommonConfirm*` groups
+--- `opts.guard`   -- milliseconds the keys that answer or dismiss it do
+---                   nothing for once it is up: asked while the user
+---                   types, the next letters are not an answer
 ---
 --- `h`/`l`, `<Tab>`/`<S-Tab>` and the arrows move which answer `<CR>`
 --- gives.
@@ -287,7 +293,7 @@ function M.ask(question, cb, opts)
         -- key is what to press, so it is the one thing that stands out.
         local at = from + c.at
         vim.api.nvim_buf_set_extmark(buf, ns_row, last, at, {
-          end_col = at + 1,
+          end_col = at + c.bytes,
           hl_group = groups.key,
           priority = 4200,
         })
@@ -330,26 +336,39 @@ function M.ask(question, cb, opts)
   for _, lhs in ipairs({ "h", "<Left>", "<S-Tab>" }) do
     map(lhs, move(-1))
   end
-  map("<CR>", function()
-    finish(selected)
-  end)
-  map("<Esc>", M.cancel)
-  map("<C-c>", M.cancel)
+  local opened = vim.uv.now()
+  local function guarded(fn)
+    return function()
+      if opts.guard and vim.uv.now() - opened < opts.guard then
+        return
+      end
+      fn()
+    end
+  end
+  map(
+    "<CR>",
+    guarded(function()
+      finish(selected)
+    end)
+  )
+  map("<Esc>", guarded(M.cancel))
+  map("<C-c>", guarded(M.cancel))
   local own = {}
   for i, c in ipairs(choices) do
     if c.key then
       own[c.key] = true
-      local answer = function()
+      local answer = guarded(function()
         finish(i)
-      end
+      end)
       map(c.key, answer)
-      if c.key:upper() ~= c.key then
-        map(c.key:upper(), answer)
+      local upper = vim.fn.toupper(c.key)
+      if upper ~= c.key then
+        map(upper, answer)
       end
     end
   end
   if not own.q then
-    map("q", M.cancel)
+    map("q", guarded(M.cancel))
   end
 
   vim.api.nvim_create_autocmd({ "BufLeave", "WinLeave" }, {

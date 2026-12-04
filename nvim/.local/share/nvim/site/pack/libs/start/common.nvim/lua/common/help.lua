@@ -71,7 +71,9 @@ local function grouped(rows)
   end
   local order, buckets, loose = {}, {}, {}
   for _, r in ipairs(rows) do
-    local g = is_key(r) and r.group ~= "" and r.group or nil
+    -- An unbound key is left out of the groups, so a group of keys all
+    -- unbound has no heading over nothing.
+    local g = is_key(r) and r.group ~= "" and lhs_of(r) and r.group or nil
     if g then
       if not buckets[g] then
         buckets[g] = {}

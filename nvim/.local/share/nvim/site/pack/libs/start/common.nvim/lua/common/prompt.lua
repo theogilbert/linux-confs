@@ -208,6 +208,20 @@ function M.quiet_engines(buf)
   end
 end
 
+--- A shell's editing keys in insert mode in `buf`, for text typed into
+--- a box: `<M-BS>` deletes the word before the cursor, `<C-a>` and
+--- `<C-e>` go to the start and the end of the line. Insert mode's own
+--- uses of these are no loss in a prompt; `<C-e>` with the menu up
+--- still takes it down.
+function M.readline(buf)
+  local o = { buffer = buf, nowait = true, silent = true }
+  vim.keymap.set("i", "<M-BS>", "<C-w>", o)
+  vim.keymap.set("i", "<C-a>", "<Home>", o)
+  vim.keymap.set("i", "<C-e>", function()
+    return vim.fn.pumvisible() == 1 and "<C-e>" or "<End>"
+  end, vim.tbl_extend("force", o, { expr = true }))
+end
+
 --- Asks for one line; `cb(text)` with the answer, trimmed. Not called
 --- where it is dismissed, which is not the same as answered with
 --- nothing: `opts.on_cancel` is.
@@ -273,7 +287,8 @@ function M.open(opts, cb)
     vim.bo[buf].filetype = opts.filetype
   end
   if opts.text and opts.text ~= "" then
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { opts.text })
+    -- A draft kept from a multi-line prompt comes back with its breaks.
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(opts.text, "\n", { plain = true }))
   end
   if whole and opts.paste then
     pasting = paste_watch.attach(buf, type(opts.paste) == "table" and opts.paste or {})
@@ -504,6 +519,8 @@ function M.open(opts, cb)
   local function map(modes, lhs, fn)
     vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true, silent = true })
   end
+  -- Before the submit and newline keys, so one named there wins.
+  M.readline(buf)
   -- The line as it stands: a word chosen in the menu is on it already.
   -- Newline keys first, so a key named in both answers.
   for _, key in ipairs(newline) do

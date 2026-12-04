@@ -65,7 +65,13 @@ end
 --- A key as a hint shows it: `<CR>` as `⏎`, `<S-CR>` as `⇧⏎`, `<C-s>`
 --- as `ctrl-s`; anything else as written.
 function M.pretty(lhs)
-  local named = { ["<CR>"] = "⏎", ["<S-CR>"] = "⇧⏎", ["<Esc>"] = "esc", ["<Tab>"] = "tab" }
+  local named = {
+    ["<CR>"] = "⏎",
+    ["<S-CR>"] = "⇧⏎",
+    ["<Esc>"] = "esc",
+    ["<Tab>"] = "↹",
+    ["<S-Tab>"] = "⇧↹",
+  }
   if named[lhs] then
     return named[lhs]
   end

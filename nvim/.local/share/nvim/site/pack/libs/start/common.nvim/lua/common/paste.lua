@@ -210,7 +210,9 @@ local function at_cursor()
   local row, col = unpack(vim.api.nvim_win_get_cursor(0))
   local line = vim.api.nvim_get_current_line()
   if not vim.api.nvim_get_mode().mode:find("^i") and line ~= "" then
-    col = math.min(col + 1, #line)
+    -- After the whole character, which may be several bytes.
+    local char = vim.fn.strcharpart(line:sub(col + 1), 0, 1)
+    col = math.min(col + math.max(#char, 1), #line)
   end
   return { row - 1, col, row - 1, col }
 end

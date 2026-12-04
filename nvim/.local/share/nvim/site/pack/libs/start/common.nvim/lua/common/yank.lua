@@ -53,8 +53,9 @@ function M.copy(text, opts)
   vim.fn.setreg('"', text)
   table.insert(went, '"')
   if opts.register and opts.register ~= '"' then
-    pcall(vim.fn.setreg, opts.register, text)
-    table.insert(went, opts.register)
+    if pcall(vim.fn.setreg, opts.register, text) then
+      table.insert(went, opts.register)
+    end
   end
   local clip = has_clipboard()
   if clip and pcall(vim.fn.setreg, "+", text) then

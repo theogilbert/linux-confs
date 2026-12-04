@@ -401,7 +401,8 @@ function M.open(items, opts, cb)
   end
   for n = 1, 9 do
     map("n", tostring(n), function()
-      local index = state.shown[state.top + n - 1]
+      -- Only a row on screen, where the digit is drawn beside it.
+      local index = n <= state.height and state.shown[state.top + n - 1]
       if index then
         finish(index)
       end

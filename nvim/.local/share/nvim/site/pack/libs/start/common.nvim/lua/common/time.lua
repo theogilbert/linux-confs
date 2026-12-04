@@ -39,9 +39,10 @@ function M.parse(t)
     + (tonumber(h) or 0) * 3600
     + (tonumber(mi) or 0) * 60
     + (tonumber(s) or 0)
-  local sign, oh, om = rest:match("([+-])(%d%d):?(%d%d)$")
+  -- The minutes may be left out: `+02` is as much an offset as `+0200`.
+  local sign, oh, om = rest:match("([+-])(%d%d):?(%d?%d?)$")
   if sign then
-    local off = tonumber(oh) * 3600 + tonumber(om) * 60
+    local off = tonumber(oh) * 3600 + (tonumber(om) or 0) * 60
     epoch = sign == "+" and epoch - off or epoch + off
   end
   return epoch

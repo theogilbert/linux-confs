@@ -22,7 +22,9 @@ function M.fit(s, w, opts)
   local mark = opts.ellipsis or "…"
   local room = w - width(mark)
   if room < 0 then
-    return w > 0 and mark or ""
+    -- No room even for the mark: as much of it as fits, never wider
+    -- than asked.
+    return w > 0 and M.fit(mark, w, { ellipsis = "" }) or ""
   end
   local chars = vim.fn.split(s, "\\zs")
   local out, used = {}, 0
@@ -64,6 +66,10 @@ local function wrap_line(line, w)
     else
       if not empty then
         out[#out + 1] = cur
+      else
+        -- The first word, too long for the line: cut with the line's
+        -- indent in front of it, which would otherwise be lost.
+        word = cur .. word
       end
       while width(word) > w do
         local head = M.fit(word, w, { ellipsis = "" })

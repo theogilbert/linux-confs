@@ -27,8 +27,12 @@ function M.apply(bufnr, mode, mappings)
   vim.api.nvim_buf_call(bufnr, function()
     for _, m in ipairs(mappings) do
       if m.lhs and m.lhs ~= "" then
-        local prev = vim.fn.maparg(m.lhs, mode, false, true)
-        saved[m.lhs] = (prev.lhs and prev.lhs ~= "" and prev.buffer == 1) and prev or false
+        -- An lhs listed twice is saved once: the second look would find
+        -- our own first mapping and put that back on restore.
+        if saved[m.lhs] == nil then
+          local prev = vim.fn.maparg(m.lhs, mode, false, true)
+          saved[m.lhs] = (prev.lhs and prev.lhs ~= "" and prev.buffer == 1) and prev or false
+        end
         vim.keymap.set(
           mode,
           m.lhs,

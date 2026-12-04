@@ -263,7 +263,7 @@ require("nemeton").setup({
         old_side = function(bufnr)
             local at = uatis.showing(bufnr)
             if at and at.side == "old" then
-                return { path = at.path, sha = at.rev }
+                return { path = at.path, sha = at.rev, line = at.line }
             end
         end,
     }

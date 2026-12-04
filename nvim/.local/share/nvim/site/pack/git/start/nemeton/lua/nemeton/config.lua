@@ -115,6 +115,15 @@ return {
     -- 0600, beside `merge-requests.json`; a merge request found merged
     -- or closed has its copy deleted. `false` to wait for the forge.
     cache_review = true,
+
+    -- Whether the list comes up on what the forge listed last time, one
+    -- file per repository and states ticked, while it is asked again:
+    -- listing is the slowest call there is on a large project, and a
+    -- queue that is there to be read on the keypress is read while the
+    -- forge thinks. The forge's answer replaces it, the cursor kept on
+    -- the merge request it was on. What people wrote is then on disk,
+    -- 0600, beside the reviews `cache_review` keeps. `false` to wait.
+    cache = true,
   },
 
   -- The project's issues, which are kept here whole -- every issue and

@@ -458,10 +458,16 @@ without asking the forge anything.
     q               close
     g?              all of the above, in a float
 
-The window is up before the answer is: it opens on the keypress saying
-that it is fetching, fills in when the queue lands, and each row's CI,
+The window is up before the answer is: it opens on the keypress on the
+rows the forge listed last time, or saying that it is fetching where
+there are none, fills in when the queue lands, and each row's CI,
 approvals and size arrive afterwards and are drawn where the row
-stands. A `●` beside the number is an open merge request that has moved
+stands. Last time's rows turn the title until the forge's answer
+replaces them, the cursor kept on the merge request it was on, and
+stay up if the forge fails to answer. They are kept per repository and
+states ticked, the first page only, under `reviews/` beside
+`merge-requests.json`, 0600 since they hold what people wrote;
+`list.cache = false` writes none and waits for the forge. A `●` beside the number is an open merge request that has moved
 -- a comment, a push, a label -- since you last had its review open
 here: what that review showed -- its head commit, its count of
 comments -- and the time it opened, closed, or Neovim quit with it open
@@ -2332,6 +2338,7 @@ LIST                                                     *nemeton-config-list*
       remember_path = nil,    -- nil: $XDG_STATE_HOME/nemeton/merge-requests.json
       resume = true,          -- open the review of the branch nvim started on
       cache_review = true,    -- ...drawn off last time's answer, then refreshed
+      cache = true,           -- the queue drawn off last time's list, then refreshed
     }
 <
 GitLab's merge request list carries no pipeline, no approvals and no

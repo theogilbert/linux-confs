@@ -1135,15 +1135,43 @@ function M.open()
   set_message(("fetching %s merge requests…"):format(listing()))
   local mine = M.buf
   local asking, keep = query()
+  local snapshot = require("nemeton.snapshot")
+
+  -- What the forge listed last time, up while it is asked again: rows
+  -- to read and open on the keypress, the title turning to say they
+  -- are about to be replaced.
+  local cached = snapshot.read_list(root, asking)
+  cached = cached and (keep and keep(cached) or cached)
+  if cached and #cached > 0 then
+    set_rows(cached)
+  else
+    cached = nil
+  end
 
   glab.mr_list(root, asking, function(mrs, err)
     -- Closed, or refetched, while the forge was thinking.
     if M.buf ~= mine or not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
       return
     end
+    if mrs then
+      snapshot.write_list(root, asking, mrs)
+    end
+    -- One of the rows from last time is being opened, or another page
+    -- of them asked for: that is the window now, and this answer is
+    -- for the next time it opens.
+    if cached and (message or page > 1) then
+      return
+    end
     spin.stop("list")
     set_title()
     if not mrs then
+      -- Last time's rows stay up rather than give way to the error: they
+      -- are still the likeliest list there is, and the title no longer
+      -- turning says they were not replaced.
+      if cached then
+        session.notify("could not list merge requests: " .. tostring(err), vim.log.levels.WARN)
+        return
+      end
       set_message("could not list merge requests: " .. tostring(err), "NemetonBad")
       return
     end
@@ -1159,10 +1187,21 @@ function M.open()
     end
     mrs = keep and keep(mrs) or mrs
     if #mrs == 0 then
+      -- Last time's rows gone with it: there is no list to go back to.
+      rows = {}
       set_message(("no %s merge requests"):format(listing()))
       return
     end
+    -- The cursor stays on the merge request it was on in last time's
+    -- rows, if this list still has it.
+    local was = cached and current()
     set_rows(mrs)
+    for i, mr in ipairs(was and rows or {}) do
+      if mr.iid == was.iid then
+        vim.api.nvim_win_set_cursor(M.win, { i, 0 })
+        break
+      end
+    end
     fetch_rows(root)
     fetch_facts(root)
 

@@ -92,42 +92,50 @@ end
 -- moment later (`session.fetch_commit`).
 local committed = {}
 
---- What the clone knows of `sha`: its time, its message, and the lines
---- it changed in each file. Waited on, and only briefly: this is a
---- hover, on one commit this editor has almost certainly checked out,
---- and a float that arrives after the cursor has moved on arrives over
---- nothing.
-local function commit_of(sha, on)
-  if committed[sha] == nil then
-    local root = on and on.root
-    if root then
-      local cmd = { "git", "show", "--numstat", "--format=%H%x00%ct%x00%s%x00%b%x00", sha }
-      local done = log.exec(cmd, { cwd = root })
-      local ok, res = pcall(function()
-        return vim.system(cmd, { text = true, cwd = root }):wait(1000)
-      end)
-      if ok and res then
-        done(res.code, res.stderr)
-        local full, at, subject, body, stat = (res.stdout or ""):match(
-          "^(%x+)%z(%d+)%z([^%z]*)%z([^%z]*)%z(.*)$"
-        )
-        if res.code == 0 and full then
-          local files = {}
-          for added, removed, path in stat:gmatch("([%d-]+)\t([%d-]+)\t([^\n]+)") do
-            table.insert(files, { tonumber(added), tonumber(removed), path })
-          end
-          committed[sha] = {
-            sha = full,
-            at = tonumber(at),
-            subject = subject,
-            body = vim.trim(body),
-            files = files,
-          }
-        end
-      end
-    end
+--- What the clone knows of `sha`, to `cb`: its time, its message, and
+--- the lines it changed in each file, or nil. Asked without waiting: a
+--- `git show` on a large repository or a cold disk is not instant, and
+--- an editor that stops for it stops on a keypress that was only a
+--- question. The float goes up when git answers, if the cursor is still
+--- there to have it.
+local function commit_of(sha, on, cb)
+  if committed[sha] ~= nil then
+    return cb(committed[sha])
   end
-  return committed[sha]
+  local root = on and on.root
+  if not root then
+    return cb(nil)
+  end
+  local cmd = { "git", "show", "--numstat", "--format=%H%x00%ct%x00%s%x00%b%x00", sha }
+  local done = log.exec(cmd, { cwd = root })
+  local ok = pcall(
+    vim.system,
+    cmd,
+    { text = true, cwd = root },
+    vim.schedule_wrap(function(res)
+      done(res.code, res.stderr)
+      local full, at, subject, body, stat = (res.stdout or ""):match(
+        "^(%x+)%z(%d+)%z([^%z]*)%z([^%z]*)%z(.*)$"
+      )
+      if res.code == 0 and full then
+        local files = {}
+        for added, removed, path in stat:gmatch("([%d-]+)\t([%d-]+)\t([^\n]+)") do
+          table.insert(files, { tonumber(added), tonumber(removed), path })
+        end
+        committed[sha] = {
+          sha = full,
+          at = tonumber(at),
+          subject = subject,
+          body = vim.trim(body),
+          files = files,
+        }
+      end
+      cb(committed[sha])
+    end)
+  )
+  if not ok then
+    cb(nil)
+  end
 end
 
 -- More files than this and the float is a list to scroll rather than a
@@ -138,7 +146,7 @@ local FILES = 20
 --- and what it changed -- `git show --stat` in the room of a hover. For
 --- one this clone has not got, when it was pushed, which is what the
 --- merge request's versions know of it.
-local function commit(ref, on)
+local function commit(ref, c)
   local lines, hls = {}, {}
   local function add(text, spans)
     table.insert(lines, text)
@@ -147,7 +155,6 @@ local function commit(ref, on)
       table.insert(hls, { row = #lines - 1, col = s[1], end_col = stop, hl = s[3] })
     end
   end
-  local c = commit_of(ref.sha, on)
   if not c then
     add(ref.sha, { { 0, #ref.sha, "NemetonMeta" } })
     local pushed = threads.when(threads.epoch(ref.pushed))
@@ -373,7 +380,9 @@ function M.show(resting)
   -- float over nothing. By what it names rather than which table: the
   -- window may have been drawn again while the forge was answering.
   -- Said only to the key: a rest that fails is a rest.
-  if pipeline or numbered then
+  -- A commit is git's to say, asked the same way: not waited on.
+  local git = ref.kind ~= "reaction" and ref.sha ~= nil
+  if pipeline or numbered or git then
     local win = vim.api.nvim_get_current_win()
     local function shown(lines, hls, err)
       if not (vim.api.nvim_win_is_valid(win) and vim.api.nvim_get_current_win() == win) then
@@ -382,7 +391,13 @@ function M.show(resting)
       local now = vim.api.nvim_win_get_cursor(win)
       local still = follow.under(buf, now[1] - 1, now[2])
       if
-        not (still and still.kind == ref.kind and still.id == ref.id and still.text == ref.text)
+        not (
+          still
+          and still.kind == ref.kind
+          and still.id == ref.id
+          and still.text == ref.text
+          and still.sha == ref.sha
+        )
       then
         return
       end
@@ -397,7 +412,11 @@ function M.show(resting)
       end
       float(buf, ref, lines, hls, 80)
     end
-    if pipeline then
+    if git then
+      commit_of(ref.sha, on, function(c)
+        shown(commit(ref, c))
+      end)
+    elseif pipeline then
       jobs_of(ref, on, shown)
     else
       title_of(ref, on, function(t, err)
@@ -419,8 +438,6 @@ function M.show(resting)
       end_col = #picture,
       hl = ref.mine and "NemetonReactionMine" or "NemetonReaction",
     }
-  elseif ref.sha then
-    lines, hls = commit(ref, on)
   elseif link then
     lines[1] = address(ref, on)
   else

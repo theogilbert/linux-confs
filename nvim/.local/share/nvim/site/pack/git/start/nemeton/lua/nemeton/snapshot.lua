@@ -111,6 +111,36 @@ function M.read(root, iid, branch)
   return snap
 end
 
+-- A list, as the forge last answered it, for the queue to come up on
+-- while it is asked again (`list.cache`). The first page only: it is
+-- what is on the screen when the window opens, and the rest is asked
+-- for a key at a time.
+local function list_file(root, asking)
+  local dir = M.dir(root)
+  return dir and asking and ("%s/list-%s.json"):format(dir, asking:gsub("[^%w]", "-"))
+end
+
+--- Keeps `mrs`, what the forge listed for `asking` in `root`.
+function M.write_list(root, asking, mrs)
+  local path = config.list.cache and type(mrs) == "table" and list_file(root, asking)
+  if path and not jsonfile.write(path, { version = VERSION, root = root, mrs = mrs }) then
+    require("nemeton.log").note("list not kept: " .. path)
+  end
+end
+
+--- What `M.write_list` kept for `asking` in `root`, or nil.
+function M.read_list(root, asking)
+  local path = config.list.cache and list_file(root, asking)
+  if not path then
+    return nil
+  end
+  local kept = jsonfile.read(path, { luanil = true })
+  if not (kept.version == VERSION and kept.root == root and type(kept.mrs) == "table") then
+    return nil
+  end
+  return #kept.mrs > 0 and kept.mrs or nil
+end
+
 --- Forgets one: a merge request merged or closed, or moved off its
 --- branch, is one no editor will be started on the review of.
 function M.drop(root, iid)

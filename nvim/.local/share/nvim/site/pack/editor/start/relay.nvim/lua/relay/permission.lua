@@ -3,7 +3,9 @@
 -- `session/request_permission`. The conversation's mode says how; it
 -- starts as `ask.permissions` and is switched with `:RelayMode`:
 --
---   "read"         reads and searches (`ask.tools`), nothing else
+--   "read"         reads and searches (`ask.tools`); anything else
+--                  asks whether to switch to "ask", and is asked about
+--                  as there if so, refused if not
 --   "ask"          reads and searches freely, the rest put to the
 --                  user: an edit as a diff in the review tab, anything
 --                  else in a question with deny, allow once and allow
@@ -445,9 +447,58 @@ local function confirm(req, granted, item, answer)
   end
 end
 
+local REFUSED_READ_ONLY =
+  "The user's editor is in read-only mode: only reading and searching are allowed."
+
+-- The conversation `req` comes from put in ask mode: its thread, so the
+-- status line, the agent and the next agent agree; the agent alone
+-- where no thread holds it.
+local function to_ask(req)
+  local th = req.session and require("relay.history").holding(req.session)
+  if th then
+    th:set_mode("ask")
+  elseif req.session then
+    req.session:set_mode("ask")
+    require("relay.session").changed()
+  end
+end
+
+-- A call read-only mode refuses: whether to switch to ask mode for it,
+-- `yes()` if so, refused if not.
+local function offer_ask(req, item, answer, yes)
+  local t = require("relay.tools").describe(req, { whole = true })
+  local c = require("common.confirm")
+  local typing = vim.fn.mode() == "i"
+  local back = typing_at()
+  c.ask(
+    "The conversation is read-only. Switch to ask mode, and be asked about this?",
+    function(choice)
+      if choice == 2 then
+        to_ask(req)
+        return yes()
+      end
+      answer(false, REFUSED_READ_ONLY)
+      back()
+    end,
+    {
+      title = (" %s wants to run "):format(req.agent or "the agent"),
+      detail = { { { t.call, "RelayToolCall" } } },
+      wrap = true,
+      choices = { "&Keep read-only", "&Switch to ask mode" },
+      guard = typing and GUARD or nil,
+    }
+  )
+  item.dismiss = function()
+    if c.win then
+      c.cancel()
+    end
+  end
+end
+
 --- Decides on `req` -- `{ name, kind, title, input, description, diff,
---- agent, mode, edits }`, mode the conversation's, `edits` set in a
---- turn `:RelayEdit` asked for -- and calls `reply(true,
+--- agent, mode, edits, session }`, mode the conversation's, `edits`
+--- set in a turn `:RelayEdit` asked for, `session` the agent asking
+--- -- and calls `reply(true,
 --- input)` (input nil for as asked)
 --- or `reply(false, why)`, once. `granted` is the conversation's own
 --- table of what the user allowed for the rest of it. Returns a
@@ -465,12 +516,8 @@ function M.decide(req, granted, reply)
   if mode == "read" and req.edits then
     mode = "ask"
   end
-  if mode == "read" then
-    reply(false, "The user's editor is in read-only mode: only reading and searching are allowed.")
-    return function() end
-  end
   local key = grant(req)
-  if not c and granted[key] then
+  if mode ~= "read" and not c and granted[key] then
     reply(true)
     return function() end
   end
@@ -485,9 +532,8 @@ function M.decide(req, granted, reply)
     reply(ok, arg)
     done(item)
   end
-  local accept = c and mode == "acceptEdits"
   local function go()
-    if accept then
+    if c and mode == "acceptEdits" then
       answer(true)
     elseif c then
       review(req, c, item, answer)
@@ -498,6 +544,15 @@ function M.decide(req, granted, reply)
   item.run = function()
     if answered then
       return done(item)
+    end
+    if mode == "read" then
+      return offer_ask(req, item, answer, function()
+        mode = "ask"
+        if not c and granted[key] then
+          return answer(true)
+        end
+        item.run()
+      end)
     end
     local buf = c and unsaved(c.path)
     if buf then

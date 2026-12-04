@@ -70,27 +70,57 @@ local function said(e)
   return #parts > 0 and table.concat(parts, "\n\n") or nil
 end
 
--- What a question relay sent was, out of the prompt around it.
-local function question_of(text)
-  -- The last `Question:` before the closing lines, and all of it: the
-  -- code sent above it may hold a line of its own starting so, and a
-  -- question may be several lines.
-  local asked = text:match(".*\nQuestion: (.-)\n\n[^\n]*\n\nAnswer in markdown, briefly")
-    or text:match("\nQuestion: ([^\n]+)")
-  if asked then
-    return asked
+-- Where the last plain `needle` starts before `limit`, or nil.
+local function last_before(text, needle, limit)
+  local at, from = nil, 1
+  while true do
+    local s = text:find(needle, from, true)
+    if not s or s >= limit then
+      return at
+    end
+    at, from = s, s + 1
   end
+end
+
+-- A message as the user typed it, out of what relay sends with it: an
+-- edit's instructions, or the code a question is about.
+local function bare(text)
+  local edit = text:match("^(Edit [^\n]+)\n\nMake the change with your edit tool")
+  if edit then
+    return edit
+  end
+  local about = text:find("\n\nThe question is about ", 1, true)
+  return about and text:sub(1, about - 1) or text
+end
+
+-- What a question relay sent was, out of the prompt around it. Plain
+-- searches only: a pattern that backtracks over the code sent along
+-- takes seconds on a prompt holding a whole file.
+local function question_of(text)
   -- The note on a mode switched since the last message.
   text = text:gsub("^%(The user switched to [^\n]-%)\n\n", "")
-  -- A chat's first message, between what relay says of the editor and
-  -- of the agent's reach; then the code a question is about, or an
-  -- edit's instructions, after it.
-  local chat = "^The user is talking to you from their editor[^\n]*\n[^\n]*\n\n"
-    .. "(.-)\n\n[^\n]*\n\nAnswer in markdown, briefly%.%s*$"
-  return text:match(chat)
-    or text:match("^(.-)\n\nThe question is about ")
-    or text:match("^(Edit [^\n]+)\n\nMake the change with your edit tool")
-    or text
+  -- A first message ends on the agent's reach, a paragraph of its own
+  -- before "Answer in markdown", and whatever follows that (the width
+  -- of the pane).
+  local tail = text:find("\n\nAnswer in markdown, briefly", 1, true)
+  local reach = tail and last_before(text, "\n\n", tail)
+  if reach then
+    -- A chat's: after what relay says of the editor.
+    if text:find("^The user is talking to you from their editor") then
+      local start = text:find("\n\n", 1, true)
+      if start and start < reach then
+        return bare(text:sub(start + 2, reach - 1))
+      end
+    end
+    -- A question's: the last `Question:`, and all of it, since the code
+    -- above may hold a line starting so and a question may be several
+    -- lines.
+    local asked = last_before(text, "\nQuestion: ", reach)
+    if asked then
+      return text:sub(asked + #"\nQuestion: ", reach - 1)
+    end
+  end
+  return bare(text)
 end
 M.question = question_of
 
@@ -99,9 +129,34 @@ local function decode(line)
   return ok and type(e) == "table" and e or nil
 end
 
---- The sessions of this project, latest first: `{ id, time, first }`,
---- `first` what was asked first.
+-- The titles Claude Code gave session `file`, the one the user gave
+-- (`/rename`) and its own: rewritten as the session goes on, so the
+-- last of each, which the end of the file has.
+local function titles(file)
+  local f = io.open(file, "r")
+  if not f then
+    return nil, nil
+  end
+  local size = f:seek("end")
+  f:seek("set", math.max(0, size - 65536))
+  local tail = f:read("*a") or ""
+  f:close()
+  local custom, ai
+  for line in tail:gmatch("[^\n]+") do
+    if line:find('"type":"custom-title"', 1, true) then
+      custom = (decode(line) or {}).customTitle or custom
+    elseif line:find('"type":"ai-title"', 1, true) then
+      ai = (decode(line) or {}).aiTitle or ai
+    end
+  end
+  return custom, ai
+end
+
+--- The sessions of this project, latest first: `{ id, time, first,
+--- title }`, `first` what was asked first, `title` the few words naming
+--- it where there are some: the user's, relay's, Claude Code's.
 function M.list()
+  local named = require("relay.title").all()
   local out = {}
   for _, file in ipairs(vim.fn.glob(M.dir() .. "/*.jsonl", false, true)) do
     local stat = vim.uv.fs_stat(file)
@@ -121,10 +176,13 @@ function M.list()
       f:close()
     end
     if first then
+      local id = vim.fn.fnamemodify(file, ":t:r")
+      local custom, ai = titles(file)
       table.insert(out, {
-        id = vim.fn.fnamemodify(file, ":t:r"),
+        id = id,
         time = stat and stat.mtime.sec or 0,
         first = first,
+        title = custom or named[id] or ai,
       })
     end
   end

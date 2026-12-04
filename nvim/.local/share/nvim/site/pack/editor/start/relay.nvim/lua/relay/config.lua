@@ -202,6 +202,9 @@ return {
     -- them back in the answers the first time they are opened; wiping
     -- the answers buffer forgets them.
     persist = true,
+    -- Ask the backend's CLI for a few words naming each conversation
+    -- once its first question is answered, which `/resume` lists it by.
+    titles = true,
     -- Put before a prompt in the answers, by the action that sent it.
     icons = { ask = "?", edit = "✎" },
   },

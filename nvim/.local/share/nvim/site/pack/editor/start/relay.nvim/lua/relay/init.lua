@@ -607,6 +607,33 @@ local function resumed(id, entries, agent)
   require("relay.history").save()
 end
 
+--- What `/resume` shows of claude conversation `s` (`{ id, title,
+--- first }`, as `relay.transcript.list` has it): its title, what was
+--- asked first and last, and the last answer.
+function M.preview(s)
+  local entries = require("relay.transcript").read(s.id)
+  local out = {}
+  local function part(heading, text)
+    if #out > 0 then
+      table.insert(out, "")
+    end
+    table.insert(out, heading)
+    vim.list_extend(out, vim.split(vim.trim(text), "\n", { plain = true }))
+  end
+  if s.title then
+    table.insert(out, s.title)
+  end
+  local first, last = entries[1], entries[#entries]
+  part("── first message", first and first.question or s.first)
+  if last and last ~= first then
+    part("── last message", last.question)
+  end
+  if last and last.answer and last.answer ~= "" then
+    part("── last answer", last.answer)
+  end
+  return out
+end
+
 --- Picks up conversation `id` -- claude's, from its files, or an ACP
 --- agent's that it can load -- as a chat in the answers, with what was
 --- said in it. Without an id, a list of this project's conversations
@@ -618,7 +645,18 @@ function M.resume(id)
     return notify(config.backend .. " has no session to resume", vim.log.levels.WARN)
   end
   if not id or id == "" then
+    -- An ACP agent is started to be asked, which takes a moment.
+    if spec.kind == "acp" then
+      vim.api.nvim_echo(
+        { { ("relay: asking %s for its conversations…"):format(config.backend) } },
+        false,
+        {}
+      )
+    end
     return session.list(function(err, list)
+      if spec.kind == "acp" then
+        vim.api.nvim_echo({ { "" } }, false, {})
+      end
       if err then
         return notify(err, vim.log.levels.WARN)
       end
@@ -628,12 +666,17 @@ function M.resume(id)
       require("common.pick").select(list, {
         prompt = "relay: resume",
         format = function(s)
-          local first = vim.trim((s.first:gsub("%s+", " ")))
+          local name = vim.trim(((s.title or s.first):gsub("%s+", " ")))
           return {
             { ("%-4s "):format(require("common.time").ago(s.time)), "Comment" },
-            { first:sub(1, 100) },
+            { vim.fn.strcharpart(name, 0, 100) },
           }
         end,
+        -- What was asked first and last, and the last answer: claude's
+        -- from its files; an ACP agent tells only the title.
+        preview = spec.kind ~= "acp" and function(s)
+          return M.preview(s)
+        end or nil,
       }, function(s)
         M.resume(s.id)
       end)

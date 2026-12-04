@@ -20,8 +20,9 @@ local function command(spec, prompt)
 end
 
 -- `on_done(err, text)` is called once, on the main loop. Returns false
--- (having called it) when the request could not start.
-function M.run(prompt, on_done)
+-- (having called it) when the request could not start. `opts.quiet`:
+-- one the user did not ask for, out of what `cancel` stops.
+function M.run(prompt, on_done, opts)
   local name = config.backend
   local spec = config.backends[name]
   if not spec then
@@ -74,7 +75,9 @@ function M.run(prompt, on_done)
     return false
   end
   job.handle = handle
-  running[job] = true
+  if not (opts and opts.quiet) then
+    running[job] = true
+  end
   return true
 end
 

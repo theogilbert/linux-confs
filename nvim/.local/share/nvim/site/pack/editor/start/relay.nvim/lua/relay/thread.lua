@@ -126,9 +126,17 @@ function Thread:resuming()
   return #self.turns > 0 and not (self.agent and self.agent:alive())
 end
 
+-- Whether its conversation can be picked up by its id: not one the
+-- agent has already failed to pick up.
+function Thread:resumable()
+  return self.session_id ~= nil
+    and self.session_id ~= self.unresumable
+    and session.can_resume(self.session_id)
+end
+
 -- Whether the next message picks the conversation up by its id.
 function Thread:resumes()
-  return not self:alive() and self.session_id ~= nil and session.can_resume(self.session_id)
+  return not self:alive() and self:resumable()
 end
 
 function Thread:idle()
@@ -295,7 +303,7 @@ function Thread:model(name, section)
     pick()
     return true
   end
-  local resume = self.session_id and session.can_resume(self.session_id) and self.session_id
+  local resume = self:resumable() and self.session_id
   local agent, err = session.open(self.mode, { resume = resume or nil })
   if not agent then
     return false, err
@@ -336,6 +344,7 @@ function Thread:ask(question, section, attach, display, opts)
     return true
   end
   table.insert(self.sections, section)
+  local asked = question
   -- A slash command goes to the agent as it was typed.
   local command = question:match("^/%S") ~= nil
   local shown = display or question
@@ -344,10 +353,7 @@ function Thread:ask(question, section, attach, display, opts)
   end
   -- Picked up by its id where the agent can, rather than resent: the
   -- agent has what was said, tools and all.
-  local resume
-  if not self:alive() and self.session_id and session.can_resume(self.session_id) then
-    resume = self.session_id
-  end
+  local resume = self:resumes() and self.session_id or nil
   local message
   local tools = session.tools_named()
   if command then
@@ -373,12 +379,20 @@ function Thread:ask(question, section, attach, display, opts)
     end
     self.width = width
   end
+  -- Whether the agent failed to pick the conversation up: an ACP one
+  -- is only asked once started.
+  local unresumed
   if not self:alive() then
     local agent, err = session.open(self.mode, { resume = resume })
     if not agent then
       return false, err
     end
     self.agent = agent
+    if resume and agent.on_ready then
+      agent:on_ready(function(err2)
+        unresumed = err2 ~= nil
+      end)
+    end
   end
   self.agent:send(message, {
     edits = (opts or {}).edits,
@@ -395,7 +409,29 @@ function Thread:ask(question, section, attach, display, opts)
       M.refresh()
     end,
     on_done = function(err, text, meta)
+      -- Not picked up: asked again, the conversation resent instead.
+      if err and unresumed then
+        self.unresumable = resume
+        self.agent:close()
+        self.agent = nil
+        table.remove(self.sections)
+        local ok, err2 = self:ask(asked, section, attach, display, opts)
+        if not ok then
+          section.fail(err2)
+        end
+        return
+      end
+      local before = self.session_id
       self.session_id = self.agent and self.agent.info.session_id or self.session_id
+      -- Named once: from the first question, or as it was before the
+      -- conversation was resent to a new session. An ACP agent names
+      -- its conversations itself.
+      local title = require("relay.title")
+      title.carry(before, self.session_id)
+      local spec = session.spec()
+      if not err and not command and #self.entries == 0 and spec and spec.kind ~= "acp" then
+        title.ask(self.session_id, shown)
+      end
       if err then
         section.fail(err)
       else
@@ -403,8 +439,9 @@ function Thread:ask(question, section, attach, display, opts)
       end
       local entry = {
         question = shown,
-        -- What was sent, where the answers show it otherwise.
-        sent = display and question or nil,
+        -- What was sent, where the answers show it otherwise: another
+        -- text, or code sent along.
+        sent = question ~= shown and question or nil,
         answer = section.raw or (not err and text) or "",
         items = section.kept(),
         error = err,

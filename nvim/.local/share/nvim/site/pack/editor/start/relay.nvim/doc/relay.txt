@@ -173,7 +173,11 @@ buffer forgets them; `answer.persist = false` keeps nothing.
                         was said in a claude conversation is shown in
                         the answers, and a reply goes on with it.
                         Without an id, a list of this project's
-                        conversations, latest first. `/resume [id]`
+                        conversations, latest first, by title (the
+                        user's `/rename`, relay's, Claude Code's) or
+                        what was asked first; fzf-lua previews what was
+                        asked first and last and the last answer.
+                        `/resume [id]`
                         typed in a prompt does the same. The backend's
                         `session.resume(id)` gives the flags (claude:
                         `--resume <id>`). Relay's own can be continued
@@ -381,9 +385,11 @@ ask.tools               What an agent answering a question may use to
 
 ask.permissions         The mode a conversation starts in: what else the
                         agent may do (|:RelayMode| switches it).
-                        `"read"` (default): nothing; anything else is
-                        refused, but in a turn |:RelayEdit| started,
-                        which is asked as in `"ask"`. `"ask"`:
+                        `"read"` (default): nothing; for anything else,
+                        relay asks whether to switch the conversation
+                        to `"ask"` and puts the call to you as there if
+                        so, refuses it if not; in a turn |:RelayEdit|
+                        started, it is asked as in `"ask"`. `"ask"`:
                         anything, put to you first -- an edit as a diff
                         in the review tab (`<CR>` lets the agent write it,
                         as you left the proposal for claude; `q`
@@ -425,8 +431,11 @@ ask.permissions         The mode a conversation starts in: what else the
                         not at all with `--allow-all`,
                         `--allow-all-tools`, `--allow-all-urls`,
                         `--allow-tool` or `--yolo` in its command. An
-                        edit or a fetch that runs though relay was not
-                        asked stops the turn, with an error saying so.
+                        edit that runs though relay was not asked (an
+                        approval copilot remembers) is already written:
+                        relay warns and puts the conversation in accept
+                        edits, the mode the agent is in fact in; a
+                        fetch run unasked is warned about.
                         copilot runs its reads, searches and the
                         commands it holds to be read-only (`ls`, `cat`,
                         `git status`) without asking, in any mode. A
@@ -504,6 +513,10 @@ answer.idle             Milliseconds a thread's agent is kept running
                         new one and resends the thread. Default 600000.
 answer.persist          Keep the conversations between sessions
                         (|relay-resume|). Default true.
+answer.titles           Ask the backend's CLI for a title of a few
+                        words once a conversation's first question is
+                        answered, which |:RelayResume| lists it by. An
+                        ACP agent names its own. Default true.
 answer.icons            Put before a prompt in the answers, by the action
                         that sent it. Default `{ ask = "?", edit = "✎" }`.
 review.uatis            Draw an edit with uatis (|relay-review|) when it

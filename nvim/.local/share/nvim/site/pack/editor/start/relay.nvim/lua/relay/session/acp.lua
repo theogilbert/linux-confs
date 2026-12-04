@@ -215,25 +215,46 @@ end
 -- reads, and commands it holds to be read-only, it runs unasked.
 local ASKED_FIRST = { edit = true, delete = true, move = true, fetch = true }
 
--- A call of that kind running though relay was never asked: the
--- agent is past relay's modes, so the turn is stopped and said why.
+-- Of those, the kinds that change files.
+local EDITING = { edit = true, delete = true, move = true }
+
+-- A call of that kind running though relay was never asked: the agent
+-- has the permission itself. Stopping it then would undo nothing, so
+-- the user is told, and an edit puts the conversation in accept edits,
+-- the mode the agent is in fact in.
 function Session:unasked(call, status)
-  local turn = self.turn
   if
-    not turn
-    or turn.bypassed
+    not self.turn
     or not ASKED_FIRST[call.kind]
     or (status ~= "in_progress" and status ~= "completed")
     or self.asked[call.id]
   then
     return
   end
-  turn.bypassed = ("%s ran %s without asking relay: its own permissions let it, so "):format(
-    self.name,
-    call.title or call.kind
-  ) .. "relay's modes cannot hold it; the turn was stopped"
-  require("common.notify").new("relay").error(turn.bypassed)
-  self:cancel()
+  local what = call.title or call.kind
+  local notify = require("common.notify").new("relay")
+  if EDITING[call.kind] then
+    if self.info.mode == "acceptEdits" then
+      return
+    end
+    notify.warn(
+      ("%s ran %s without asking relay: its own permissions let it change files, so this "):format(
+        self.name,
+        what
+      ) .. "conversation is now in accept edits mode"
+    )
+    local th = require("relay.history").holding(self)
+    if th then
+      th:set_mode("acceptEdits")
+    else
+      self:set_mode("acceptEdits")
+    end
+  elseif not self.warned_unasked then
+    self.warned_unasked = true
+    notify.warn(
+      ("%s ran %s without asking relay: its own permissions let it"):format(self.name, what)
+    )
+  end
 end
 
 function Session:tool_done(u)
@@ -275,14 +296,17 @@ function Session:permission(id, params)
         self.turn.refused = true
       end
     end
-    local want = allowed and { allow_once = true, allow_always = true }
-      or { reject_once = true, reject_always = true }
-    for _, option in ipairs(params.options or {}) do
-      if want[option.kind] then
-        return self:write({
-          id = id,
-          result = { outcome = { outcome = "selected", optionId = option.optionId } },
-        })
+    -- The `_once` kind wherever the agent offers it, in whatever order:
+    -- an "always" would stop it asking, past relay's mode and prompts.
+    local verb = allowed and "allow" or "reject"
+    for _, kind in ipairs({ verb .. "_once", verb .. "_always" }) do
+      for _, option in ipairs(params.options or {}) do
+        if option.kind == kind then
+          return self:write({
+            id = id,
+            result = { outcome = { outcome = "selected", optionId = option.optionId } },
+          })
+        end
       end
     end
     self:write({ id = id, result = { outcome = { outcome = "cancelled" } } })
@@ -298,6 +322,7 @@ function Session:permission(id, params)
       agent = self.name,
       mode = self.info.mode,
       edits = self.turn and self.turn.edits or nil,
+      session = self,
     },
     self.granted,
     function(ok, why)
@@ -475,9 +500,6 @@ function Session:prompt(text)
       return self:finish(err)
     end
     local stop = (result or {}).stopReason
-    if turn.bypassed then
-      return self:finish(turn.bypassed)
-    end
     if stop == "cancelled" or turn.cancelled then
       return self:finish("cancelled")
     end

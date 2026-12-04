@@ -35,6 +35,7 @@ function Session:can_use_tool(id, r)
       agent = "claude",
       mode = self.info.mode,
       edits = self.turn and self.turn.edits or nil,
+      session = self,
     },
     self.granted,
     function(ok, arg)

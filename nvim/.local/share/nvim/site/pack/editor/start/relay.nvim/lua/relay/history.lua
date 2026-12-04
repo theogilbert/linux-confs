@@ -35,6 +35,16 @@ function M.find(id)
   end
 end
 
+--- The thread of this session whose agent is `agent`; nil where none
+--- is.
+function M.holding(agent)
+  for i = #threads, 1, -1 do
+    if threads[i].agent == agent then
+      return threads[i]
+    end
+  end
+end
+
 --- What the saved conversations asked, oldest first, the icon an ask
 --- or an edit is shown with taken off: what `<Up>` in the prompt
 --- brings back first.

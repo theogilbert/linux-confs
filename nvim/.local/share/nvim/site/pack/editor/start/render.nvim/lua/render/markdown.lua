@@ -40,6 +40,11 @@
 --   fence(block)               a fence the caller reads as something
 --                              else -- a block to put in its place, or
 --                              nil
+--   emoji(words)               the words with `:name:` drawn as the
+--                              picture (`render.emoji.render`): run
+--                              over the words only, and never over a
+--                              code span, a formula or an address,
+--                              where `:tada:` is what was typed
 
 local M = {}
 
@@ -76,6 +81,21 @@ function M.slug(text)
   local s = vim.fn.tolower(vim.trim(text))
   s = s:gsub("[^%w%s_%-\128-\255]", "")
   return (s:gsub("%s", "-"))
+end
+
+--- The anchor of a heading drawn as `text`, where `taken` holds the
+--- anchors of the headings above it as keys: its slug, or for the
+--- second of a name `-1`, the third `-2`, as on a page. One function
+--- for the reader that goes to a heading and the table of contents
+--- that links to it, so the two cannot disagree.
+function M.anchor(taken, text)
+  local slug = M.slug(text)
+  local n, name = 0, slug
+  while taken[name] do
+    n = n + 1
+    name = ("%s-%d"):format(slug, n)
+  end
+  return name
 end
 
 -- The markers a comment is emphasised with, longest first: `***` is one
@@ -308,10 +328,32 @@ local function styled(runs, named)
   return table.concat(drawn), out
 end
 
---- The trailing punctuation of a URL, which is not part of it: what
---- ends a sentence a link is at the end of.
+--- A URL written on its own, without what is around it and not part
+--- of it: the punctuation that ends a sentence it is at the end of, the
+--- markers of the emphasis or the quotes it is inside, and anything
+--- from a `<` on. The characters are GitHub's (cmark-gfm's
+--- `autolink_delim`), so a URL here ends where it ends on the page.
+---
+--- A `)` at the end is the URL's own where it closes a `(` inside it --
+--- `wiki/Foo_(bar)` -- and the sentence's where it closes nothing in
+--- the URL, `(see https://x.test)`: GitHub's rule too, so a `)` is only
+--- ever taken off where there are more of them than of `(`.
 local function undotted(url)
-  return url:sub(1, #url - #(url:match("[%.,;:!%?%)%]]+$") or ""))
+  url = url:match("^[^<]*")
+  while url ~= "" do
+    local last = url:sub(-1)
+    if last == ")" then
+      local _, opened = url:gsub("%(", "")
+      local _, closed = url:gsub("%)", "")
+      if closed <= opened then
+        break
+      end
+    elseif not last:match("[%.,;:!%?%*_~'\"%]]") then
+      break
+    end
+    url = url:sub(1, -2)
+  end
+  return url
 end
 
 -- The character references the page would decode: `&#39;` and
@@ -357,6 +399,9 @@ function M.inline(text, opts)
   end
   opts = opts or {}
   local groups = vim.tbl_extend("force", M.GROUPS, opts.groups or {})
+  local words = opts.emoji or function(s)
+    return s
+  end
   local found = {}
 
   --- Claims bytes [from, to] of the line, unless something with a
@@ -404,7 +449,7 @@ function M.inline(text, opts)
     if spanned then
       return (M.inline(label, vim.tbl_extend("force", opts, { image = false }))), pictured
     end
-    return unescaped(label), false
+    return words(unescaped(label)), false
   end
 
   --- A formula, claimed: what is inside one is TeX and not markdown --
@@ -623,8 +668,8 @@ function M.inline(text, opts)
         local after = text:sub(to + 1, to + 1)
         local image = from > 1 and text:sub(from - 1, from - 1) == "!"
         if href and after ~= "(" and after ~= ":" then
-          local words, pictured = worded(from, label)
-          claim(image and from - 1 or from, to, words, groups.link, {
+          local said, pictured = worded(from, label)
+          claim(image and from - 1 or from, to, said, groups.link, {
             kind = where(href),
             text = label,
             href = href,
@@ -694,7 +739,7 @@ function M.inline(text, opts)
   local runs, cursor = {}, 1
   for _, mark in ipairs(found) do
     if mark.from > cursor then
-      table.insert(runs, { text:sub(cursor, mark.from - 1) })
+      table.insert(runs, { words(text:sub(cursor, mark.from - 1)) })
     end
     if mark.image and glyph then
       table.insert(runs, { glyph, nil, ref = mark.ref })
@@ -709,7 +754,7 @@ function M.inline(text, opts)
     cursor = mark.to + 1
   end
   if cursor <= #text then
-    table.insert(runs, { text:sub(cursor) })
+    table.insert(runs, { words(text:sub(cursor)) })
   end
   if #runs == 0 then
     runs = { { text } }
@@ -728,7 +773,7 @@ function M.inline(text, opts)
     end
     drawn, out = table.concat(parts), runs
   end
-  if #found == 0 and out == runs then
+  if #found == 0 and out == runs and drawn == text then
     return text, nil
   end
   return drawn, out
@@ -920,53 +965,9 @@ local function joined(blocks)
   return out
 end
 
---- The lines of a text, as the blocks it is written in.
----
---- One pass, and greedy: a fence swallows everything up to the next
---- one, a table swallows every row under its head. What is left is
---- prose, a line at a time.
----
---- Each block is `{ kind = ..., row = ... }` -- `row` the line of
---- `lines` it starts on, counted from `base + 1`, which is what lets a
---- reader put the cursor back where it was in the source -- and carries
---- what its kind needs:
----
----   prose       `text`
----   heading     `text`, `level`
----   citation    `blocks` -- what was quoted, read the same way
----   table       `rows` (the head first), `align`; indented under an
----               item, `depth` and `of` as for a line carrying one on
----   math        `lines`, the TeX between the `$$`s or in the fence
----   item        `text`, `depth` (0 at the top), `marker` -- "-" or
----               the number it is drawn with, "3." -- and `task`, nil
----               or whether it is ticked; or, for an indented line
----               that carries on the item above it, `text`, `depth`
----               and `of`, the item it carries on
----   code        `lines`, `fence`, `close`, `info` -- what follows the
----               backticks -- and `lang`, its first word
----   rule        a thematic break, `---`
----
---- A fence nobody closed is applied anyway, with `close` nil -- which
---- is what a page does with one, and what one looks like while it is
---- still being typed. `opts.fence` may read one as something else.
----
---- `>>>` on a line of its own opens a citation too, GitLab's own, and
---- the next `>>>` closes it: everything between is quoted, without a
---- `>` on any of it.
----
---- `opts.join` puts the lines of a paragraph back together (`joined`).
----
---- `[[_TOC_]]` (or `[TOC]`) on a line of its own is the text's own
---- headings, as the nested list a page draws them as, each a link to
---- its heading.
----
---- A citation is the lines that start with `>`, with the `>` taken off
---- and the rest read again by this same function: what somebody quoted
---- was markdown when they quoted it, so a heading in one is a heading
---- and `> > so` is a citation inside a citation.
-function M.blocks(lines, opts, base)
-  opts = opts or {}
-  base = base or 0
+--- `M.blocks`, without its table of contents filled in: what a
+--- citation is read with, being a part of the text and not all of it.
+local function parse(lines, opts, base)
   local out, i = {}, 1
   -- The lists open at this point, outermost first: the column each
   -- one's markers stand in, whether it is numbered, the number it is
@@ -1010,41 +1011,12 @@ function M.blocks(lines, opts, base)
         table.insert(inner, lines[j])
         j = j + 1
       end
-      add({ kind = "citation", blocks = M.blocks(inner, opts, base + i) })
+      add({ kind = "citation", blocks = parse(inner, opts, base + i) })
       i = j + 1
     elseif toc then
-      -- The headings outside fences, a level of nesting per level of
-      -- heading below the highest the text has.
-      local found, top, open = {}, 6, nil
-      for _, l in ipairs(lines) do
-        if open then
-          if closes_fence(l, open) then
-            open = nil
-          end
-        elseif fence_of(l) then
-          open = fence_of(l)
-        else
-          local hashes, title = l:match("^(#+)%s+(.*)$")
-          if hashes and #hashes <= 6 then
-            table.insert(found, { level = #hashes, text = title })
-            top = math.min(top, #hashes)
-          end
-        end
-      end
-      -- Each a link to its heading, slugged as the reader slugs them:
-      -- the second of a name is `-1`. A title with a `]` in it would
-      -- close the label early, and is left as words.
-      local seen = {}
-      for _, h in ipairs(found) do
-        local text = h.text:gsub("%s+#+%s*$", "")
-        local slug = M.slug(text)
-        local name = seen[slug] and ("%s-%d"):format(slug, seen[slug]) or slug
-        seen[slug] = (seen[slug] or 0) + 1
-        if not text:find("]", 1, true) then
-          text = ("[%s](#%s)"):format(text, name)
-        end
-        add({ kind = "item", depth = h.level - top, marker = "-", text = text })
-      end
+      -- Filled in once the whole text is read (`contents`): it lists
+      -- headings further down than itself.
+      add({ kind = "toc" })
       i = i + 1
     elseif display then
       -- `$$ x $$` on one line, or `$$` to the line that closes it.
@@ -1166,7 +1138,7 @@ function M.blocks(lines, opts, base)
         table.insert(inner, more)
         j = j + 1
       end
-      add({ kind = "citation", blocks = M.blocks(inner, opts, base + i - 1) })
+      add({ kind = "citation", blocks = parse(inner, opts, base + i - 1) })
       i = j
     elseif on(opts, "links") and line:match("^ ? ? ?%[[^%]^][^%]]*%]:%s*%S") then
       -- `[name]: https://…` says where a name goes and is not itself
@@ -1201,6 +1173,113 @@ function M.blocks(lines, opts, base)
   if opts.join then
     out = joined(out)
   end
+  return out
+end
+
+--- `[[_TOC_]]` put in its place: the text's headings, as the nested
+--- list a page draws them as, a level of nesting per level of heading
+--- below the highest the text has, and each a link to its heading.
+---
+--- Read from the blocks rather than the lines, so that what is listed
+--- is exactly what the reader draws as a heading -- one underlined with
+--- `===`, one in a citation, and none in a fence -- and so the second of
+--- a name is `-1` here when it is `-1` there. A title with a `]` in it
+--- would close the label early, and is left as words.
+local function contents(out, opts)
+  local found, top, holes = {}, 6, false
+  local function walk(list)
+    for _, b in ipairs(list) do
+      if b.kind == "heading" then
+        table.insert(found, b)
+        top = math.min(top, b.level)
+      elseif b.kind == "citation" then
+        walk(b.blocks)
+      elseif b.kind == "toc" then
+        holes = true
+      end
+    end
+  end
+  walk(out)
+  if not holes then
+    return
+  end
+  -- Named as the reader names them: from the words as they are drawn
+  -- -- `&amp;` as `&`, `:tada:` as the picture -- which is what the
+  -- reader has to go by.
+  local items, taken = {}, {}
+  for _, h in ipairs(found) do
+    local name = M.anchor(taken, (M.inline(h.text, opts)))
+    taken[name] = true
+    local text = h.text
+    if not text:find("]", 1, true) then
+      text = ("[%s](#%s)"):format(text, name)
+    end
+    table.insert(items, { kind = "item", depth = h.level - top, marker = "-", text = text })
+  end
+  local function fill(list)
+    for k = #list, 1, -1 do
+      local b = list[k]
+      if b.kind == "toc" then
+        table.remove(list, k)
+        for n = #items, 1, -1 do
+          table.insert(list, k, vim.tbl_extend("force", items[n], { row = b.row }))
+        end
+      elseif b.kind == "citation" then
+        fill(b.blocks)
+      end
+    end
+  end
+  fill(out)
+end
+
+--- The lines of a text, as the blocks it is written in.
+---
+--- One pass, and greedy: a fence swallows everything up to the next
+--- one, a table swallows every row under its head. What is left is
+--- prose, a line at a time.
+---
+--- Each block is `{ kind = ..., row = ... }` -- `row` the line of
+--- `lines` it starts on, counted from `base + 1`, which is what lets a
+--- reader put the cursor back where it was in the source -- and carries
+--- what its kind needs:
+---
+---   prose       `text`
+---   heading     `text`, `level`
+---   citation    `blocks` -- what was quoted, read the same way
+---   table       `rows` (the head first), `align`; indented under an
+---               item, `depth` and `of` as for a line carrying one on
+---   math        `lines`, the TeX between the `$$`s or in the fence
+---   item        `text`, `depth` (0 at the top), `marker` -- "-" or
+---               the number it is drawn with, "3." -- and `task`, nil
+---               or whether it is ticked; or, for an indented line
+---               that carries on the item above it, `text`, `depth`
+---               and `of`, the item it carries on
+---   code        `lines`, `fence`, `close`, `info` -- what follows the
+---               backticks -- and `lang`, its first word
+---   rule        a thematic break, `---`
+---
+--- A fence nobody closed is applied anyway, with `close` nil -- which
+--- is what a page does with one, and what one looks like while it is
+--- still being typed. `opts.fence` may read one as something else.
+---
+--- `>>>` on a line of its own opens a citation too, GitLab's own, and
+--- the next `>>>` closes it: everything between is quoted, without a
+--- `>` on any of it.
+---
+--- `opts.join` puts the lines of a paragraph back together (`joined`).
+---
+--- `[[_TOC_]]` (or `[TOC]`) on a line of its own is the text's own
+--- headings, as the nested list a page draws them as, each a link to
+--- its heading.
+---
+--- A citation is the lines that start with `>`, with the `>` taken off
+--- and the rest read again by this same function: what somebody quoted
+--- was markdown when they quoted it, so a heading in one is a heading
+--- and `> > so` is a citation inside a citation.
+function M.blocks(lines, opts, base)
+  opts = opts or {}
+  local out = parse(lines, opts, base or 0)
+  contents(out, opts)
   return out
 end
 

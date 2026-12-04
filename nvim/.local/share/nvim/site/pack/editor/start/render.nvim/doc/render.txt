@@ -264,7 +264,8 @@ markdown inside a window of its own wants exactly them.
 `inline(line, opts)`, pure: strings in, tables out. Hooks for what it has
 never heard of -- `link`/`url` for a link the caller knows better than "a
 page", `claims` for references like `#12` or `@name`, `fence` for a fence
-that is something else -- and `groups` for the highlights it names.
+that is something else, `emoji` for `:tada:` drawn in the words but never
+in code or an address -- and `groups` for the highlights it names.
 
 `render.draw`, what it looks like. `blocks(blocks, opts)` to lines of
 `{ text, hl }` chunks, the shape virtual text takes as it is, and

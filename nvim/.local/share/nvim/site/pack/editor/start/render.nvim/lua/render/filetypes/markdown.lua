@@ -22,10 +22,8 @@ function M.render(lines, opts)
     citations = c.citations,
     lists = c.lists,
     image = c.image,
+    emoji = c.emoji and require("render.emoji").render or nil,
   }
-  local emoji = c.emoji and require("render.emoji").render or function(text)
-    return text
-  end
   -- A file's paragraphs are wrapped by hand, and read here at the
   -- window's width.
   read.join = opts.join ~= false
@@ -40,7 +38,7 @@ function M.render(lines, opts)
     glyphs = { bullets = c.bullets, tasks = c.tasks, citation = c.citation },
     headings = c.headings and c.heading or nil,
     inline = function(text)
-      return markdown.inline(emoji(text), read)
+      return markdown.inline(text, read)
     end,
     paint = c.syntax and function(code, word)
       return syntax.paint(code, syntax.of_fence(word))

@@ -13,6 +13,7 @@
 
 local config = require("render.config")
 local draw = require("render.draw")
+local markdown = require("render.markdown")
 
 local M = {}
 
@@ -99,14 +100,7 @@ local function paint(src, width)
   for i, line in ipairs(rendered) do
     rows[i] = line.row or (rows[i - 1] or 1)
     if line.heading then
-      local slug = M.slug(line.heading)
-      -- The second heading of the same name is `-1`, as on a page.
-      local n, name = 0, slug
-      while headings[name] do
-        n = n + 1
-        name = ("%s-%d"):format(slug, n)
-      end
-      headings[name] = i
+      headings[markdown.anchor(headings, line.heading)] = i
     end
   end
   view.rows, view.refs, view.headings = rows, refs, headings
@@ -330,7 +324,7 @@ local function bind(src)
 end
 
 --- The anchor a heading is gone to by (`render.markdown.slug`).
-M.slug = require("render.markdown").slug
+M.slug = markdown.slug
 
 --- The reader of `src`, made where there is none.
 local function ensure(src)
@@ -622,6 +616,8 @@ function M.go(link, ctx)
     return
   end
   local path, anchor = link.href:match("^([^#]*)#?(.*)$")
+  -- Written for a page, which is a URL: `my%20notes.md`, `#caf%C3%A9`.
+  anchor = vim.uri_decode(anchor)
   if path == "" then
     if anchor ~= "" and not to_heading(ctx.win, anchor) then
       vim.notify(("render: no heading #%s here"):format(anchor), vim.log.levels.WARN)
@@ -631,9 +627,19 @@ function M.go(link, ctx)
   -- Beside the file being read, which is what a relative link in it
   -- was written against.
   local here = vim.fs.dirname(vim.api.nvim_buf_get_name(ctx.source))
-  local file = path:sub(1, 1) == "/" and path or vim.fs.joinpath(here, path)
-  file = vim.fs.normalize(file)
-  if vim.fn.filereadable(file) == 0 and vim.fn.isdirectory(file) == 0 then
+  local function there(p)
+    return vim.fs.normalize(p:sub(1, 1) == "/" and p or vim.fs.joinpath(here, p))
+  end
+  local function exists(f)
+    return vim.fn.filereadable(f) == 1 or vim.fn.isdirectory(f) == 1
+  end
+  -- Decoded, as the page would; as typed where only that names a file,
+  -- one whose name has a `%` in it.
+  local file = there(vim.uri_decode(path))
+  if not exists(file) then
+    file = there(path)
+  end
+  if not exists(file) then
     vim.notify(("render: no such file: %s"):format(path), vim.log.levels.WARN)
     return
   end

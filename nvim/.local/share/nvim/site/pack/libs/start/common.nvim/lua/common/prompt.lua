@@ -49,6 +49,7 @@ local function shut()
   -- Out of insert mode, unconditionally: `startinsert` is granted on the
   -- way back round the loop, so a prompt opened and answered in one
   -- tick is still about to be in insert mode out there.
+  local inserting = vim.api.nvim_get_mode().mode:find("^[iR]") ~= nil
   vim.cmd("stopinsert")
   if held ~= nil then
     vim.o.completeopt = held
@@ -69,6 +70,19 @@ local function shut()
   if back then
     back()
     back = nil
+  end
+  -- `stopinsert` only takes effect once the key is done, in the window
+  -- the cursor is back in by then, and leaving insert mode moves that
+  -- window's cursor one column left. Put it back before the answer,
+  -- scheduled after this, reads it (`vim.lsp.buf.rename` does).
+  if inserting then
+    local win = vim.api.nvim_get_current_win()
+    local pos = vim.api.nvim_win_get_cursor(win)
+    vim.schedule(function()
+      if vim.api.nvim_win_is_valid(win) then
+        pcall(vim.api.nvim_win_set_cursor, win, pos)
+      end
+    end)
   end
 end
 

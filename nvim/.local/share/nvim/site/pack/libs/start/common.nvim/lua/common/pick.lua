@@ -58,19 +58,34 @@ local function fzf_select(fzf, items, rows, opts, cb)
       end
     end
   end
+  local fzf_opts = { ["--ansi"] = true, ["--delimiter"] = "\t", ["--with-nth"] = "2.." }
+  -- Near the top, and only as large as the entries need; with a
+  -- preview, larger, the preview under the entries.
+  local winopts = {
+    height = math.min(#entries + CHROME_LINES, math.floor(vim.o.lines * 0.4)),
+    width = math.min(
+      math.max(widest, #prompt + 20) + CHROME_COLUMNS,
+      math.floor(vim.o.columns * 0.9)
+    ),
+    row = 0.1,
+  }
+  local preview
+  if opts.preview then
+    preview = function(selected)
+      local item, idx = chosen(selected)
+      local text = item and opts.preview(item, idx) or ""
+      return type(text) == "table" and table.concat(text, "\n") or text
+    end
+    fzf_opts["--preview-window"] = "down,60%,wrap"
+    winopts.height = math.floor(vim.o.lines * 0.8)
+    winopts.width = math.floor(vim.o.columns * 0.8)
+  end
   fzf.fzf_exec(entries, {
     prompt = prompt .. "> ",
     previewer = false,
-    -- Near the top, and only as large as the entries need.
-    winopts = vim.tbl_extend("force", {
-      height = math.min(#entries + CHROME_LINES, math.floor(vim.o.lines * 0.4)),
-      width = math.min(
-        math.max(widest, #prompt + 20) + CHROME_COLUMNS,
-        math.floor(vim.o.columns * 0.9)
-      ),
-      row = 0.1,
-    }, opts.winopts or {}),
-    fzf_opts = { ["--ansi"] = true, ["--delimiter"] = "\t", ["--with-nth"] = "2.." },
+    preview = preview,
+    winopts = vim.tbl_extend("force", winopts, opts.winopts or {}),
+    fzf_opts = fzf_opts,
     actions = actions,
   })
 end
@@ -84,6 +99,8 @@ end
 --- `opts.kind`    -- for `vim.ui.select`
 --- `opts.fzf`     -- false to go to `vim.ui.select` even with fzf-lua
 --- `opts.actions` -- `{ ["ctrl-x"] = f(item, index) }`, more fzf keys
+--- `opts.preview` -- `f(item, index)` -> text or lines, shown under the
+---                   rows for the one under the cursor; fzf-lua only
 --- `opts.winopts` -- over the fzf window's own
 function M.select(items, opts, cb)
   opts = opts or {}

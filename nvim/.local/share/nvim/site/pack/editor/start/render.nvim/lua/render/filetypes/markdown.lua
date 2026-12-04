@@ -9,6 +9,8 @@ local M = {}
 --- `lines` as lines of chunks (`render.draw.blocks`). `opts.width` is
 --- the most a line of prose may reach; `opts.tables`, where given, the
 --- most a table may, its cells wrapped to fit (`render.draw`).
+--- `opts.join = false` keeps each line of a paragraph its own, for text
+--- whose line breaks were meant rather than an editor's wrapping.
 function M.render(lines, opts)
   local c = config.markdown
   local read = {
@@ -26,7 +28,7 @@ function M.render(lines, opts)
   end
   -- A file's paragraphs are wrapped by hand, and read here at the
   -- window's width.
-  read.join = true
+  read.join = opts.join ~= false
   read.definitions = markdown.definitions(lines)
   local syntax = require("render.syntax")
   return draw.blocks(markdown.blocks(lines, read), {

@@ -839,16 +839,42 @@ local function broken(line, next_line)
   return line:sub(1, #line - 1), true
 end
 
+--- The fence `line` opens, `{ char, len, info }`, or nil. A run of
+--- three or more backticks or tildes; a backtick fence's words may not
+--- hold a backtick, which makes the line inline code instead.
+local function fence_of(line)
+  local run, info = line:match("^%s*(```+)(.*)$")
+  if not run then
+    run, info = line:match("^%s*(~~~+)(.*)$")
+  end
+  if not run or (run:sub(1, 1) == "`" and info:find("`", 1, true)) then
+    return nil
+  end
+  return { char = run:sub(1, 1), len = #run, info = info }
+end
+
+--- Whether `line` closes `fence`: a run of its character at least as
+--- long, nothing after it. Shorter, it is a line of the code -- which
+--- is how an answer shows a fence inside a fence.
+local function closes_fence(line, fence)
+  local run = line:match("^%s*(" .. fence.char .. "+)%s*$")
+  return run ~= nil and #run >= fence.len
+end
+
 --- The link definitions of a text -- `[name]: https://…` on a line of
 --- its own -- by name, which is case-blind in markdown. Outside fences:
 --- inside one it is code. Handed to `M.inline` as `opts.definitions`,
 --- which is what reads `[words][name]`, `[name][]` and `[name]`.
 function M.definitions(lines)
-  local out, inside = {}, false
+  local out, open = {}, nil
   for _, l in ipairs(lines) do
-    if l:match("^%s*```") or l:match("^%s*~~~") then
-      inside = not inside
-    elseif not inside then
+    if open then
+      if closes_fence(l, open) then
+        open = nil
+      end
+    elseif fence_of(l) then
+      open = fence_of(l)
+    else
       local name, href = l:match("^ ? ? ?%[([^%]]+)%]:%s*<?([^%s>]+)>?")
       if name and not name:match("^%^") then
         out[vim.fn.tolower(name)] = href
@@ -963,7 +989,8 @@ function M.blocks(lines, opts, base)
     local display = on(opts, "math") and line:match("^%s*%$%$(.*)$")
     local fenced_quote = on(opts, "citations") and line:match("^%s*>>>%s*$")
     local toc = line:match("^%s*%[%[_TOC_%]%]%s*$") or line:match("^%s*%[TOC%]%s*$")
-    local fence = line:match("^%s*```(.*)$") or line:match("^%s*~~~(.*)$")
+    local opened = fence_of(line)
+    local fence = opened and opened.info
     local cited = on(opts, "citations") and line:match("^%s*>%s?(.*)$")
     local heading, said = line:match("^(#+)%s+(.*)$")
     if not heading then
@@ -988,11 +1015,15 @@ function M.blocks(lines, opts, base)
     elseif toc then
       -- The headings outside fences, a level of nesting per level of
       -- heading below the highest the text has.
-      local found, top, inside = {}, 6, false
+      local found, top, open = {}, 6, nil
       for _, l in ipairs(lines) do
-        if l:match("^%s*```") or l:match("^%s*~~~") then
-          inside = not inside
-        elseif not inside then
+        if open then
+          if closes_fence(l, open) then
+            open = nil
+          end
+        elseif fence_of(l) then
+          open = fence_of(l)
+        else
           local hashes, title = l:match("^(#+)%s+(.*)$")
           if hashes and #hashes <= 6 then
             table.insert(found, { level = #hashes, text = title })
@@ -1098,10 +1129,9 @@ function M.blocks(lines, opts, base)
       add({ kind = "item", depth = top.last.depth, of = top.last, text = text, hard = hard })
       i = i + 1
     elseif fence then
-      local closer = line:match("^%s*(```)") or "~~~"
       local body, close, j = {}, nil, i + 1
       while j <= #lines do
-        if vim.startswith(vim.trim(lines[j]), closer) then
+        if closes_fence(lines[j], opened) then
           close = lines[j]
           break
         end

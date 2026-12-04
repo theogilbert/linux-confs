@@ -751,7 +751,7 @@ function M.open(iid, cb)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].modifiable = false
-  pcall(vim.api.nvim_buf_set_name, buf, ("nemeton://issue/%d"):format(iid))
+  pcall(vim.api.nvim_buf_set_name, buf, ("nemeton://issue/#%d"):format(iid))
   vim.api.nvim_win_set_buf(0, buf)
   if placeholder ~= buf and vim.api.nvim_buf_is_valid(placeholder) then
     pcall(vim.api.nvim_buf_delete, placeholder, { force = true })
@@ -818,7 +818,7 @@ function M.open(iid, cb)
       pcall(
         vim.api.nvim_buf_set_name,
         buf,
-        ("nemeton://issue/%s/%d"):format(project.path_with_namespace or "", iid)
+        ("nemeton://issue/%s/#%d"):format(project.path_with_namespace or "", iid)
       )
     end
   end)

@@ -72,7 +72,11 @@ end
 
 -- What a question relay sent was, out of the prompt around it.
 local function question_of(text)
-  local asked = text:match("\nQuestion: ([^\n]+)")
+  -- The last `Question:` before the closing lines, and all of it: the
+  -- code sent above it may hold a line of its own starting so, and a
+  -- question may be several lines.
+  local asked = text:match(".*\nQuestion: (.-)\n\n[^\n]*\n\nAnswer in markdown, briefly")
+    or text:match("\nQuestion: ([^\n]+)")
   if asked then
     return asked
   end
@@ -102,13 +106,19 @@ function M.list()
   for _, file in ipairs(vim.fn.glob(M.dir() .. "/*.jsonl", false, true)) do
     local stat = vim.uv.fs_stat(file)
     local first
-    for line in io.lines(file) do
+    -- Closed by hand: left at the first question, the file of an
+    -- `io.lines` loop stays open until it is collected.
+    local f = io.open(file, "r")
+    for line in f and f:lines() or function() end do
       local e = decode(line)
       local text = e and typed(e)
       if text then
         first = question_of(text)
         break
       end
+    end
+    if f then
+      f:close()
     end
     if first then
       table.insert(out, {

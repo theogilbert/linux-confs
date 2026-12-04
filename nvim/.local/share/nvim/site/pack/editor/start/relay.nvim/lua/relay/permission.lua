@@ -268,6 +268,40 @@ local function done(item)
 end
 
 -- An edit, in the review tab: accepting allows it, `q` refuses it.
+-- Refused by the user: typing in the prompt over the answers next, to
+-- say what to do instead.
+local function said_no()
+  vim.schedule(function()
+    require("relay").after_refusal()
+  end)
+end
+
+-- Where the user was typing, if they were, when a question took the
+-- cursor: the returned function puts them back there, typing, once it
+-- is answered.
+-- How long a question that comes up while the user types ignores its
+-- keys, in milliseconds.
+M.GUARD = 500
+local GUARD = M.GUARD
+
+local function typing_at()
+  if vim.fn.mode() ~= "i" then
+    return function() end
+  end
+  local win = vim.api.nvim_get_current_win()
+  local pos = vim.api.nvim_win_get_cursor(win)
+  local at_end = pos[2] >= #vim.api.nvim_get_current_line()
+  return function()
+    vim.schedule(function()
+      if vim.api.nvim_get_current_win() ~= win or vim.fn.mode() == "i" then
+        return
+      end
+      pcall(vim.api.nvim_win_set_cursor, win, pos)
+      vim.cmd(at_end and "startinsert!" or "startinsert")
+    end)
+  end
+end
+
 local function review(req, c, item, answer)
   local buf = vim.fn.bufadd(c.path)
   vim.fn.bufload(buf)
@@ -298,6 +332,7 @@ local function review(req, c, item, answer)
     end,
     on_reject = function()
       answer(false, "The user refused this edit.")
+      said_no()
     end,
   })
   item.dismiss = function()
@@ -379,6 +414,8 @@ local function confirm(req, granted, item, answer)
     or "May it run this?"
   local key, what = grant(req)
   local c = require("common.confirm")
+  local typing = vim.fn.mode() == "i"
+  local back = typing_at()
   c.ask(question, function(choice)
     if choice == 3 then
       granted[key] = true
@@ -387,12 +424,19 @@ local function confirm(req, granted, item, answer)
       answer(true)
     else
       answer(false, "The user refused this.")
+      if choice == 1 then
+        return said_no()
+      end
     end
+    back()
   end, {
     title = (" %s wants to run "):format(req.agent or "the agent"),
     detail = { detail },
     wrap = true,
     choices = { "&Deny", "Allow &once", ("&Always allow %s here"):format(what) },
+    -- Up while the user types: the next letters are words, not "a"
+    -- for always.
+    guard = typing and GUARD or nil,
   })
   item.dismiss = function()
     if c.win then
@@ -415,8 +459,13 @@ function M.decide(req, granted, reply)
     return function() end
   end
   local c = change(req)
-  -- An edit asked with `:RelayEdit` is reviewed whatever the mode.
-  if (req.mode or M.mode()) == "read" and not (req.edits and c) then
+  -- A turn `:RelayEdit` asked for is not read-only: the edit reviewed,
+  -- anything else asked.
+  local mode = req.mode or M.mode()
+  if mode == "read" and req.edits then
+    mode = "ask"
+  end
+  if mode == "read" then
     reply(false, "The user's editor is in read-only mode: only reading and searching are allowed.")
     return function() end
   end
@@ -436,7 +485,7 @@ function M.decide(req, granted, reply)
     reply(ok, arg)
     done(item)
   end
-  local accept = c and (req.mode or M.mode()) == "acceptEdits"
+  local accept = c and mode == "acceptEdits"
   local function go()
     if accept then
       answer(true)

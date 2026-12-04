@@ -387,6 +387,7 @@ function Thread:ask(question, section, attach, display, opts)
     on_plan = section.plan,
     on_warning = section.warn,
     on_tool = section.tool,
+    on_held = section.held,
     on_tool_done = function(id, result)
       section.tool_done(id, result)
       -- A file it may have written is read again where it is open:
@@ -426,6 +427,21 @@ function Thread:ask(question, section, attach, display, opts)
   })
   self.last = section
   return true
+end
+
+-- The last message queued, taken back to be typed again: out of the
+-- queue and the answers. Its text, or nil where there is none, or it
+-- is not a message as typed (an edit, code sent along) and stays.
+function Thread:unqueue()
+  local q = self.queued and self.queued[#self.queued]
+  if not q or (q[3] and q[3] ~= "") or (q[5] and q[5].edits) then
+    return nil
+  end
+  table.remove(self.queued)
+  q[2].remove()
+  local before = self.queued[#self.queued]
+  self.last = before and before[2] or self.sections[#self.sections]
+  return q[1]
 end
 
 -- The next message typed while it was answering, now sent.

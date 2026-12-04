@@ -5,6 +5,7 @@
 :RelayChat	relay.txt	/*:RelayChat*
 :RelayEdit	relay.txt	/*:RelayEdit*
 :RelayMode	relay.txt	/*:RelayMode*
+:RelayPrompt	relay.txt	/*:RelayPrompt*
 :RelayReject	relay.txt	/*:RelayReject*
 :RelayResume	relay.txt	/*:RelayResume*
 :RelaySend	relay.txt	/*:RelaySend*

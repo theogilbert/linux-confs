@@ -124,7 +124,8 @@ return {
     },
   },
 
-  -- Milliseconds before a request is given up on.
+  -- Milliseconds before a request is given up on; an agent's turn,
+  -- once it has said nothing for that long.
   timeout = 120000,
 
   context = {
@@ -221,7 +222,11 @@ return {
     chat = "<leader>rc",
     -- Normal mode: show or close the answers split.
     answers = "<leader>rp",
-    -- In the answers: the conversation's next mode.
+    -- Normal mode: back into the prompt over the answers, typing; a
+    -- new one, as `chat`, where none is open.
+    prompt = "<leader>ri",
+    -- In the answers, and the prompt over them: the conversation's
+    -- next mode.
     mode = "<S-Tab>",
     -- In the review of an edit: apply it, or drop it. One key each:
     -- `<CR>` moves nothing worth keeping in the proposal.

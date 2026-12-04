@@ -138,6 +138,12 @@ Neovim exits; a reply after that resends the thread to a new one.
 :RelayAnswers           Shows the answers split, or closes the one in
                         this tab. Key: `<leader>rp`.
 
+                                                                *:RelayPrompt*
+:RelayPrompt            Goes back into the prompt over the answers, in
+                        insert mode, what was typed kept; where none is
+                        open, opens one as |:RelayChat| does. Key:
+                        `<leader>ri`.
+
                                                                   *relay-mcp*
 The MCP servers the CLI is configured with are the agent's in relay
 too: claude's (`claude mcp add`, a project's `.mcp.json`, settings) and
@@ -218,8 +224,12 @@ session, and it is taken out of the answers, leaving a
                         and the first message is typed there, whatever
                         `prompt.style`. It is not closed when idle, and
                         is replied to like any thread (|relay-reply|).
-                        A slash command (`/clear`) goes to the
-                        conversation already going, where there is one.
+                        While the latest conversation in the answers is
+                        a chat, it goes on in that one; one from before
+                        nvim restarted after asking whether to resume
+                        it. `/clear` starts afresh. A slash command
+                        goes to the conversation already going, where
+                        there is one.
                         Needs a backend with a `session`. Key:
                         `<leader>rc`.
 
@@ -332,8 +342,10 @@ backends.{name}         A backend:
                         every other tool. The copilot preset is tested
                         against a stand-in, not copilot itself.
 
-timeout                 Milliseconds before a request is given up on.
-                        Default 120000.
+timeout                 Milliseconds before a request is given up on;
+                        for an agent with a session, once it has said
+                        nothing for that long, however long it has been
+                        working. Default 120000.
 
 context.max_file_lines  A file up to this long is sent whole. Default 500.
 context.scope           Otherwise, the function, method or class around
@@ -355,7 +367,10 @@ ask.tools               What an agent answering a question may use to
                         answer, after a circle: empty while it runs
                         (`RelayToolRunning`), green once it succeeded
                         (`RelayToolDone`), red where it failed, was
-                        refused or cut short (`RelayToolFailed`). The
+                        refused or cut short (`RelayToolFailed`), why
+                        said on the call's own line (`RelayError`), the
+                        call kept apart from a run of others, in sight
+                        however folded. The
                         call is `RelayToolCall`, what it gave
                         `RelayToolResult`; a command is coloured as
                         shell by treesitter where there is a bash
@@ -367,7 +382,8 @@ ask.tools               What an agent answering a question may use to
 ask.permissions         The mode a conversation starts in: what else the
                         agent may do (|:RelayMode| switches it).
                         `"read"` (default): nothing; anything else is
-                        refused. `"ask"`:
+                        refused, but in a turn |:RelayEdit| started,
+                        which is asked as in `"ask"`. `"ask"`:
                         anything, put to you first -- an edit as a diff
                         in the review tab (`<CR>` lets the agent write it,
                         as you left the proposal for claude; `q`
@@ -378,7 +394,13 @@ ask.permissions         The mode a conversation starts in: what else the
                         others,
                         with `;`, `&&`, `|`, `$(` or a redirection, only
                         as itself), the command shown whole and in its
-                        colours, wrapped rather than cut. Before an edit to a file with
+                        colours, wrapped rather than cut. Refusing an
+                        edit or a tool leaves you typing in the prompt
+                        over the answers, to say what to do instead;
+                        allowing one, typing where you were. A question
+                        up while you type ignores its keys for half a
+                        second: the next letters typed are not answers.
+                        Before an edit to a file with
                         unsaved changes, |vim.ui.select| asks whether to
                         refuse it, save them and have the agent read
                         the file again and redo its edit on them, or
@@ -410,9 +432,11 @@ ask.permissions         The mode a conversation starts in: what else the
                         `git status`) without asking, in any mode. A
                         refused tool's line shows relay's reason (read-
                         only mode, say) in place of copilot's "Operation
-                        cancelled by user", and the reason goes to the
-                        agent with the next message, ACP having no room
-                        for it. With
+                        cancelled by user". copilot ends its turn
+                        there, so relay sends it the reason (ACP has no
+                        room for one) once an answer, asking it to say
+                        what it could not do and go on without it: one
+                        more request, billed as any other. With
                         `$RELAY_ACP_LOG` set to a file, every message
                         to and from an ACP agent is appended to it.
                         Questions come one at a time, and stopping the
@@ -436,12 +460,20 @@ prompt.style            How an instruction, a question or a reply is
                         offers the agent's commands. The prompt stays
                         open once sent, emptied and typed in again, and
                         what is sent next goes on in that conversation.
-                        `<Esc>` leaves it for the window it came from,
-                        as going to another window does, what was typed
-                        kept: `i` (or any key that starts typing) in
-                        the answers goes back to it, `q` there closes
-                        the pane. `<C-c>` or `:q` in it drops it, and a
-                        question asked meanwhile takes over its text.
+                        `<Esc>` leaves it for the answers, what was
+                        typed kept, as going to another window does:
+                        `i` (or any key that starts typing) there goes
+                        back to it, `q` closes the pane. `<C-c>` in it
+                        stops the answer being written, what was typed
+                        kept; with none, `<C-c>` or `:q` drops it, and
+                        a question asked meanwhile takes over its text. `<Up>` on its
+                        first line takes back the last message queued
+                        for the conversation, to change or drop (not a
+                        queued edit, nor one with code sent along);
+                        with none queued, it goes back through the
+                        messages sent before, the saved conversations'
+                        too, and `<Down>` on the last line forward to
+                        what was being typed.
 prompt.paste            A long paste into the prompt shown collapsed,
                         `[Pasted text #1 +42 lines]`, past `lines`
                         lines or `bytes` bytes: the text is sent, the
@@ -483,6 +515,8 @@ keys.edit, keys.ask, keys.send, keys.chat
                         `<leader>rc`.
 keys.answers            Global key, normal mode: |:RelayAnswers|.
                         Default `<leader>rp`.
+keys.prompt             Global key, normal mode: |:RelayPrompt|.
+                        Default `<leader>ri`.
 keys.accept, keys.reject
                         In the review. Defaults `<CR>` and `q`.
 keys.copy               In the answers buffer: copy the code block under
@@ -495,8 +529,10 @@ keys.copy               In the answers buffer: copy the code block under
 keys.reply              In the answers buffer: reply to the answer under
                         the cursor, in its thread (|relay-reply|).
                         Default `r`.
-keys.mode               In the answers buffer: the conversation's next
-                        mode (|:RelayMode|). Default `<S-Tab>`.
+keys.mode               In the answers buffer, and in the prompt over it
+                        (with the menu up, its previous item): the
+                        conversation's next mode (|:RelayMode|).
+                        Default `<S-Tab>`.
 keys.hide, keys.close   In the answers buffer: close the window, the
                         conversations kept; end them all and forget
                         them, after asking through `vim.ui.select`.
@@ -509,5 +545,9 @@ keys.submit, keys.newline
                         `{ "<S-CR>", "<C-j>" }`; `<CR>` in normal mode
                         always sends. For Enter as a new line:
                         `submit = "<C-s>", newline = "<CR>"`.
+                        As in a shell, `<M-BS>` in the prompt deletes
+                        the word before the cursor, and `<C-a>` and
+                        `<C-e>` go to the start and end of the line; a
+                        submit or newline key named the same wins.
 
  vim:tw=78:ts=8:ft=help:norl:

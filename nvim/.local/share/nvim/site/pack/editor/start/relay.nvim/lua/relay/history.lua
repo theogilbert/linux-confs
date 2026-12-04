@@ -35,6 +35,35 @@ function M.find(id)
   end
 end
 
+--- What the saved conversations asked, oldest first, the icon an ask
+--- or an edit is shown with taken off: what `<Up>` in the prompt
+--- brings back first.
+function M.asked()
+  local icons = {}
+  for _, icon in pairs(config.answer.icons or {}) do
+    if icon ~= "" then
+      table.insert(icons, icon .. " ")
+    end
+  end
+  local out = {}
+  local data = config.answer.persist and require("common.store").read(path(), { luanil = true })
+    or {}
+  for _, t in ipairs(type(data.threads) == "table" and data.threads or {}) do
+    for _, e in ipairs(type(t.entries) == "table" and t.entries or {}) do
+      local q = type(e.question) == "string" and e.question or ""
+      for _, icon in ipairs(icons) do
+        if q:sub(1, #icon) == icon then
+          q = q:sub(#icon + 1)
+        end
+      end
+      if vim.trim(q) ~= "" and out[#out] ~= q then
+        table.insert(out, q)
+      end
+    end
+  end
+  return out
+end
+
 --- Writes every thread with something said in it.
 function M.save()
   if not config.answer.persist then

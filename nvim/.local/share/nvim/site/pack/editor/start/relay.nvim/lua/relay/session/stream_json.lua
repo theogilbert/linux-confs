@@ -243,12 +243,13 @@ function Session:send(text, cbs)
     on_thinking = cbs.on_thinking,
     on_tool = cbs.on_tool,
     on_tool_done = cbs.on_tool_done,
+    on_held = cbs.on_held,
     on_plan = cbs.on_plan,
     on_done = cbs.on_done,
     edits = cbs.edits,
   }
-  -- A turn that runs past `timeout` is stopped like a cancelled one,
-  -- and says why.
+  -- A turn the agent goes quiet in for `timeout` is stopped like a
+  -- cancelled one, and says why.
   local timer = vim.uv.new_timer()
   self.turn.timer = timer
   local turn = self.turn
@@ -256,7 +257,7 @@ function Session:send(text, cbs)
     if self.turn == turn then
       self:cancel()
       turn.cancelled = false
-      self:finish("timed out after " .. config.timeout .. "ms")
+      self:finish(("nothing from the agent for %ds: stopped"):format(config.timeout / 1000))
     end
   end)
   timer:start(config.timeout, 0, turn.expire)
@@ -349,6 +350,7 @@ function M.start(cmd, opts)
       pending = pending:sub(nl + 1)
       local ok, ev = pcall(vim.json.decode, line)
       if ok and type(ev) == "table" then
+        require("relay.session").heard(self.turn)
         self:event(ev)
       end
     end

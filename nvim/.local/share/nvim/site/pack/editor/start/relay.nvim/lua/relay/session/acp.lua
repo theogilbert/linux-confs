@@ -171,9 +171,12 @@ function Session:update(u)
     -- copilot's word for a tool relay refused, which the tool's line
     -- already says with relay's reason.
     if turn.refused and vim.trim(text):match("^Info: Operation cancelled by user%.?$") then
+      -- Its turn ends there, the user told nothing.
+      turn.halted = true
       return
     end
     if text ~= "" then
+      turn.halted = nil
       table.insert(turn.chunks, text)
       if turn.on_text then
         turn.on_text(text)
@@ -447,6 +450,9 @@ function Session:ready(err)
   end
 end
 
+-- Sent with why its tool was refused, when that ended its turn.
+local GO_ON = "Tell the user what you could not do, and go on without it where you can."
+
 function Session:prompt(text)
   local turn = self.turn
   -- ACP has no room for why a tool was refused, and copilot takes it
@@ -475,6 +481,12 @@ function Session:prompt(text)
     if stop == "cancelled" or turn.cancelled then
       return self:finish("cancelled")
     end
+    -- Stopped by a tool relay refused: told why, once a turn, to say
+    -- so to the user and go on without it.
+    if turn.halted and not turn.went_on then
+      turn.halted, turn.went_on = nil, true
+      return self:prompt(GO_ON)
+    end
     if stop == "refusal" then
       return self:finish("the agent refused")
     end
@@ -494,6 +506,7 @@ function Session:send(text, cbs)
     on_thinking = cbs.on_thinking,
     on_tool = cbs.on_tool,
     on_tool_done = cbs.on_tool_done,
+    on_held = cbs.on_held,
     on_plan = cbs.on_plan,
     on_done = cbs.on_done,
     on_warning = cbs.on_warning,
@@ -511,7 +524,7 @@ function Session:send(text, cbs)
   turn.expire = vim.schedule_wrap(function()
     if self.turn == turn then
       self:cancel()
-      self:finish("timed out after " .. config.timeout .. "ms")
+      self:finish(("nothing from the agent for %ds: stopped"):format(config.timeout / 1000))
     end
   end)
   timer:start(config.timeout, 0, turn.expire)
@@ -725,6 +738,7 @@ function M.start(cmd, opts)
       trace("<<", line)
       local ok, msg = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
       if ok and type(msg) == "table" then
+        require("relay.session").heard(self.turn)
         self:message(msg)
       end
     end

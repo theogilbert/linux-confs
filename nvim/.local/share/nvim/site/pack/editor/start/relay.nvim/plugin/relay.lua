@@ -48,6 +48,11 @@ vim.api.nvim_create_user_command("RelayAnswers", function()
   require("relay.answer").toggle()
 end, { desc = "relay: show or close the answers" })
 
+-- Back into the prompt over the answers, else a new one.
+vim.api.nvim_create_user_command("RelayPrompt", function()
+  require("relay").prompt()
+end, { desc = "relay: type in the prompt over the answers" })
+
 -- A conversation picked up by its id, wherever it was started.
 vim.api.nvim_create_user_command("RelayResume", function(o)
   require("relay").resume(o.args)

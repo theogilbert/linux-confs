@@ -102,6 +102,20 @@ local function with_input(text, label, fn, draft)
         end
         fn(typed, shown)
       end,
+      -- The conversation's next mode, as `keys.mode` in the answers.
+      cycle = function()
+        M.cycle_mode()
+      end,
+      mode_key = config.keys.mode,
+      -- `<C-c>`: an answer being written stopped, true if there was one.
+      stop = function()
+        return backend.cancel() + require("relay.session").cancel() > 0
+      end,
+      -- `<Up>`: the last message queued for the conversation, back.
+      unqueue = function()
+        local th = ongoing()
+        return th and th:unqueue()
+      end,
       label = draft.label,
       after = draft.after,
       origin = origin,
@@ -206,6 +220,9 @@ local function settle(th, go, fresh)
   if not (th and th.restored) then
     return go()
   end
+  -- Asked as it was sent from the prompt, the user typing there: back
+  -- to it once answered, as the question took the cursor.
+  local typing = vim.fn.mode() == "i"
   require("common.confirm").ask("Resume the last conversation?", function(choice)
     if choice == 2 then
       th.restored = nil
@@ -213,6 +230,9 @@ local function settle(th, go, fresh)
     elseif choice == 1 then
       th.declined = true
       (fresh or go)()
+    end
+    if typing then
+      vim.schedule(require("relay.answer").resume)
     end
   end, {
     title = " relay ",
@@ -224,6 +244,7 @@ local function settle(th, go, fresh)
     -- A sentence: wrapped rather than cut at the edge.
     wrap = true,
     choices = { "&New conversation", "&Resume" },
+    guard = typing and require("relay.permission").GUARD or nil,
   })
 end
 
@@ -446,43 +467,77 @@ function M.chat(first, last, message)
   end
   local sel = selection(first, last)
   local project = vim.fn.fnamemodify(vim.fn.getcwd(), ":t")
+  local function go(text, shown)
+    -- The chat shown in the answers goes on, one from before a
+    -- restart once the user says so; a slash command (`/clear`,
+    -- `/compact`) goes to whatever conversation is going.
+    local going = ongoing()
+    if going and not (going.chat or text:match("^/%S")) then
+      going = nil
+    end
+    -- Neither `/clear` nor `/btw` picks the conversation up.
+    local idle = vim.trim(text) == "/clear" or text:match("^%s*/btw%s")
+    if going and going.restored and not idle then
+      return settle(going, function()
+        go(text, shown)
+      end)
+    end
+    if going then
+      return post(going, text, shown, {
+        origin = sel and sel.origin or vim.api.nvim_get_current_win(),
+        attach = sel and sel.attach,
+        label = sel and sel.label,
+        file = sel and sel.file,
+        line = sel and sel.line,
+      })
+    end
+    local th = require("relay.thread").new(nil, { chat = true })
+    local spec = config.backends[config.backend] or {}
+    local section = require("relay.answer").start(shown or text, {
+      label = sel and sel.label or ("chat · " .. project),
+      file = sel and sel.file,
+      line = sel and sel.line,
+      origin = sel and sel.origin or vim.api.nvim_get_current_win(),
+      waiting = ("waiting for %s"):format(
+        config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
+      ),
+      thread = th,
+    })
+    local ok, err = th:ask(text, section, sel and sel.attach, shown)
+    if not ok then
+      section.fail(err)
+    end
+  end
   with_input(
     message,
     sel and ("chat · " .. sel.label) or ("chat · " .. project),
-    function(text, shown)
-      -- A slash command (`/clear`, `/compact`) is about the conversation
-      -- going, not a new one.
-      local going = text:match("^/%S") and ongoing()
-      -- Neither `/clear` nor `/btw` picks the conversation up.
-      local idle = vim.trim(text) == "/clear" or text:match("^%s*/btw%s")
-      if going and going.restored and not idle then
-        return settle(going, function()
-          M.chat(nil, nil, text)
-        end)
-      end
-      if going then
-        return post(going, text, shown, { origin = vim.api.nvim_get_current_win() })
-      end
-      local th = require("relay.thread").new(nil, { chat = true })
-      local spec = config.backends[config.backend] or {}
-      local section = require("relay.answer").start(shown or text, {
-        label = sel and sel.label or ("chat · " .. project),
-        file = sel and sel.file,
-        line = sel and sel.line,
-        origin = sel and sel.origin or vim.api.nvim_get_current_win(),
-        waiting = ("waiting for %s"):format(
-          config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
-        ),
-        thread = th,
-      })
-      local ok, err = th:ask(text, section, sel and sel.attach, shown)
-      if not ok then
-        section.fail(err)
-      end
-    end,
+    go,
     -- A chat lives in the pane: it opens there, and is typed there.
     { label = sel and sel.label or ("chat · " .. project), pane = true }
   )
+end
+
+-- After the user refused a tool: typing in the prompt over the answers,
+-- to tell the agent what to do instead -- the prompt left open, else a
+-- reply to the latest conversation.
+function M.after_refusal()
+  if require("relay.answer").resume() then
+    return
+  end
+  local th = ongoing()
+  if th then
+    with_input(nil, "reply", function(text, shown)
+      post(th, text, shown, {})
+    end, { after = th.last, pane = true })
+  end
+end
+
+-- Back into the prompt over the answers, typing, what was typed kept;
+-- where none is open, a new one as `:RelayChat` opens.
+function M.prompt()
+  if not require("relay.answer").resume() then
+    M.chat()
+  end
 end
 
 -- Lines `first`-`last` (or the file, without a range) to an agent: to

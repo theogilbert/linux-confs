@@ -5,11 +5,12 @@
 -- names the module under `relay.session` that speaks to it. Each one
 -- returns an object with the same methods:
 --
---   send(text, { on_text, on_thinking, on_tool, on_tool_done, on_done })
+--   send(text, { on_text, on_thinking, on_tool, on_tool_done, on_held, on_done })
 --     one turn: the reply as it arrives (`on_text(chunk)`), what it
 --     thinks meanwhile where it says (`on_thinking(chunk)`), each tool
 --     it calls (`on_tool({ id, name, input })`) and what that gave back
---     (`on_tool_done(id, { error, content, meta })`), then once, on the
+--     (`on_tool_done(id, { error, content, meta })`), whether it waits
+--     on the user (`on_held(waiting)`), then once, on the
 --     main loop, `on_done(err, text, { duration, tokens })`; false
 --     (having called none) when a turn is already running. What the
 --     account has left goes to `relay.usage` as it is reported.
@@ -198,9 +199,13 @@ end
 -- The clock of `turn` (`turn.timer`, `turn.expire`) stopped while the
 -- user is asked whether a tool may run: the time it takes them is not
 -- the agent's. The returned function starts it again, for the whole
--- `timeout`, once nothing more is waiting on them.
+-- `timeout`, once nothing more is waiting on them. `turn.on_held` is
+-- told when it starts waiting on the user, and when it stops.
 function M.hold(turn)
   turn.held = (turn.held or 0) + 1
+  if turn.held == 1 and turn.on_held then
+    turn.on_held(true)
+  end
   if turn.timer and not turn.timer:is_closing() then
     turn.timer:stop()
   end
@@ -211,9 +216,27 @@ function M.hold(turn)
     end
     released = true
     turn.held = turn.held - 1
+    if turn.held == 0 and turn.on_held then
+      turn.on_held(false)
+    end
     if turn.held == 0 and turn.timer and not turn.timer:is_closing() and turn.expire then
       turn.timer:start(config.timeout, 0, turn.expire)
     end
+  end
+end
+
+-- The clock of `turn` started again, for the whole `timeout`, on word
+-- from the agent: a turn is given up on once it has gone quiet that
+-- long, not once it has run that long. Not while the user is asked.
+function M.heard(turn)
+  if
+    turn
+    and (turn.held or 0) == 0
+    and turn.timer
+    and not turn.timer:is_closing()
+    and turn.expire
+  then
+    turn.timer:start(config.timeout, 0, turn.expire)
   end
 end
 

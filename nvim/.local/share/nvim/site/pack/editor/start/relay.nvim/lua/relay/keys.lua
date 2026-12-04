@@ -17,6 +17,7 @@ local actions = {
 -- Normal mode only: about no lines.
 local plain = {
   answers = "RelayAnswers",
+  prompt = "RelayPrompt",
 }
 
 local function each(keys, fn)

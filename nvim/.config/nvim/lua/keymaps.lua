@@ -107,8 +107,11 @@ vim.keymap.set(
 vim.keymap.set("n", "<leader>sr", fzflua.oldfiles, { desc = '[S]earch Recent Files ("." for repeat)' })
 vim.keymap.set("n", "<leader>sb", fzflua.buffers, { desc = "[S]earch [B]uffers" })
 
-vim.keymap.set("n", "<leader>slr", fzflua.lsp_references, { desc = "[S]earch [L]SP [R]eferences" })
-vim.keymap.set("n", "<leader>sli", fzflua.lsp_incoming_calls, { desc = "[S]earch [L]SP [I]ncoming calls" })
+-- Results arrive with tests last (utilities.lsp_sort); --tiebreak=index keeps
+-- them last on tied scores once a query is typed.
+local keep_order = { fzf_opts = { ["--tiebreak"] = "index" } }
+vim.keymap.set("n", "<leader>slr", function() fzflua.lsp_references(keep_order) end, { desc = "[S]earch [L]SP [R]eferences" })
+vim.keymap.set("n", "<leader>sli", function() fzflua.lsp_incoming_calls(keep_order) end, { desc = "[S]earch [L]SP [I]ncoming calls" })
 
 
 local lsp_settings = require("lsps")

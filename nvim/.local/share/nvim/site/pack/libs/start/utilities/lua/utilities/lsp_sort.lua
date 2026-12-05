@@ -34,12 +34,15 @@ function M.sort_workspace_symbols()
   end)
 end
 
---- Deprioritize textDocument/references from test directories.
+--- Deprioritize references and incoming calls from test directories.
 function M.deprioritize_test_references()
-  install("textDocument/references", function(item)
-    if (item.uri or ""):match("/tests?/") then return 500 end
+  local function score(item)
+    local uri = item.uri or item.targetUri or (item.from and item.from.uri) or ""
+    if uri:match("/tests?/") then return 500 end
     return 0
-  end)
+  end
+  install("textDocument/references", score)
+  install("callHierarchy/incomingCalls", score)
 end
 
 return M

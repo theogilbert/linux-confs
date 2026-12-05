@@ -265,6 +265,11 @@ vim.keymap.set({ "n", "v" }, "<leader>gb", function()
 end, { desc = "[G]it - View line [b]lame" })
 local quick_term = require("utilities.quick_term")
 vim.keymap.set("n", "<leader>gl", quick_term.runner({ cmd = "lazygit" }), { desc = "[G]it - Open [l]azygit" })
+vim.keymap.set("n", "<leader>cp", function()
+    -- The python on PATH, i.e. that of the environment nvim runs in.
+    local python = vim.fn.exepath("python")
+    quick_term.run({ cmd = { python }, title = " " .. vim.fn.fnamemodify(python, ":~") .. " " })
+end, { desc = "[C]onsole - Open [p]ython prompt" })
 
 vim.keymap.set("n", "]c", function()
     if vim.wo.diff then

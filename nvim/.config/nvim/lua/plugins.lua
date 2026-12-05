@@ -142,6 +142,7 @@ wk.add({
 	{ "<leader>mo", group = "[O]pen by number" },
 	{ "<leader>F", group = "[F]astAPI" },
 	{ "<leader>r", group = "[R]elay to LLM", mode = { "n", "v" } },
+	{ "<leader>c", group = "[C]onsoles" },
 })
 -- uatis binds <leader>x… in a conflicted file while its conflict review
 -- is on, and nowhere else. The group is added per buffer as one joins

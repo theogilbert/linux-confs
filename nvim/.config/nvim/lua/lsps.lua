@@ -72,7 +72,7 @@ vim.keymap.set("n", "K", function()
     end, vim.diagnostic.get(buf))
 
     if vim.tbl_isempty(diagnostics) then
-        vim.lsp.buf.hover({ focusable = false })
+        vim.lsp.buf.hover()
     else
         local contents = {}
         for _, diag in ipairs(diagnostics) do

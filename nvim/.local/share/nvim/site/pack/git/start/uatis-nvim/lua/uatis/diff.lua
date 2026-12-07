@@ -2104,10 +2104,26 @@ function M.fallback_of(language)
   return nil
 end
 
---- The environment difftastic runs under: JSON output, and whichever of
---- its limits the reader raised.
+--- The environment difftastic runs under: the editor's, with every
+--- `DFT_*` taken out, then JSON output and whichever of its limits the
+--- reader raised.
+---
+--- Taken out because a reader who uses difftastic as their git difftool
+--- tends to export its options, and they meant them for that. Inherited
+--- here, `DFT_IGNORE_COMMENTS=true` made a comment-only change come back
+--- unchanged -- the very trade `run_difft` refuses -- and the others
+--- (`DFT_OVERRIDE`, `DFT_CHECK_ONLY`, `DFT_STRIP_CR`, ...) change what is
+--- compared or what is printed. Only this module says how difftastic is
+--- asked; the env table goes in whole, with `clear_env`, since a
+--- variable cannot be unset through a table merged over the editor's.
 local function difft_env()
-  local env = { DFT_UNSTABLE = "yes" }
+  local env = {}
+  for k, v in pairs(vim.fn.environ()) do
+    if not k:match("^DFT_") then
+      env[k] = v
+    end
+  end
+  env.DFT_UNSTABLE = "yes"
   if config.diff.struct.graph_limit then
     env.DFT_GRAPH_LIMIT = tostring(config.diff.struct.graph_limit)
   end
@@ -2137,7 +2153,7 @@ local function run_difft(old_text, new_text, ext, cb)
     -- unchanged. Structural mode hides how code was *formatted*, not what
     -- was *said*.
     { config.diff.struct.bin, "--display", "json", old_file, new_file },
-    { text = true, env = difft_env() },
+    { text = true, env = difft_env(), clear_env = true },
     function(res)
       os.remove(old_file)
       os.remove(new_file)

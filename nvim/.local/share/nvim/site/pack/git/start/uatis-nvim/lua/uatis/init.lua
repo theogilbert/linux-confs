@@ -694,6 +694,9 @@ end
 ---                    old name on the old side of a renamed file
 ---   rev              the sha being compared against, the fork point
 ---   root             the repository
+---   line(row)        on the old side, the line of the file at `rev` that
+---                    a row of the buffer shows -- nil for a row of
+---                    padding. The two differ side by side
 ---
 --- For anything outside this plugin that has to know what a buffer is
 --- before it acts on the line under the cursor -- a review tool wanting
@@ -718,7 +721,22 @@ function M.showing(bufnr)
   v = require("uatis.oldside").view_for(bufnr)
   -- Region A's window is no file at any revision: nothing to identify.
   if v and not v.region then
-    return { side = "old", path = v.old_path or v.relpath, rev = v.rev, root = v.root }
+    return {
+      side = "old",
+      path = v.old_path or v.relpath,
+      rev = v.rev,
+      root = v.root,
+      -- Side by side, the buffer is the revision laid out against your
+      -- side, with blank rows where your side has lines it has not:
+      -- row and line number part company at the first of them. Asked
+      -- of the view each time, because a relayout redoes the rows.
+      line = function(row)
+        if v.old_of_row then
+          return v.old_of_row[row]
+        end
+        return not v.align and row or nil
+      end,
+    }
   end
   return nil
 end

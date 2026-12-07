@@ -970,7 +970,8 @@ comment on each saying what it controls. The commonly-changed ones: >lua
       },
       base = {
         fallbacks = { "develop", "master", "main" },
-        -- what the base picker offers; a list row is "first that exists"
+        -- what the base picker offers; a list row is "first that exists",
+        -- a function(root, cb) row calls cb(sha, label) or cb(nil)
         offer = { "HEAD", { "main", "origin/main" },
                   { "develop", "origin/develop" } },
         remember = true,      -- keep the base and subtree between sessions
@@ -1140,6 +1141,9 @@ comparison a buffer is, or nil for one this plugin has nothing to do with: >
                         old name on the old side of a renamed file
     rev                 the sha being compared against
     root                repo root
+    line(row)           on the old side only: the line of the file at
+                        `rev` that row `row` of the buffer shows, nil for
+                        a row of padding -- side by side, the two differ
 <
 For a tool outside this plugin that has to know what a buffer *is* before it
 acts on the line under the cursor. The case it exists for: a review plugin
@@ -1156,7 +1160,7 @@ is a job for the config that knows you run both: >lua
         old_side = function(bufnr)
           local at = require("uatis").showing(bufnr)
           if at and at.side == "old" then
-            return { path = at.path, sha = at.rev }
+            return { path = at.path, sha = at.rev, line = at.line }
           end
         end,
       },

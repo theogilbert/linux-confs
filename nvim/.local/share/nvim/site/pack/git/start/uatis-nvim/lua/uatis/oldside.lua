@@ -1340,13 +1340,34 @@ function M.open(view, opts)
     -- plugin, the tab going -- and the view has to notice, or the next
     -- press would re-sync a window that is gone. Everything the layout
     -- put in your own buffer and window goes with it: see `let_go`.
+    --
+    -- And closing it that way is choosing the inline layout, as `q` in it
+    -- is. Left at "side" with no side window, every render after it drew
+    -- the removed lines nowhere at all: not above your lines, since that
+    -- is the old window's job, and not in an old window, since there was
+    -- none. Only where the view itself is still on screen -- the window
+    -- going with its tab, or with the view's own, ends the view instead.
     vim.api.nvim_create_autocmd("WinClosed", {
       pattern = tostring(win),
       once = true,
       callback = function()
-        if view.old and view.old.win == win then
-          let_go(view)
+        if not (view.old and view.old.win == win) then
+          return
         end
+        let_go(view)
+        vim.schedule(function()
+          if view.layout ~= "side" or M.is_open(view)
+            or not (view.win and vim.api.nvim_win_is_valid(view.win)) then
+            return
+          end
+          if view.region then
+            if require("uatis.region").get(view.bufnr) == view then
+              require("uatis.region").choose_layout(view, "inline")
+            end
+          elseif require("uatis.view").get(view.bufnr) == view then
+            require("uatis.view").choose_layout(view, "inline")
+          end
+        end)
       end,
     })
     take_focus(view, win)

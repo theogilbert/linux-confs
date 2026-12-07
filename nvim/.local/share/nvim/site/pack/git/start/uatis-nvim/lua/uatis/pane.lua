@@ -620,9 +620,12 @@ end
 -- ------------------------------------------------------------------
 
 --- The revision the commit at `idx` is measured against: the one before
---- it in the branch, and for the first one the revision the whole review
---- measures from. `--first-parent` makes that walk linear, so the list
---- itself answers this without asking git again.
+--- it in the branch -- `--first-parent` makes that walk linear, so the
+--- list itself answers this -- and for the first one its own parent, as
+--- `git.commits_between` read it. Not the revision the whole review
+--- measures from: measured from the base's tip, that is the base as it
+--- is now, and every commit it gained after the branch left it came
+--- back in the first commit, reversed.
 ---
 --- Not in a history: the commits that touched one file are not a line of
 --- descent, and the one before it in the list is not what it was made
@@ -635,7 +638,7 @@ local function parent_of(pane, idx)
   if idx > 1 then
     return pane.commits[idx - 1].sha
   end
-  return pane.tree_rev
+  return pane.commits[idx].parent or pane.tree_rev
 end
 
 --- The help line under the list.
@@ -952,13 +955,17 @@ local function show(pane, idx, keep_path)
     pane.commit, pane.commit_idx = commit, idx
     pane.mode = "commit"
     -- `ref` names what is being measured AGAINST, which is the commit
-    -- before this one -- the first one's is the revision the whole
-    -- review measures from, and that has a name worth keeping. The
-    -- commit itself is named by the header and, on a file shown as it
-    -- was, by the winbar's `at`.
-    pane.target = idx > 1 and pane.commits[idx - 1].short or pane.tree_ref
+    -- before this one -- the first one's is its own parent, which is the
+    -- revision the whole review measures from where that is the fork
+    -- point, and has that name worth keeping there. The commit itself is
+    -- named by the header and, on a file shown as it was, by the
+    -- winbar's `at`.
+    local parent = parent_of(pane, idx)
+    pane.target = idx > 1 and pane.commits[idx - 1].short
+      or (parent == pane.tree_rev and pane.tree_ref)
+      or (commit.short .. "^")
     pane.src = commit.short
-    pane.ref, pane.rev = pane.target, parent_of(pane, idx)
+    pane.ref, pane.rev = pane.target, parent
   else
     pane.commit, pane.commit_idx = nil, nil
     pane.ref, pane.rev = pane.tree_ref, pane.tree_rev

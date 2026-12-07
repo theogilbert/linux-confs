@@ -657,14 +657,14 @@ local function peek(c, fallback)
   end)
 end
 
---- Runs the mapping `lhs` had in this buffer before ours -- the one
---- `keys.apply` saved -- or the global one, or the key's own meaning.
+--- Runs the mapping `lhs` has in this buffer under ours -- another
+--- lender's, or the buffer's own (`keys.below`) -- or the global one, or the key's own meaning.
 --- For a key borrowed on some rows only: `K` on a marker row is ours,
 --- and on every other row it is the reader's hover, which an LSP maps
 --- buffer-locally and which this must not take away from a whole file
 --- for the sake of three rows of it.
 local function fall_through(c, lhs)
-  local prev = c.saved_keys and c.saved_keys[lhs]
+  local prev = c.saved_keys and keys.below(c.bufnr, "n", c.saved_keys, lhs)
   if not prev then
     for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
       if m.lhs == lhs then

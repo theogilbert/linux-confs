@@ -20,14 +20,25 @@ local function key(...)
   return table.concat({ ... }, "\0")
 end
 
---- Runs git and hands (ok, stdout, stderr) back on the main loop.
+--- The start of every git command line here.
 ---
 --- `core.quotepath=false` because git escapes any byte outside ASCII in
 --- the paths it prints -- `"caf\303\251.lua"`, quotes and all -- and a
 --- path that has been through that matches no buffer name we could look
 --- it up by, so the file silently drops out of everything downstream.
+---
+--- `log.showSignature=false` because, set, git prints the verdict on a
+--- signed commit's signature on STDOUT ahead of the `--format` asked for:
+--- a commit read as "git said nothing about it", and the `Good
+--- signature` line taken for the first line of its message.
+local function git_cmd(root)
+  return { "git", "--no-pager", "-c", "core.quotepath=false",
+    "-c", "log.showSignature=false", "-C", root }
+end
+
+--- Runs git and hands (ok, stdout, stderr) back on the main loop.
 local function run(root, args, cb)
-  local cmd = { "git", "--no-pager", "-c", "core.quotepath=false", "-C", root }
+  local cmd = git_cmd(root)
   vim.list_extend(cmd, args)
   -- `text = true` is load-bearing beyond the type it returns: it also
   -- turns CRLF into LF. A repository that stores its line endings the
@@ -243,7 +254,7 @@ end
 --- order `12/17` has to count in for the number to mean anything.
 function M.commits_between(root, from, to, cb)
   run(root, { "log", "--first-parent", "--reverse", "--date=short",
-    "--format=%H%x09%h%x09%ad%x09%an%x09%s", from .. ".." .. to },
+    "--format=%H%x09%h%x09%ad%x09%an%x09%P%x09%s", from .. ".." .. to },
     function(ok, out)
       if not ok then
         cb({})
@@ -251,12 +262,16 @@ function M.commits_between(root, from, to, cb)
       end
       local commits = {}
       for line in out:gmatch("[^\r\n]+") do
-        local sha, short, date, author, subject =
-          line:match("^(%S+)\t(%S+)\t([^\t]*)\t([^\t]*)\t(.*)$")
+        local sha, short, date, author, parents, subject =
+          line:match("^(%S+)\t(%S+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
         if sha then
+          -- The first parent, each commit's own: the first commit's is
+          -- not `from` where `from` is the base's tip and the base has
+          -- moved on since the branch left it.
           table.insert(commits, {
             sha = sha, short = short, date = date,
             author = author, subject = subject,
+            parent = parents:match("^(%S+)"),
           })
         end
       end
@@ -457,8 +472,8 @@ end
 --- `--incremental` for its shape rather than for streaming: each commit's
 --- headers come once, beside a run of lines and not one entry per line.
 function M.blame(root, rev, path, text, cb)
-  local cmd = { "git", "--no-pager", "-c", "core.quotepath=false", "-C", root,
-    "blame", "--incremental", "-M" }
+  local cmd = git_cmd(root)
+  vim.list_extend(cmd, { "blame", "--incremental", "-M" })
   if text then
     vim.list_extend(cmd, { "--contents", "-" })
   end
@@ -692,7 +707,7 @@ end
 --- answer. Everything else here is a callback for the good reason that
 --- nothing else is waiting on a keypress.
 local function sync(dir, args, timeout)
-  local cmd = { "git", "--no-pager", "-c", "core.quotepath=false", "-C", dir }
+  local cmd = git_cmd(dir)
   vim.list_extend(cmd, args)
   local ok, res = pcall(function()
     return vim.system(cmd, { text = true }):wait(timeout or 300)

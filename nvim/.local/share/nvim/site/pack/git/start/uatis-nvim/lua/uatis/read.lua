@@ -316,14 +316,29 @@ end
 --- year is not worth the line.
 local CAP = 4000
 
+--- How many fingerprints one path keeps that are not chunks of the row
+--- being saved. See `save`.
+local PATH_KEEP = 64
+
 --- Writes the marks for `files` back -- those paths and no others, so a
 --- second list on the same repository, scoped to a different subtree or
 --- open on a different branch, keeps what it has said about its own.
 ---
---- Only fingerprints the file still has are written: a chunk edited out
---- from under its mark is not coming back in that shape, and a set that
---- kept every version of every chunk ever read would grow with the
---- branch's history rather than with its size.
+--- MERGED into what is stored, not written over it. The chunks a row has
+--- depend on what the list measures -- the whole branch, one commit of
+--- the walk, another branch -- so a row holds only some of the chunks
+--- its path has ever been read in. Written over, `x` on a file in the
+--- walk kept that commit's chunks and threw away every mark the branch
+--- review had made on the file: nothing looked wrong until the next
+--- session brought it back unread. So this row's own chunks are written
+--- as marked or not, and every other fingerprint stored for the path is
+--- left as it was.
+---
+--- Bounded per path instead of pruned to what the file still has: a
+--- chunk edited out from under its mark is not coming back in that
+--- shape, and a set that kept every version of every chunk ever read
+--- would grow with the history rather than with the file. The row's own
+--- marks are written first and the oldest others go past `PATH_KEEP`.
 function M.save(root, marks, files)
   local path = store_file()
   if not path then
@@ -334,17 +349,23 @@ function M.save(root, marks, files)
   local listed = {}
   for _, f in ipairs(files) do
     listed[f.path] = true
-    local set = marks[f.path]
-    local kept = {}
-    if set then
-      for _, c in ipairs(f.chunks or M.chunks(f)) do
-        local fp = M.fingerprint(c)
-        if set[fp] then
-          table.insert(kept, fp)
-        end
+    local set = marks[f.path] or {}
+    local kept, own = {}, {}
+    for _, c in ipairs(f.chunks or M.chunks(f)) do
+      local fp = M.fingerprint(c)
+      own[fp] = true
+      if set[fp] then
+        table.insert(kept, fp)
       end
     end
     table.sort(kept)
+    local others = 0
+    for _, fp in ipairs(type(entry[f.path]) == "table" and entry[f.path] or {}) do
+      if type(fp) == "string" and not own[fp] and others < PATH_KEEP then
+        table.insert(kept, fp)
+        others = others + 1
+      end
+    end
     entry[f.path] = #kept > 0 and kept or nil
   end
   local n = 0

@@ -535,10 +535,10 @@ function M.ask(root, name, cb)
     -- branch to the reader and two rows for it is noise.
     M.get(root, function(current)
       local items, seen = {}, {}
-      local function add(name)
+      local function add(name, label)
         if name and name ~= "" and not seen[name] then
           seen[name] = true
-          table.insert(items, { name = name })
+          table.insert(items, { name = name, label = label })
         end
       end
       -- Whatever is in force first, detected or chosen: it is the answer
@@ -566,8 +566,14 @@ function M.ask(root, name, cb)
               if item.prompt then
                 return "type a revision..."
               end
-              return item.name == current and (item.name .. "  (current)")
-                or item.name
+              local name = item.name
+              -- A sha a row worked out is forty characters saying
+              -- nothing; its label is what says what it is.
+              if item.label then
+                name = (name:match("^%x+$") and name:sub(1, 8) or name)
+                  .. "  " .. item.label
+              end
+              return item.name == current and (name .. "  (current)") or name
             end,
           }, function(choice)
             if choice and choice.prompt then
@@ -576,6 +582,33 @@ function M.ask(root, name, cb)
             end
             commit(choice and choice.name or nil)
           end)
+          return
+        end
+        -- A row that is a function works its revision out: another
+        -- plugin's answer to "which commit", put in by your config.
+        -- `cb(name, label)`, or `cb(nil)` for no row. Verified like
+        -- the rest, and a function that fails is a row left out.
+        if type(row) == "function" then
+          local answered = false
+          local function next_row(name, label)
+            if answered then
+              return
+            end
+            answered = true
+            if not name or name == "" or seen[name] then
+              try(i + 1, 1)
+              return
+            end
+            git.verify_ref(root, name, function(exists)
+              if exists then
+                add(name, label)
+              end
+              try(i + 1, 1)
+            end)
+          end
+          if not pcall(row, root, vim.schedule_wrap(next_row)) then
+            next_row(nil)
+          end
           return
         end
         local alternatives = type(row) == "table" and row or { row }

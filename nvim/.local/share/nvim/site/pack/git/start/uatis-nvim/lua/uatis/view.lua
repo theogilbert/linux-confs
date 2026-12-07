@@ -213,6 +213,13 @@ local function render(view)
       view.moves, view.del_hunks = nil, nil
       oldside.refresh(view)
       view.renders = (view.renders or 0) + 1
+      -- A landing aimed here is collected here as well, with nothing to
+      -- land on. Left armed, `]c` spilling into a binary file handed its
+      -- landing to the next view to draw anywhere -- a file opened by
+      -- hand minutes later had its cursor moved to its first change.
+      land(view)
+      land_move(view)
+      land_row(view)
       require("uatis.pane").recount(view)
       return
     end

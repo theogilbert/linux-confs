@@ -632,6 +632,51 @@ end
 -- Reading
 -- ------------------------------------------------------------------
 
+--- git's runs, in lines of the revision, as rows of this buffer.
+---
+--- They are the same thing everywhere but the side-by-side old window,
+--- whose buffer is the revision laid out against the new side: blank
+--- rows stand opposite lines only the new side has, and below the first
+--- of them git's line numbers drawn as rows put every label on the
+--- wrong line -- a filler blamed, the last real lines not, and `gK` and
+--- `<leader>gc` opening some other line's commit. A run a filler block
+--- interrupts is drawn as two, each keeping the revision's line it
+--- starts on in `orig`, which is what `show` and `details` count from.
+local function laid(b, runs)
+  local old = require("uatis.oldside").view_for(b.bufnr)
+  local at = old and old.old_at_line
+  if not at then
+    return runs
+  end
+  local out = {}
+  for _, r in ipairs(runs) do
+    local piece
+    for n = r.from, r.to do
+      local row = at[n]
+      if row and piece and piece.to + 1 == row then
+        piece.to = row
+      elseif row then
+        piece = vim.tbl_extend("force", r, { from = row, to = row,
+          orig = r.orig + (n - r.from), group = false })
+        table.insert(out, piece)
+      end
+    end
+  end
+  return out
+end
+
+--- Draws the last answer again over a buffer whose rows have moved
+--- under it: the old window laid out anew. `oldside` calls it on every
+--- refresh; git is not asked again, since the revision's lines did not
+--- change, only where they are drawn.
+function M.relayout(bufnr)
+  local b = blames[bufnr]
+  if b and b.lines then
+    b.runs = laid(b, b.lines)
+    draw(b)
+  end
+end
+
 --- Asks git again, and draws what it says if nothing newer was asked
 --- in the meantime. A buffer pinned to a revision is not handed over:
 --- its lines ARE that revision's, and git reads them faster than a pipe.
@@ -651,7 +696,8 @@ local function refresh(b)
       notify.info("no blame for " .. b.path .. ": " .. (err or ""):match("^[^\r\n]*"))
       return M.close(b.bufnr)
     end
-    b.runs = runs
+    b.lines = runs
+    b.runs = laid(b, runs)
     draw(b)
     b.renders = b.renders + 1
   end)

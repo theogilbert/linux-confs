@@ -618,6 +618,11 @@ function M.refresh(view)
     put_lines(old.buf, sides(view))
   end
   view.old_of_row, view.old_at_line, view.new_at = of_row, at_line, new_at
+  -- A blame on this buffer drew git's lines as rows, and the rows have
+  -- just moved. Only where blame was ever loaded: nothing to redraw else.
+  if package.loaded["uatis.blame"] then
+    package.loaded["uatis.blame"].relayout(old.buf)
+  end
 
   vim.api.nvim_buf_clear_namespace(old.buf, M.ns, 0, -1)
   if vim.api.nvim_buf_is_valid(view.bufnr) then

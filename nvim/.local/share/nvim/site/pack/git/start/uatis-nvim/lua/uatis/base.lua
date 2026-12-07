@@ -225,27 +225,43 @@ end
 ---
 --- An absolute path is taken as one inside the repository, since that is
 --- what completing a directory from anywhere else in the editor gives
---- you; one outside it is not a subtree of this review and is refused as
---- an empty answer rather than silently scoping to something else.
+--- you. `.` and `./` steps are dropped, so `.` is the whole repository
+--- and `a/./b` is `a/b`: kept as typed, they were a prefix no
+--- repo-relative path has, and the list went empty. A path that leaves
+--- the repository -- absolute and outside it, or climbing out with
+--- `..` -- is not a subtree of this review and is refused with nil:
+--- `""` would be an answer, the whole repository, and taking it would
+--- drop the scope in force without a word.
 function M.normalise(root, dir)
   dir = vim.trim(dir or "")
-  if dir == "" then
-    return ""
-  end
   if dir:sub(1, 1) == "/" then
     local prefix = root .. "/"
-    if dir:sub(1, #prefix) ~= prefix then
+    if dir == root then
       return ""
+    end
+    if dir:sub(1, #prefix) ~= prefix then
+      return nil
     end
     dir = dir:sub(#prefix + 1)
   end
-  dir = dir:gsub("^%./", ""):gsub("/+$", "")
-  return dir
+  local parts = {}
+  for part in dir:gmatch("[^/]+") do
+    if part == ".." then
+      -- Down then back up stays inside; past the top does not.
+      if #parts == 0 then
+        return nil
+      end
+      table.remove(parts)
+    elseif part ~= "." then
+      table.insert(parts, part)
+    end
+  end
+  return table.concat(parts, "/")
 end
 
 --- Sets the subtree for `root`, and remembers it for next time.
 function M.set_dir(root, dir)
-  scoped[root] = M.normalise(root, dir)
+  scoped[root] = M.normalise(root, dir) or M.dir(root)
   write_store(root, { dir = scoped[root] })
   return scoped[root]
 end
@@ -509,7 +525,7 @@ function M.ask(root, name, cb)
           prompt = "uatis: base revision",
           items = items,
         }, function(text)
-          if not text then
+          if not text or text == "" then
             if cb then cb(nil) end
             return
           end
@@ -684,6 +700,11 @@ function M.ask_dir(root, cb)
         return
       end
       local dir = M.normalise(root, text)
+      if not dir then
+        notify.error(text .. " is not inside " .. root)
+        cb(nil)
+        return
+      end
       -- Checked on the filesystem rather than against the candidates: a
       -- directory holding nothing git tracks yet is not in that list and
       -- is a perfectly good thing to be reviewing.

@@ -1340,12 +1340,15 @@ function M.repoint(root, label, sha)
       -- step, and a commit on show is let go rather than left pointing
       -- into a range it may no longer be in.
       pane.commits = nil
+      -- Every pane of this repository goes on to be re-pointed: a return
+      -- here left another tab's list measuring the old revision while
+      -- `view.repoint` had already moved that tab's views to the new one.
       if pane.commit then
         show(pane, nil, cur and cur.path or nil)
-        return
+      else
+        pane.ref, pane.rev, pane.target = label, sha, label
+        refresh(pane, cur and cur.path or nil)
       end
-      pane.ref, pane.rev, pane.target = label, sha, label
-      refresh(pane, cur and cur.path or nil)
     end
   end
 end

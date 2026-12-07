@@ -433,6 +433,33 @@ local function committed_rows(old, new, a, b)
   return back(a), back(b)
 end
 
+--- The rows `a`..`b` of an old side's buffer, as lines of the revision
+--- it holds -- or nil where every one of them is padding.
+---
+--- Side by side, that buffer is the revision laid out against the new
+--- side, with blank rows opposite lines only the new side has: below the
+--- first of them, row and line number part company, and `git log -L`
+--- asked by row answers about other lines or refuses outright. An end on
+--- a blank row moves inwards to a real one, as `committed_rows` does for
+--- an uncommitted line.
+local function revision_lines(old, a, b)
+  a, b = math.min(a, b), math.max(a, b)
+  if not old.old_of_row then
+    return a, b
+  end
+  local of = old.old_of_row
+  while a <= b and not of[a] do
+    a = a + 1
+  end
+  while b >= a and not of[b] do
+    b = b - 1
+  end
+  if a > b then
+    return nil
+  end
+  return of[a], of[b]
+end
+
 --- Every commit that touched something, back to the one that made it.
 ---
 --- `opts.path` names a file or a directory (relative to the working
@@ -512,6 +539,14 @@ function M.history(opts)
   end
   local old = require("uatis.oldside").view_for(bufnr)
   if old then
+    if region then
+      local a, b = revision_lines(old, opts.line1, opts.line2)
+      if not a then
+        notify.info("those rows are padding: the revision has no lines there")
+        return
+      end
+      opts.line1, opts.line2 = a, b
+    end
     return go(old.root, old.old_path or old.relpath, old.rev)
   end
   if vim.bo[bufnr].buftype ~= "" or vim.api.nvim_buf_get_name(bufnr) == "" then

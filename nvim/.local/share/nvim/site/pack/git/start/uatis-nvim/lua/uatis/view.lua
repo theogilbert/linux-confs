@@ -1079,8 +1079,16 @@ local function move_jump(view, prev)
     return ""
   end
   if prev and prev.callback then
-    local out = prev.callback()
-    return prev.expr == 1 and (out or "") or ""
+    if prev.expr == 1 then
+      return prev.callback() or ""
+    end
+    -- Not called from here: this is an expression mapping, evaluated
+    -- under textlock, and a callback that was never one -- a definition
+    -- picker, a `:split` -- fails with E565 the moment it opens a
+    -- window or changes buffer. Run once the expression is done, as the
+    -- key would have run it.
+    vim.schedule(prev.callback)
+    return ""
   elseif prev and prev.rhs and prev.rhs ~= "" then
     if prev.expr == 1 then
       return vim.api.nvim_eval(prev.rhs)

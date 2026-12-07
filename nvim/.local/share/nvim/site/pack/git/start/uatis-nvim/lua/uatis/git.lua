@@ -209,9 +209,14 @@ end
 --- changes six lines apart are one hunk to git and two stops to the
 --- reader, a chunk's fingerprint moves when a line beside it does, and
 --- the reader's own `diff.context` decides how coarse all of that is.
---- Without it a hunk is a run of changed lines and nothing else.
+--- Without it a hunk is a run of changed lines and nothing else -- and
+--- `--inter-hunk-context=0` keeps it so: `diff.interHunkContext` joins
+--- hunks fewer than N lines apart even at `--unified=0`, printing the
+--- unchanged lines between them as context inside one chunk.
+--- `--find-renames` for the same reason against `diff.renames=false`,
+--- which turns every rename into a deletion and an addition.
 local DIFF_FLAGS = { "--no-ext-diff", "--no-color", "--no-textconv", "--unified=0",
-  "--src-prefix=a/", "--dst-prefix=b/" }
+  "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/" }
 
 local function diff(root, revs, cb)
   local args = { "diff" }

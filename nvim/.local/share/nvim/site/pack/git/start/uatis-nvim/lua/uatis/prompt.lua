@@ -65,9 +65,11 @@ function M.omnifunc(findstart, base)
   return M.rank(st.items, base)
 end
 
---- Opens the prompt. `cb(text)` on `<CR>`, `cb(nil)` on anything that
---- leaves it -- `<Esc>`, `<C-c>`, or the cursor going elsewhere -- and
---- on an empty line.
+--- Opens the prompt. `cb(text)` on `<CR>` -- `""` for an empty line --
+--- and `cb(nil)` on anything that leaves it: `<Esc>`, `<C-c>`, or the
+--- cursor going elsewhere. An empty line is not a cancel: for the
+--- subtree it is the answer "the whole repository", and the only way to
+--- give it.
 ---
 --- opts: { prompt = "...", default = "...", items = { ... } }, where an
 --- item is a string, or `{ word = "...", menu = "...", kind = "..." }` --
@@ -102,7 +104,7 @@ function M.open(opts, cb)
       end)
     end,
   }, function(text)
-    done(text ~= "" and text or nil)
+    done(text or "")
   end)
   state[buf] = { items = items }
   return win

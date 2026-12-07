@@ -234,12 +234,13 @@ require("render").setup({
     end,
 })
 
--- The selection to an LLM CLI and back: <leader>re rewrites it through
--- a diff review (ga accept, q reject), <leader>ra asks about it,
--- <leader>rs types `@file#L1-2` into the agent running in a terminal.
--- `backend` picks the CLI: "claude", "copilot", or one added under
--- `backends`.
-require("relay").setup({ backend = "claude" })
+require("relay").setup({
+    default_backend = "claude",
+    backends = {
+        claude = {},
+        copilot = {},
+    },
+})
 
 local uatis = require("uatis")
 

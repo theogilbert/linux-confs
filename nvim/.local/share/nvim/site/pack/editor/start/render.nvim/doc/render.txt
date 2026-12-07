@@ -274,7 +274,9 @@ Groups, margin, glyphs and widths are options, and `custom` draws a block
 it does not know. Given `tables`, a width, a table too wide for it has its
 cells wrapped inside their rows, a dashed rule between rows of several
 lines, and each row drawn as a record (`name: value`) where a column would
-be narrower than 8.
+be narrower than 8. With `table_floor = "word"` as well, no column is
+narrowed below its longest word, and a table that cannot fit even so is
+drawn that wide, past `tables`, for a window that scrolls sideways.
 
 The head comment of each module is its documentation.
 

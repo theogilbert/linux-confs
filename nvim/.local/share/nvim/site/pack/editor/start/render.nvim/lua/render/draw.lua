@@ -25,6 +25,11 @@
 --                each) where a column would be narrower than
 --                `M.NARROWEST`. nil for a table held to `code`, a cell
 --                that does not fit cut with an ellipsis
+--   table_floor  with `tables`, `"word"` to narrow no column below its
+--                longest word, and to draw a table that cannot fit
+--                even so at that width, past `tables`, rather than as
+--                records: for a window that scrolls sideways. nil for
+--                `M.NARROWEST` and records
 --   lead         what stands in front of every line (a rail, a margin),
 --                in `lead_hl`
 --   hl           the colour of the words; nil for the window's own
@@ -369,6 +374,23 @@ function M.blocks(blocks, opts)
     -- The narrowest a column is made: a column of cells wrapped keeps
     -- room for a few words, one cut keeps room for its ellipsis.
     local floor = wrap and M.NARROWEST or 3
+    -- ...or, asked to, no narrower than its longest word: a word broken
+    -- across two lines of a cell is read as two, and a window that can
+    -- be scrolled sideways is a better place for the rest of the table.
+    local by_word = wrap and opts.table_floor == "word"
+    local floors = {}
+    for c = 1, columns do
+      floors[c] = floor
+      if by_word then
+        floors[c] = 1
+        for r = 1, #grid do
+          local cell = grid[r][c]
+          for word in (cell and cell.text or ""):gmatch("%S+") do
+            floors[c] = math.max(floors[c], vim.fn.strdisplaywidth(word))
+          end
+        end
+      end
+    end
     if room then
       local total = 1
       for c = 1, columns do
@@ -377,20 +399,21 @@ function M.blocks(blocks, opts)
       while total > room do
         local widest, at = 0, nil
         for c = 1, columns do
-          if widths[c] > widest then
+          if widths[c] > widest and widths[c] > floors[c] then
             widest, at = widths[c], c
           end
         end
         -- Nothing left to give.
-        if not at or widest <= floor then
+        if not at then
           break
         end
         widths[at], total = widths[at] - 1, total - 1
       end
       -- Too narrow even so: records, which any width can hold. Held to
       -- `code`, a window this narrow gets a table that runs past its
-      -- edge, which is at least a table.
-      if wrap and total > room then
+      -- edge, which is at least a table -- and so does one whose
+      -- columns are held to their words.
+      if wrap and not by_word and total > room then
         return records(lead, grid, columns, room, hl)
       end
     end

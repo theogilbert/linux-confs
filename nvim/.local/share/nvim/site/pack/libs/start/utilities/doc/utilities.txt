@@ -21,17 +21,18 @@ CONTENTS                                                  *utilities-contents*
         4.6 Troubleshooting ................. |utilities-clipboard-trouble|
      5. commands ............................ |utilities-commands|
      6. dap ................................. |utilities-dap|
-     7. lsp_sort ............................ |utilities-lsp_sort|
-     8. lsp_completion ...................... |utilities-lsp_completion|
-     9. quick_term .......................... |utilities-quick_term|
-    10. runner .............................. |utilities-runner|
-    11. scratch ............................. |utilities-scratch|
-    12. search .............................. |utilities-search|
-    13. table ............................... |utilities-table|
-    14. tabs ................................ |utilities-tabs|
-    15. terminal ............................ |utilities-terminal|
-    16. window_picker ....................... |utilities-window_picker|
-    17. Tests ............................... |utilities-tests|
+     7. focus ............................... |utilities-focus|
+     8. lsp_sort ............................ |utilities-lsp_sort|
+     9. lsp_completion ...................... |utilities-lsp_completion|
+    10. quick_term .......................... |utilities-quick_term|
+    11. runner .............................. |utilities-runner|
+    12. scratch ............................. |utilities-scratch|
+    13. search .............................. |utilities-search|
+    14. table ............................... |utilities-table|
+    15. tabs ................................ |utilities-tabs|
+    16. terminal ............................ |utilities-terminal|
+    17. window_picker ....................... |utilities-window_picker|
+    18. Tests ............................... |utilities-tests|
 
 ==============================================================================
 1. INTRODUCTION                                       *utilities-introduction*
@@ -385,7 +386,51 @@ utilities.dap.prompt_condition()            *utilities.dap.prompt_condition()*
     never exists on disk and is wiped when the prompt closes.
 
 ==============================================================================
-7. LSP_SORT                                               *utilities-lsp_sort*
+7. FOCUS                                                     *utilities-focus*
+
+A focus mode: while it is on, only the function under the cursor keeps its
+colours, and the rest of the buffer is dimmed. The focused function follows
+the cursor, so moving from one test to the next moves the focus with it.
+
+The scope is found with treesitter: the innermost node under the cursor
+whose type is in |utilities.focus.scopes|. A node wrapping it whose type is in
+`utilities.focus.wrappers` -- by default a python `decorated_definition` --
+is focused along with it, so decorators stay lit. Outside any function, or in
+a buffer without a parser, nothing is dimmed. >lua
+
+    vim.keymap.set("n", "<leader>z", require("utilities.focus").toggle)
+<
+utilities.focus.toggle()                          *utilities.focus.toggle()*
+
+    Turn focus mode on or off. It is global: once on, it follows the cursor
+    across buffers until turned off.
+
+utilities.focus.enable()                          *utilities.focus.enable()*
+utilities.focus.disable()                        *utilities.focus.disable()*
+utilities.focus.is_enabled()                  *utilities.focus.is_enabled()*
+
+    Turn focus mode on, off, or tell whether it is on.
+
+                                             *utilities.focus.scope_range()*
+utilities.focus.scope_range({buf}, {row}, {col})
+
+    The 0-based start row and exclusive end row of the scope around the
+    0-based position, or nil when there is none.
+
+utilities.focus.scopes                              *utilities.focus.scopes*
+
+    Set of the treesitter node types that count as a scope, keyed by type.
+    Functions and methods of python, lua, javascript, typescript, go, rust
+    and c by default. Add to it to focus on other nodes: >lua
+
+        require("utilities.focus").scopes.class_definition = true
+<
+                                                            *UtilFocusDimmed*
+    The dimmed text is drawn with `UtilFocusDimmed`, linked to |hl-NonText|
+    by default.
+
+==============================================================================
+8. LSP_SORT                                               *utilities-lsp_sort*
 
 Reordering LSP results that arrive in an unhelpful order. Both functions
 work by wrapping `vim.lsp.buf_request()` so that the handler for one method
@@ -409,7 +454,7 @@ utilities.lsp_sort.deprioritize_test_references()
     `/test/` or `/tests/` segment come last.
 
 ==============================================================================
-8. LSP_COMPLETION                                   *utilities-lsp_completion*
+9. LSP_COMPLETION                                   *utilities-lsp_completion*
 
 Working around servers whose `textDocument/completion` returns nothing when
 the cursor sits inside an identifier. ty does this for attribute access:
@@ -470,13 +515,13 @@ utilities.lsp_completion.complete_inside_identifiers({client})
     `vim.lsp.util.buf_versions`, both private to neovim.
 
 ==============================================================================
-9. QUICK_TERM                                           *utilities-quick_term*
+10. QUICK_TERM                                          *utilities-quick_term*
 
 Runs a command in a throwaway floating or bottom-split terminal, closing the
 window when the process exits. See |quick_term.txt|.
 
 ==============================================================================
-10. RUNNER                                                  *utilities-runner*
+11. RUNNER                                                  *utilities-runner*
 
 Running the Python file you are editing, and feeding a REPL from the buffer.
 Both open a `belowright` split and return focus to the window you started
@@ -503,7 +548,7 @@ utilities.runner.send_selection_to_repl()
     indented block would otherwise end the block early in the REPL.
 
 ==============================================================================
-11. SCRATCH                                                *utilities-scratch*
+12. SCRATCH                                                *utilities-scratch*
 
 Throwaway files that persist, kept together under
 `stdpath("data") .. "/scratches/"` rather than scattered across `/tmp`. They
@@ -543,7 +588,7 @@ utilities.scratch.prompt_new_file()      *utilities.scratch.prompt_new_file()*
     rejected name and the reason, so it can be corrected rather than retyped.
 
 ==============================================================================
-12. SEARCH                                                  *utilities-search*
+13. SEARCH                                                  *utilities-search*
 
 utilities.search.grep({opts})                        *utilities.search.grep()*
 
@@ -562,7 +607,7 @@ utilities.search.grep({opts})                        *utilities.search.grep()*
                     and pass it as `-t` before searching.
 
 ==============================================================================
-13. TABLE                                                    *utilities-table*
+14. TABLE                                                    *utilities-table*
 
 A CSV parser and a fixed-width table formatter, used to render query results
 as aligned text.
@@ -598,7 +643,7 @@ utilities.table.get_column_at_cursor({cols_width}, {virtual_col})
     cursor sits on a separator between columns.
 
 ==============================================================================
-14. TABS                                                      *utilities-tabs*
+15. TABS                                                      *utilities-tabs*
 
 Pins an explicit name to a tab page, so a tab stops renaming itself every
 time you switch buffers inside it, and reopens closed tabs with their
@@ -606,7 +651,7 @@ windows and buffers. Registers |:TabName| and |:TabClearName|. See
 |tabs.txt|.
 
 ==============================================================================
-15. TERMINAL                                              *utilities-terminal*
+16. TERMINAL                                              *utilities-terminal*
 
 Sending buffer text to the terminals of the current tab. Each send appends a
 newline, so what is sent is executed.
@@ -624,7 +669,7 @@ utilities.terminal.send_to_terminals({text})
     nothing when the tab has no terminal.
 
 ==============================================================================
-16. WINDOW_PICKER                                    *utilities-window_picker*
+17. WINDOW_PICKER                                    *utilities-window_picker*
 
 Jumping to a window by letter instead of by repeated <C-w>w.
 
@@ -647,10 +692,11 @@ utilities.window_picker.get_ordered_wins()
     The labels are drawn with the `UtilWindowPickerLabel` highlight group.
 
 ==============================================================================
-17. TESTS                                                    *utilities-tests*
+18. TESTS                                                    *utilities-tests*
 
 Specs live in `tests/`, one `<module>_spec.lua` per covered module, written
-in the `describe`/`it` style. |utilities-scratch|, |utilities-table|,
-|utilities-tabs| and |utilities-window_picker| are covered; the rest are not.
+in the `describe`/`it` style. |utilities-focus|, |utilities-scratch|,
+|utilities-table|, |utilities-tabs| and |utilities-window_picker| are
+covered; the rest are not.
 
 vim:tw=78:ts=8:noet:ft=help:norl:

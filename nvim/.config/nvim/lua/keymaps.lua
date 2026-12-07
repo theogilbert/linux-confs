@@ -194,6 +194,8 @@ vim.keymap.set("n", "<leader>tT", function()
 	neotest.run.stop()
 end, { desc = "[T]ests - [T]erminate test session" })
 
+vim.keymap.set("n", "<leader>Of", require("utilities.focus").toggle, { desc = "Toggle focus mode (dim outside current function)" })
+
 local api = require("nvim-tree.api")
 
 local function focus_current_file()

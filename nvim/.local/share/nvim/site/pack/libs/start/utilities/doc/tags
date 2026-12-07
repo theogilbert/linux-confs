@@ -1,5 +1,6 @@
 :TabClearName	tabs.txt	/*:TabClearName*
 :TabName	tabs.txt	/*:TabName*
+UtilFocusDimmed	utilities.txt	/*UtilFocusDimmed*
 UtilWindowPickerLabel	utilities.txt	/*UtilWindowPickerLabel*
 quick_term-contents	quick_term.txt	/*quick_term-contents*
 quick_term-examples	quick_term.txt	/*quick_term-examples*
@@ -33,6 +34,7 @@ utilities-commands	utilities.txt	/*utilities-commands*
 utilities-contents	utilities.txt	/*utilities-contents*
 utilities-dap	utilities.txt	/*utilities-dap*
 utilities-dependencies	utilities.txt	/*utilities-dependencies*
+utilities-focus	utilities.txt	/*utilities-focus*
 utilities-introduction	utilities.txt	/*utilities-introduction*
 utilities-lsp_completion	utilities.txt	/*utilities-lsp_completion*
 utilities-lsp_sort	utilities.txt	/*utilities-lsp_sort*
@@ -60,6 +62,12 @@ utilities.clipboard.setup()	utilities.txt	/*utilities.clipboard.setup()*
 utilities.commands.run_and_check()	utilities.txt	/*utilities.commands.run_and_check()*
 utilities.dap.peek_string_value()	utilities.txt	/*utilities.dap.peek_string_value()*
 utilities.dap.prompt_condition()	utilities.txt	/*utilities.dap.prompt_condition()*
+utilities.focus.disable()	utilities.txt	/*utilities.focus.disable()*
+utilities.focus.enable()	utilities.txt	/*utilities.focus.enable()*
+utilities.focus.is_enabled()	utilities.txt	/*utilities.focus.is_enabled()*
+utilities.focus.scope_range()	utilities.txt	/*utilities.focus.scope_range()*
+utilities.focus.scopes	utilities.txt	/*utilities.focus.scopes*
+utilities.focus.toggle()	utilities.txt	/*utilities.focus.toggle()*
 utilities.lsp_completion.complete_inside_identifiers()	utilities.txt	/*utilities.lsp_completion.complete_inside_identifiers()*
 utilities.lsp_sort.deprioritize_test_references()	utilities.txt	/*utilities.lsp_sort.deprioritize_test_references()*
 utilities.lsp_sort.sort_workspace_symbols()	utilities.txt	/*utilities.lsp_sort.sort_workspace_symbols()*

@@ -262,6 +262,10 @@ session, and it is taken out of the answers, leaving a
                                                                *:RelayBackend*
 :RelayBackend [name]    Switches to another of the configured backends;
                         a menu without an argument, the names completed.
+                        Configured: named under `backends` in `setup`,
+                        and `default_backend`; with none named, the
+                        presets that run as they are (not `vllm`
+                        without a `url`).
                         What the last one was asked is stopped and its
                         conversations saved; the answers start over with
                         the new backend's own (|relay-resume|), and the

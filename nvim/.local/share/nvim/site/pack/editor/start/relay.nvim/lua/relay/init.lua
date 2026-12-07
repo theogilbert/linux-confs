@@ -12,9 +12,15 @@ local notify = require("common.notify").new("relay")
 -- the first words of the default one -- and an unknown option said.
 -- `backends` is the user's own map of names; the options whose default
 -- is nil are listed so that setting one is not taken for a typo.
+-- The backends named in `setup`, by name: what `:RelayBackend` offers.
+local named = {}
+
 function M.setup(opts)
   local old = vim.deepcopy(config.keys)
   opts = vim.tbl_extend("force", {}, opts or {})
+  for name in pairs(type(opts.backends) == "table" and opts.backends or {}) do
+    named[name] = true
+  end
   -- Its old name, still taken.
   if opts.backend ~= nil then
     notify("`backend` is now `default_backend`", vim.log.levels.WARN)
@@ -822,11 +828,23 @@ local function switch(name)
   notify("now asking " .. name)
 end
 
---- The backends configured, by name.
+--- The backends configured, by name: those named under `backends` in
+--- `setup`, and the default and current ones; with none named, every
+--- backend that can run as it is (a preset that needs a `url` cannot).
 function M.backend_names()
+  local wanted = vim.deepcopy(named)
+  if next(wanted) == nil then
+    for name in pairs(config.backends) do
+      local _, err = backend.env(name)
+      wanted[name] = not err
+    end
+  end
+  wanted[config.default_backend] = true
+  wanted[backend.current()] = true
   local names = {}
-  for name, spec in pairs(config.backends) do
-    if type(spec) == "table" and spec.cmd then
+  for name, on in pairs(wanted) do
+    local spec = config.backends[name]
+    if on and type(spec) == "table" and spec.cmd then
       table.insert(names, name)
     end
   end
@@ -847,7 +865,7 @@ function M.backend(name)
     end)
   end
   if not vim.tbl_contains(M.backend_names(), name) then
-    return notify("no backend " .. name, vim.log.levels.WARN)
+    return notify(name .. " is not one of the configured backends", vim.log.levels.WARN)
   end
   switch(name)
 end

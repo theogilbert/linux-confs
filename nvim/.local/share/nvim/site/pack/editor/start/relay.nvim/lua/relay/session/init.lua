@@ -21,6 +21,8 @@
 --   modes()    the modes it can be put in, `{ id, name }`
 --   set_mode(id)
 --   can_clear  whether `/clear`, sent as typed, clears it
+--   clear(cb)  where it has one: a new conversation on the same
+--              agent, in place of `/clear`
 --   info       `{ agent, model, mode, agent_mode, context = { used,
 --              size }, cost, commands, session_id }` as the agent
 --              reports them,
@@ -43,7 +45,7 @@ local open = {}
 
 -- The backend's session spec, or nil when it has none.
 function M.spec(name)
-  local backend = config.backends[name or config.backend]
+  local backend = config.backends[name or require("relay.backend").current()]
   local spec = backend and backend.session
   if not spec or not kinds[spec.kind] then
     return nil
@@ -108,7 +110,7 @@ end
 function M.list(cb)
   local spec = M.spec()
   if not spec then
-    return cb(("%s has no session"):format(config.backend))
+    return cb(("%s has no session"):format(require("relay.backend").current()))
   end
   if spec.kind ~= "acp" then
     return cb(nil, require("relay.transcript").list())
@@ -152,7 +154,7 @@ function M.open(mode, opts)
   mode = mode or require("relay.permission").mode()
   local spec, backend = M.spec()
   if not spec then
-    return nil, ("%s has no session"):format(config.backend)
+    return nil, ("%s has no session"):format(require("relay.backend").current())
   end
   local cmd = vim.list_extend({}, spec.cmd)
   -- The tools it may use and what it must ask about, as this backend
@@ -175,14 +177,18 @@ function M.open(mode, opts)
   if vim.fn.executable(cmd[1]) == 0 then
     return nil, cmd[1] .. " is not on $PATH"
   end
+  local env, err = require("relay.backend").env()
+  if err then
+    return nil, err
+  end
   local ok, s = pcall(require(kinds[spec.kind]).start, cmd, {
     mode = mode,
-    agent = config.backend,
+    agent = require("relay.backend").current(),
     model = backend.model,
     resume = opts.resume,
     history = opts.history,
     listing = opts.listing,
-    env = spec.env,
+    env = env,
   })
   if not ok then
     return nil, tostring(s)

@@ -14,11 +14,21 @@ local notify = require("common.notify").new("relay")
 -- is nil are listed so that setting one is not taken for a typo.
 function M.setup(opts)
   local old = vim.deepcopy(config.keys)
-  require("common.config").merge(config, opts or {}, {
+  opts = vim.tbl_extend("force", {}, opts or {})
+  -- Its old name, still taken.
+  if opts.backend ~= nil then
+    notify("`backend` is now `default_backend`", vim.log.levels.WARN)
+    opts.default_backend, opts.backend = opts.backend, nil
+  end
+  require("common.config").merge(config, opts, {
     name = "relay",
     open = { "backends" },
     optional = { "terminal.format", "answer.size" },
   })
+  -- A new default is the one that answers, whatever was switched to.
+  if opts.default_backend ~= nil then
+    backend.use(nil)
+  end
   require("relay.keys").rebind(old)
 end
 
@@ -121,6 +131,9 @@ local function with_input(text, label, fn, draft)
       origin = origin,
       submit = config.keys.submit,
       newline = config.keys.newline,
+      normal = config.keys.normal,
+      hide = config.keys.hide,
+      close = config.keys.close,
       items = command_items,
       paste = paste_options(),
     }, fn)
@@ -141,6 +154,7 @@ local function with_input(text, label, fn, draft)
     dock = config.prompt.style ~= "float" and origin or nil,
     submit = config.keys.submit,
     newline = config.keys.newline,
+    normal = config.keys.normal,
     paste = paste_options(),
   }, function(typed, shown)
     if typed == "" then
@@ -160,8 +174,8 @@ end
 -- What a question is waiting on, for the line under it: which CLI and
 -- model, and what was sent to it.
 local function waiting_for(ctx)
-  local spec = config.backends[config.backend] or {}
-  local who = config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
+  local spec = config.backends[backend.current()] or {}
+  local who = backend.current() .. (spec.model and (" (" .. spec.model .. ")") or "")
   local w = ctx.window
   local sent = (w.first == 1 and w.last == ctx.total)
       and ("all %d lines of %s"):format(ctx.total, ctx.path)
@@ -175,8 +189,8 @@ end
 
 -- What the line under a question in thread `th` says while it waits.
 local function waiting_on(th)
-  local spec = config.backends[config.backend] or {}
-  local who = config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
+  local spec = config.backends[backend.current()] or {}
+  local who = backend.current() .. (spec.model and (" (" .. spec.model .. ")") or "")
   return th:resumes() and ("waiting for %s, the conversation resumed"):format(who)
     or th:resuming() and ("waiting for %s, the thread resent to a new process"):format(who)
     or ("waiting for %s"):format(who)
@@ -238,7 +252,7 @@ local function settle(th, go, fresh)
     title = " relay ",
     detail = {
       ("Resuming sends it to %s again, which may cost; a new one starts empty."):format(
-        config.backend
+        backend.current()
       ),
     },
     -- A sentence: wrapped rather than cut at the edge.
@@ -296,7 +310,8 @@ function M.edit(first, last, instruction)
     instruction,
     label,
     function(text, shown)
-      local ctx = context.gather(buf, { first, last })
+      -- An agent reads the rest of the file itself where it needs to.
+      local ctx = context.gather(buf, { first, last }, nil, { near = threaded })
       if threaded then
         -- The agent edits the file on disk: what is on screen has to be
         -- what it reads.
@@ -317,7 +332,7 @@ function M.edit(first, last, instruction)
       end
       local before = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
       local tick = vim.api.nvim_buf_get_changedtick(buf)
-      notify("asking " .. config.backend .. "...")
+      notify("asking " .. backend.current() .. "...")
       backend.run(prompt.edit(ctx, text), function(err, reply)
         -- The message said while waiting goes with the wait.
         vim.api.nvim_echo({}, false, {})
@@ -367,7 +382,8 @@ function M.ask(first, last, question)
     end)
   end
   with_input(question, label, function(text, shown)
-    local ctx = context.gather(buf, range, cursor)
+    local ctx =
+      context.gather(buf, range, cursor, { near = require("relay.session").spec() ~= nil })
     local ref = range and ("%s:%d-%d"):format(ctx.path, first, last)
       or ("%s:%d"):format(ctx.path, cursor)
     local icon = config.answer.icons.ask
@@ -461,7 +477,7 @@ end
 function M.chat(first, last, message)
   if not require("relay.session").spec() then
     return notify(
-      ("%s has no session; a chat needs one (claude or copilot)"):format(config.backend),
+      ("%s has no session; a chat needs one (claude or copilot)"):format(backend.current()),
       vim.log.levels.WARN
     )
   end
@@ -492,14 +508,14 @@ function M.chat(first, last, message)
       })
     end
     local th = require("relay.thread").new(nil, { chat = true })
-    local spec = config.backends[config.backend] or {}
+    local spec = config.backends[backend.current()] or {}
     local section = require("relay.answer").start(shown or text, {
       label = sel and sel.label or ("chat · " .. project),
       file = sel and sel.file,
       line = sel and sel.line,
       origin = sel and sel.origin or vim.api.nvim_get_current_win(),
       waiting = ("waiting for %s"):format(
-        config.backend .. (spec.model and (" (" .. spec.model .. ")") or "")
+        backend.current() .. (spec.model and (" (" .. spec.model .. ")") or "")
       ),
       thread = th,
     })
@@ -594,7 +610,7 @@ local function resumed(id, entries, agent)
   answer.replay(th, entries)
   if #entries == 0 then
     local section = answer.start("/resume " .. id, { thread = th, after = th.last })
-    section.done(("%s conversation %s: reply to go on with it"):format(config.backend, id), {
+    section.done(("%s conversation %s: reply to go on with it"):format(backend.current(), id), {
       quiet = true,
     })
     table.insert(th.sections, section)
@@ -642,13 +658,13 @@ function M.resume(id)
   local session = require("relay.session")
   local spec = session.spec()
   if not spec then
-    return notify(config.backend .. " has no session to resume", vim.log.levels.WARN)
+    return notify(backend.current() .. " has no session to resume", vim.log.levels.WARN)
   end
   if not id or id == "" then
     -- An ACP agent is started to be asked, which takes a moment.
     if spec.kind == "acp" then
       vim.api.nvim_echo(
-        { { ("relay: asking %s for its conversations…"):format(config.backend) } },
+        { { ("relay: asking %s for its conversations…"):format(backend.current()) } },
         false,
         {}
       )
@@ -661,7 +677,7 @@ function M.resume(id)
         return notify(err, vim.log.levels.WARN)
       end
       if #list == 0 then
-        return notify(("no %s conversation to resume in this project"):format(config.backend))
+        return notify(("no %s conversation to resume in this project"):format(backend.current()))
       end
       require("common.pick").select(list, {
         prompt = "relay: resume",
@@ -735,7 +751,7 @@ end
 --- line shows it), or asks which.
 function M.mode(name)
   if not require("relay.session").spec() then
-    return notify(config.backend .. " has no session, and so no modes", vim.log.levels.WARN)
+    return notify(backend.current() .. " has no session, and so no modes", vim.log.levels.WARN)
   end
   local th, modes = moded()
   if not name or name == "" then
@@ -759,7 +775,7 @@ end
 --- The next of the conversation's modes, as `<S-Tab>` goes round them.
 function M.cycle_mode()
   if not require("relay.session").spec() then
-    return notify(config.backend .. " has no session, and so no modes", vim.log.levels.WARN)
+    return notify(backend.current() .. " has no session, and so no modes", vim.log.levels.WARN)
   end
   local th, modes = moded()
   local current = th and th.mode or require("relay.permission").mode()
@@ -783,6 +799,57 @@ function M.mode_names()
   return vim.tbl_map(function(m)
     return m.id
   end, modes)
+end
+
+-- Makes `name` the backend that answers: what was being asked of the
+-- last one is stopped and its conversations saved, to come back when
+-- it is switched to again; the answers start over with the new one's.
+local function switch(name)
+  if name == backend.current() then
+    return notify("already asking " .. name)
+  end
+  backend.cancel()
+  local history = require("relay.history")
+  history.save()
+  local answer = require("relay.answer")
+  local shown = answer.reset()
+  require("relay.session").close_all()
+  history.reset()
+  backend.use(name)
+  if shown then
+    answer.toggle()
+  end
+  notify("now asking " .. name)
+end
+
+--- The backends configured, by name.
+function M.backend_names()
+  local names = {}
+  for name, spec in pairs(config.backends) do
+    if type(spec) == "table" and spec.cmd then
+      table.insert(names, name)
+    end
+  end
+  table.sort(names)
+  return names
+end
+
+--- Switches to backend `name`, or to one picked from the configured.
+function M.backend(name)
+  if not name or name == "" then
+    return require("common.pick").select(M.backend_names(), {
+      prompt = "relay: backend",
+      format = function(n)
+        return n == backend.current() and (n .. " (current)") or n
+      end,
+    }, function(n)
+      switch(n)
+    end)
+  end
+  if not vim.tbl_contains(M.backend_names(), name) then
+    return notify("no backend " .. name, vim.log.levels.WARN)
+  end
+  switch(name)
 end
 
 function M.cancel()

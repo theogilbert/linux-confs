@@ -1,6 +1,7 @@
 :RelayAccept	relay.txt	/*:RelayAccept*
 :RelayAnswers	relay.txt	/*:RelayAnswers*
 :RelayAsk	relay.txt	/*:RelayAsk*
+:RelayBackend	relay.txt	/*:RelayBackend*
 :RelayCancel	relay.txt	/*:RelayCancel*
 :RelayChat	relay.txt	/*:RelayChat*
 :RelayEdit	relay.txt	/*:RelayEdit*
@@ -12,6 +13,8 @@
 relay-commands	relay.txt	/*relay-commands*
 relay-contents	relay.txt	/*relay-contents*
 relay-intro	relay.txt	/*relay-intro*
+relay-keys.approvals	relay.txt	/*relay-keys.approvals*
+relay-keys.normal	relay.txt	/*relay-keys.normal*
 relay-mcp	relay.txt	/*relay-mcp*
 relay-plan	relay.txt	/*relay-plan*
 relay-reply	relay.txt	/*relay-reply*
@@ -21,4 +24,5 @@ relay-send	relay.txt	/*relay-send*
 relay-setup	relay.txt	/*relay-setup*
 relay-slash	relay.txt	/*relay-slash*
 relay-usage	relay.txt	/*relay-usage*
+relay-vllm	relay.txt	/*relay-vllm*
 relay.txt	relay.txt	/*relay.txt*

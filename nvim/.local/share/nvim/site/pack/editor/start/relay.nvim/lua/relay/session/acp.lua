@@ -374,35 +374,39 @@ function Session:finish(err, text, meta)
   end
 end
 
--- What the conversation has cost, where the agent says it only when
--- asked (copilot's `/usage`, "Requests: 58.46 AI Credits (1h 9m)"):
--- asked after each turn, its reply kept from the answers, the credits
--- in `info.cost`. A count of premium requests (an account billed by
--- request) is not shown.
-function Session:tally()
-  if
-    self.tallying
-    or not self.id
-    or not self:alive()
-    or not vim.tbl_contains(self.info.commands or {}, "usage")
-  then
-    return
+--- One of the agent's own commands (`/usage`), answered as text
+--- without a turn, what it says kept from the answers: `cb(err, said)`.
+function Session:command(text, cb)
+  if self.tallying or not self.id or not self:alive() then
+    return cb("the agent is busy or not running")
   end
   local tallying = { chunks = {}, after = {} }
   self.tallying = tallying
   self:request("session/prompt", {
     sessionId = self.id,
-    prompt = { { type = "text", text = "/usage" } },
+    prompt = { { type = "text", text = text } },
   }, function(err)
     self.tallying = nil
-    local said = table.concat(tallying.chunks)
-    local n = said:match("Requests:%s*([%d%.,]+)%s*AI [Cc]redits")
+    cb(err, table.concat(tallying.chunks))
+    for _, fn in ipairs(tallying.after) do
+      fn()
+    end
+  end)
+end
+
+-- What the conversation has cost, where the agent says it only when
+-- asked (copilot's `/usage`, "Requests: 58.46 AI Credits (1h 9m)"):
+-- asked after each turn, the credits in `info.cost`. A count of
+-- premium requests (an account billed by request) is not shown.
+function Session:tally()
+  if self.tallying or not vim.tbl_contains(self.info.commands or {}, "usage") then
+    return
+  end
+  self:command("/usage", function(err, said)
+    local n = said and said:match("Requests:%s*([%d%.,]+)%s*AI [Cc]redits")
     if not err and n then
       self.info.cost = n .. " AIC"
       require("relay.session").changed()
-    end
-    for _, fn in ipairs(tallying.after) do
-      fn()
     end
   end)
 end
@@ -616,8 +620,33 @@ function Session:mode_name(id)
 end
 
 -- An ACP agent clears where it listed a `clear` command.
-function Session:can_clear()
-  return vim.tbl_contains(self.info.commands or {}, "clear")
+--- A new conversation on the same agent: a `session/new`, rather than
+--- its own `/clear`, which copilot does not always honour. The model
+--- picked and the agent's mode are kept. `cb(err)`.
+function Session:clear(cb)
+  if self.turn then
+    return cb("still answering the last message")
+  end
+  local model, mode = self.model_id, self.agent_mode_id
+  self:request("session/new", { cwd = vim.fn.getcwd(), mcpServers = {} }, function(err, result)
+    if err or not (result or {}).sessionId then
+      return cb("session/new: " .. (err or "no session id"))
+    end
+    self.id = result.sessionId
+    self.info.session_id = result.sessionId
+    self.calls, self.asked, self.refused, self.untold = {}, {}, {}, nil
+    self.plan = require("relay.plan").new()
+    self:opened(result)
+    if mode and mode ~= self.agent_mode_id then
+      self:switch(mode)
+    end
+    if model then
+      return self:set_model(model, function()
+        cb(nil)
+      end)
+    end
+    cb(nil)
+  end)
 end
 
 -- relay's read-only and ask, then the agent's own modes where it has
@@ -684,6 +713,7 @@ function Session:set_model(id, cb)
   end
   self:request(method, params, function(err)
     if not err then
+      self.model_id = id
       for _, m in ipairs(self:models()) do
         if m.id == id then
           self.info.model = m.name

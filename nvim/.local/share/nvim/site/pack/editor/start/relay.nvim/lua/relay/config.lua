@@ -2,9 +2,61 @@
 -- overlays theirs onto it. No requires and no side effects, so
 -- `plugin/relay.lua` can read the keys out of it at startup without
 -- loading anything else.
+
+-- Claude Code's, for the backends that run it (claude, vllm).
+
+-- `ask.tools` and the starting mode as flags: every tool of `builtin`
+-- and `ask.tools` offered, so the mode can be switched later, the reads
+-- allowed beforehand and the rest asked of relay over stdio, which
+-- refuses them in read-only mode. Not AskUserQuestion: a question is
+-- asked in the answer, and replied to there.
+local function claude_tools(list, mode, builtin)
+  -- Accepting edits is relay's, so that it sees each one.
+  local claude_mode = ({ plan = "plan", auto = "auto" })[mode]
+  local flags = {
+    "--permission-mode",
+    claude_mode or "manual",
+    "--permission-prompt-tool",
+    "stdio",
+    "--disallowedTools",
+    "AskUserQuestion",
+  }
+  -- Its plan: `TodoWrite` allowed is what gives `-p` its task
+  -- tools, which write nothing but the plan.
+  local names = table.concat(vim.list_extend({ "TodoWrite" }, list), ",")
+  vim.list_extend(flags, { "--allowedTools", names })
+  if builtin then
+    -- An MCP tool is not one of claude's own: `--tools` would
+    -- not know it.
+    local offered = vim.deepcopy(builtin)
+    for _, name in ipairs(list) do
+      if not name:find("^mcp__") and not vim.tbl_contains(offered, name) then
+        table.insert(offered, name)
+      end
+    end
+    vim.list_extend(flags, { "--tools", table.concat(offered, ",") })
+  end
+  return flags
+end
+
+-- `--output-format json` is one object whose `result` is the reply, or
+-- the error when `is_error` is set.
+local function claude_parse(stdout)
+  local last = stdout:match("([^\n]+)%s*$") or ""
+  local ok, out = pcall(vim.json.decode, last)
+  if not ok or type(out) ~= "table" then
+    return nil, "unreadable reply: " .. stdout:sub(1, 200)
+  end
+  if out.is_error then
+    return nil, tostring(out.result or out.subtype or "error")
+  end
+  return out.result or ""
+end
+
 return {
-  -- Which entry of `backends` answers requests.
-  backend = "claude",
+  -- Which entry of `backends` answers requests, until `:RelayBackend`
+  -- switches to another.
+  default_backend = "claude",
 
   -- How to reach each LLM CLI. A backend is:
   --   cmd          the command, as a list
@@ -14,6 +66,11 @@ return {
   --                no length limit
   --   parse        function(stdout) -> text | nil, error; nil keeps
   --                stdout as it is
+  --   env          optional, set in the command's environment and its
+  --                session's (a session's own `env` over it), e.g. to
+  --                point the CLI at another server; or
+  --                function(backend) -> table, erroring with what is
+  --                missing
   --   session      optional, `{ kind, cmd }`: a command kept running
   --                for `:RelayAsk`, see `relay.session`
   -- Every backend is run with no tools, or as close as its CLI allows:
@@ -57,54 +114,9 @@ return {
         -- "TaskUpdate", "ToolSearch" }, without Skill (the user's
         -- skills listed, 6k), Task (subagents) and the rest.
         builtin = nil,
-        -- `ask.tools` and the starting mode as flags: every tool of
-        -- `builtin` and `ask.tools` offered, so the mode can be
-        -- switched later, the reads allowed beforehand and the rest
-        -- asked of relay over stdio, which refuses them in read-only
-        -- mode. Not AskUserQuestion: a question is asked in the
-        -- answer, and replied to there.
-        tools = function(list, mode, builtin)
-          -- Accepting edits is relay's, so that it sees each one.
-          local claude_mode = ({ plan = "plan", auto = "auto" })[mode]
-          local flags = {
-            "--permission-mode",
-            claude_mode or "manual",
-            "--permission-prompt-tool",
-            "stdio",
-            "--disallowedTools",
-            "AskUserQuestion",
-          }
-          -- Its plan: `TodoWrite` allowed is what gives `-p` its task
-          -- tools, which write nothing but the plan.
-          local names = table.concat(vim.list_extend({ "TodoWrite" }, list), ",")
-          vim.list_extend(flags, { "--allowedTools", names })
-          if builtin then
-            -- An MCP tool is not one of claude's own: `--tools` would
-            -- not know it.
-            local offered = vim.deepcopy(builtin)
-            for _, name in ipairs(list) do
-              if not name:find("^mcp__") and not vim.tbl_contains(offered, name) then
-                table.insert(offered, name)
-              end
-            end
-            vim.list_extend(flags, { "--tools", table.concat(offered, ",") })
-          end
-          return flags
-        end,
+        tools = claude_tools,
       },
-      -- `--output-format json` is one object whose `result` is the
-      -- reply, or the error when `is_error` is set.
-      parse = function(stdout)
-        local last = stdout:match("([^\n]+)%s*$") or ""
-        local ok, out = pcall(vim.json.decode, last)
-        if not ok or type(out) ~= "table" then
-          return nil, "unreadable reply: " .. stdout:sub(1, 200)
-        end
-        if out.is_error then
-          return nil, tostring(out.result or out.subtype or "error")
-        end
-        return out.result or ""
-      end,
+      parse = claude_parse,
     },
     -- GitHub Copilot CLI. Without `--allow-tool` flags it is denied
     -- every tool in prompt mode.
@@ -122,6 +134,61 @@ return {
         model_flag = false,
       },
     },
+    -- A model served by vLLM (or any server speaking Anthropic's
+    -- Messages API, `/v1/messages`), run by Claude Code: set `url` and
+    -- `model`, the name the server serves it under (`/v1/models`). Its
+    -- own claude directory, `config_dir`, keeps its conversations,
+    -- settings and MCP servers apart from your claude's.
+    vllm = {
+      url = nil, -- e.g. "http://gpu-box:8000"
+      model = nil, -- e.g. "Qwen/Qwen3.6-35B-A3B"
+      key = nil, -- the server's `--api-key`, where it has one
+      config_dir = "~/.claude-vllm",
+      cmd = { "claude", "-p", "--output-format", "json", "--tools", "", "--no-session-persistence" },
+      model_flag = "--model",
+      parse = claude_parse,
+      env = function(b)
+        if not b.url then
+          error("backends.vllm.url is not set: the server, e.g. http://gpu-box:8000", 0)
+        end
+        if not b.model then
+          error("backends.vllm.model is not set: the name the server serves it under", 0)
+        end
+        return {
+          ANTHROPIC_BASE_URL = b.url,
+          ANTHROPIC_AUTH_TOKEN = b.key or "none",
+          -- What claude asks of its smaller models (titles, summaries,
+          -- subagents) goes to the same one.
+          ANTHROPIC_DEFAULT_OPUS_MODEL = b.model,
+          ANTHROPIC_DEFAULT_SONNET_MODEL = b.model,
+          ANTHROPIC_DEFAULT_HAIKU_MODEL = b.model,
+          CLAUDE_CODE_SUBAGENT_MODEL = b.model,
+          CLAUDE_CONFIG_DIR = b.config_dir and vim.fn.expand(b.config_dir) or nil,
+          -- Nothing sent to Anthropic: no telemetry, error reports or
+          -- update checks.
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1",
+          ENABLE_CLAUDEAI_MCP_SERVERS = "false",
+        }
+      end,
+      session = {
+        kind = "stream-json",
+        cmd = {
+          "claude",
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--include-partial-messages",
+        },
+        resume = function(id)
+          return { "--resume", id }
+        end,
+        builtin = nil,
+        tools = claude_tools,
+      },
+    },
   },
 
   -- Milliseconds before a request is given up on; an agent's turn,
@@ -137,6 +204,10 @@ return {
     -- selection (treesitter), when there is one no longer than
     -- `max_file_lines`; `around` lines either side otherwise.
     scope = true,
+    -- What changed since the last commit (unsaved changes too) on the
+    -- selection or the cursor's line and this many lines either side,
+    -- sent as a short diff; false for none.
+    diff = 2,
   },
 
   -- Where `:RelaySend` sends a reference to the selection: a running
@@ -223,7 +294,7 @@ return {
     ask = "<leader>ra",
     send = "<leader>rs",
     chat = "<leader>rc",
-    -- Normal mode: show or close the answers split.
+    -- Normal mode: toggle the answers pane, shown or closed.
     answers = "<leader>rp",
     -- Normal mode: back into the prompt over the answers, typing; a
     -- new one, as `chat`, where none is open.
@@ -241,6 +312,10 @@ return {
     -- may be a list; `<CR>` in normal mode always sends. For Enter as
     -- a new line: `submit = "<C-s>", newline = "<CR>"`.
     submit = "<CR>",
+    -- In the prompt, in insert mode: out of typing without leaving it,
+    -- as in a terminal; there, over the answers, `hide` and `close` do
+    -- what they do in the answers.
+    normal = "<C-S-n>",
     -- In the answers buffer: reply to the answer under the cursor, in
     -- its thread (backends with a `session` only).
     reply = "r",
@@ -253,6 +328,10 @@ return {
     -- session, after asking.
     hide = "q",
     close = "Q",
+    -- In the answers buffer, with copilot: what it approves by itself
+    -- in this project (its "don't ask again" answers), which the
+    -- status line counts.
+    approvals = "ga",
     newline = { "<S-CR>", "<C-j>" },
   },
 }

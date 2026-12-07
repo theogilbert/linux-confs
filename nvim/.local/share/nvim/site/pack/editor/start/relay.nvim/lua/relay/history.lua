@@ -1,7 +1,7 @@
 -- The conversations of a project, kept between sessions: each thread's
 -- questions and answers, the code it was asked about and its mode, in
 -- a file under `stdpath("state")/relay` named for the working
--- directory. Put back in the answers buffer the first time it is
+-- directory and the backend, so each backend has its own. Put back in the answers buffer the first time it is
 -- opened, where a reply to one resends it to a new agent as any idle
 -- thread is. `answer.persist = false` keeps nothing.
 local config = require("relay.config")
@@ -17,11 +17,22 @@ local threads = {}
 local restored = false
 
 local function path()
-  local name = vim.fn.sha256(vim.fn.getcwd()):sub(1, 16) .. ".json"
-  return require("common.store").path("relay", name, "state")
+  local store = require("common.store")
+  local base = vim.fn.sha256(vim.fn.getcwd()):sub(1, 16)
+  local backend = tostring(require("relay.backend").current()):gsub("[^%w_-]", "_")
+  local name = ("%s-%s.json"):format(base, backend)
+  local file = store.path("relay", name, "state")
+  -- From before the history was kept by backend: the first backend to
+  -- look takes it.
+  local old = store.path("relay", base .. ".json", "state")
+  if not vim.uv.fs_stat(file) and vim.uv.fs_stat(old) then
+    os.rename(old, file)
+  end
+  return file
 end
 
 function M.add(th)
+  th.backend = th.backend or require("relay.backend").current()
   table.insert(threads, th)
 end
 
@@ -81,7 +92,8 @@ function M.save()
   end
   local out = {}
   for _, th in ipairs(threads) do
-    if #th.entries > 0 then
+    -- A thread begun before `setup` changed the backend is that one's.
+    if #th.entries > 0 and th.backend == require("relay.backend").current() then
       table.insert(out, {
         ctx = th.ctx,
         chat = th.chat,
@@ -109,6 +121,7 @@ function M.restore()
   for _, t in ipairs(type(data.threads) == "table" and data.threads or {}) do
     if type(t.entries) == "table" and #t.entries > 0 then
       local th = require("relay.thread").load(t)
+      th.backend = require("relay.backend").current()
       table.insert(back, th)
       table.insert(out, { thread = th, entries = t.entries })
     end
@@ -118,6 +131,14 @@ function M.restore()
     table.insert(threads, 1, back[i])
   end
   return out
+end
+
+--- Lets go of this session's threads, what is on disk kept: the
+--- configured backend's are restored the next time the answers are
+--- made, as after a restart.
+function M.reset()
+  threads = {}
+  restored = false
 end
 
 --- Forgets every conversation, here and on disk.

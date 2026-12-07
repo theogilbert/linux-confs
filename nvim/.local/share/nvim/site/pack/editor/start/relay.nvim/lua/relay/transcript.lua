@@ -1,13 +1,15 @@
 -- Claude Code's own record of its conversations: one JSON-lines file
 -- per session under `~/.claude/projects/<working directory>/`, the
 -- directory named with every character but letters and digits made a
--- `-`. Read to list what can be resumed (`:RelayResume`) and to show
+-- `-`, under `CLAUDE_CONFIG_DIR` where the backend's env sets it (a
+-- backend of its own keeps its conversations apart). Read to list what can be resumed (`:RelayResume`) and to show
 -- what was said in one, wherever it was started -- a terminal, an IDE,
 -- relay.
 local M = {}
 
 local function root()
-  local base = vim.env.CLAUDE_CONFIG_DIR
+  local env = require("relay.backend").env() or {}
+  local base = env.CLAUDE_CONFIG_DIR or vim.env.CLAUDE_CONFIG_DIR
   if not base or base == "" then
     base = vim.fn.expand("~/.claude")
   end

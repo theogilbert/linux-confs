@@ -69,6 +69,18 @@ end, {
   desc = "relay: switch the conversation's mode",
 })
 
+-- Who answers: another of the configured backends, its conversations
+-- started afresh.
+vim.api.nvim_create_user_command("RelayBackend", function(o)
+  require("relay").backend(o.args)
+end, {
+  nargs = "?",
+  complete = function()
+    return require("relay").backend_names()
+  end,
+  desc = "relay: switch to another backend",
+})
+
 vim.api.nvim_create_user_command("RelayCancel", function()
   require("relay").cancel()
 end, { desc = "relay: stop the requests in flight" })

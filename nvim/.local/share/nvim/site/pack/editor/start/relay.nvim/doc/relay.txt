@@ -8,6 +8,7 @@ CONTENTS                                                      *relay-contents*
   3. The review ............................................... |relay-review|
   4. Sending to an agent ........................................ |relay-send|
   5. Setup ..................................................... |relay-setup|
+  6. A model on vLLM ............................................ |relay-vllm|
 
 ==============================================================================
 1. INTRODUCTION                                                  *relay-intro*
@@ -52,7 +53,7 @@ instructions and questions.
                         in a split with no line numbers or sign column.
                         The question is quoted with `> `, grey
                         (`RelayQuestionPending`) until answered, then
-                        `RelayQuestion` (linked to `Title`); its icon
+                        `RelayQuestion` (linked to `Special`); its icon
                         `RelayIconAsk` or `RelayIconEdit`. Under it, `path:line` in
                         italics (`RelayReference`): `<C-]>` on it goes to
                         the code. While waiting, a line (`RelayWaiting`,
@@ -135,8 +136,8 @@ closed after `answer.idle`, when the answers buffer is wiped and when
 Neovim exits; a reply after that resends the thread to a new one.
 
                                                                 *:RelayAnswers*
-:RelayAnswers           Shows the answers split, or closes the one in
-                        this tab. Key: `<leader>rp`.
+:RelayAnswers           Toggles the answers pane: shows it, or closes
+                        the one in this tab. Key: `<leader>rp`.
 
                                                                 *:RelayPrompt*
 :RelayPrompt            Goes back into the prompt over the answers, in
@@ -155,8 +156,9 @@ Calendar, Drive...) are left out of relay's claude: `session.env`.
 
                                                                *relay-resume*
 The conversations of a project are kept between sessions, in
-`stdpath("state")/relay` (one file per working directory, the latest
-20). The first time the answers are opened after a restart they are
+`stdpath("state")/relay` (one file per working directory and backend,
+the latest 20), so one backend's answers never come back under another.
+The first time the answers are opened after a restart they are
 back as they were, thinking, tool calls and stopped answers included.
 A reply to one picks it up by its id where the agent
 still has it (claude keeps its conversations, relay's too, under
@@ -181,7 +183,9 @@ buffer forgets them; `answer.persist = false` keeps nothing.
                         typed in a prompt does the same. The backend's
                         `session.resume(id)` gives the flags (claude:
                         `--resume <id>`). Relay's own can be continued
-                        with `claude --resume <id>`. An ACP agent
+                        with `claude --resume <id>`. Where the
+                        backend's `env` sets `CLAUDE_CONFIG_DIR`, they
+                        are looked for there. An ACP agent
                         (copilot) is asked instead: `session/list` for
                         the list, `session/load` to show one as it
                         replays it; a reply to an idle conversation
@@ -213,8 +217,10 @@ answer as `queued`, and goes once the answer is done or stopped, in
 the order sent. Each one sends the
 conversation again, so it costs.
 
-`/clear` goes to the agent where it clears on it (claude; an ACP agent
-listing a `clear` command), and closes the agent otherwise. Either way
+`/clear` goes to claude, which clears on it; an ACP agent (copilot) is
+asked for a new conversation (`session/new`), its model and mode kept,
+since its own `/clear` does not always clear; any other agent is
+closed. Either way
 relay forgets what was said, so nothing is resent or kept for the next
 session, and it is taken out of the answers, leaving a
 `conversation cleared` line; other conversations there stay.
@@ -252,6 +258,15 @@ session, and it is taken out of the answers, leaving a
                         without an argument. `<S-Tab>` in the answers
                         goes round them. The agent is told with the next
                         message. See `ask.permissions` for the modes.
+
+                                                               *:RelayBackend*
+:RelayBackend [name]    Switches to another of the configured backends;
+                        a menu without an argument, the names completed.
+                        What the last one was asked is stopped and its
+                        conversations saved; the answers start over with
+                        the new backend's own (|relay-resume|), and the
+                        next question starts a new conversation. The
+                        answers' status line names the backend.
 
                                                                 *:RelayCancel*
 :RelayCancel            Stops every request in flight.
@@ -300,8 +315,10 @@ then moves to the agent.
 `require("relay").setup({...})` is optional. Tables are merged into the
 defaults, lists replaced whole. Any key can be `false`.
 
-backend                 Which entry of `backends` answers. Default
-                        `"claude"`.
+default_backend         Which entry of `backends` answers, until
+                        |:RelayBackend| switches. Default `"claude"`.
+                        `backend`, its old name, is still taken, with a
+                        warning.
 
 backends.{name}         A backend:
                           `cmd`          the command, as a list
@@ -311,6 +328,12 @@ backends.{name}         A backend:
                                          it the prompt goes to stdin
                           `parse`        `function(stdout)` returning the
                                          text, or nil and an error
+                          `env`          set in the environment of `cmd`
+                                         and of the session (its own
+                                         `env` over it): a table, or
+                                         `function(backend)` returning
+                                         one; its error is reported
+                                         instead of running anything
                           `session`      `{ kind, cmd, env, tools }`: a command
                                          kept running for |:RelayAsk|, so
                                          answers stream and take
@@ -340,11 +363,13 @@ backends.{name}         A backend:
                                          backend's, false for none.
                                          `false` asks
                                          one-shot.
-                        `claude` and `copilot` are defined. copilot's
-                        session speaks ACP (`copilot --acp --stdio`):
-                        relay allows its reads and searches and refuses
-                        every other tool. The copilot preset is tested
-                        against a stand-in, not copilot itself.
+                        `claude`, `copilot` and `vllm` are defined.
+                        copilot's session speaks ACP (`copilot --acp
+                        --stdio`): relay allows its reads and searches
+                        and refuses every other tool. The copilot preset
+                        is tested against a stand-in, not copilot
+                        itself. `vllm` asks a model you serve yourself:
+                        see |relay-vllm|.
 
 timeout                 Milliseconds before a request is given up on;
                         for an agent with a session, once it has said
@@ -352,11 +377,20 @@ timeout                 Milliseconds before a request is given up on;
                         working. Default 120000.
 
 context.max_file_lines  A file up to this long is sent whole. Default 500.
+                        With a selection, an agent with a session is
+                        sent only the code around it (as below) whatever
+                        the file's length: it reads the rest itself.
 context.scope           Otherwise, the function, method or class around
                         the selection (treesitter), when there is one no
                         longer than `max_file_lines`. Default true.
 context.around          Failing that, the lines either side of the
                         selection that are sent. Default 60.
+context.diff            What changed since the last commit on the
+                        selection or the cursor's line and this many
+                        lines either side, unsaved changes included, is
+                        sent as a short diff (at most 40 lines; nothing
+                        outside a git repository). false for none.
+                        Default 2.
 
 terminal.match          Process names that count as an agent. Default
                         `{ "claude" }`.
@@ -435,7 +469,12 @@ ask.permissions         The mode a conversation starts in: what else the
                         approval copilot remembers) is already written:
                         relay warns and puts the conversation in accept
                         edits, the mode the agent is in fact in; a
-                        fetch run unasked is warned about.
+                        fetch run unasked is warned about. The status
+                        line counts what copilot has saved as approved
+                        for this project (`2 allowed here (ga)`,
+                        `RelayStatusAllowed`); |relay-keys.approvals|
+                        lists them, read from
+                        `~/.copilot/permissions-config.json`.
                         copilot runs its reads, searches and the
                         commands it holds to be read-only (`ls`, `cat`,
                         `git status`) without asking, in any mode. A
@@ -472,7 +511,11 @@ prompt.style            How an instruction, a question or a reply is
                         `<Esc>` leaves it for the answers, what was
                         typed kept, as going to another window does:
                         `i` (or any key that starts typing) there goes
-                        back to it, `q` closes the pane. `<C-c>` in it
+                        back to it, `q` closes the pane. `<C-S-n>`
+                        (|relay-keys.normal|) leaves typing but stays
+                        in the prompt; there `q` and `Q` close the pane
+                        (what was typed kept) or end the conversations,
+                        as in the answers. `<C-c>` in it
                         stops the answer being written, what was typed
                         kept; with none, `<C-c>` or `:q` drops it, and
                         a question asked meanwhile takes over its text. `<Up>` on its
@@ -526,7 +569,8 @@ keys.edit, keys.ask, keys.send, keys.chat
                         Global keys, in normal and visual mode. Defaults
                         `<leader>re`, `<leader>ra`, `<leader>rs`,
                         `<leader>rc`.
-keys.answers            Global key, normal mode: |:RelayAnswers|.
+keys.answers            Global key, normal mode: toggles the answers
+                        pane (|:RelayAnswers|).
                         Default `<leader>rp`.
 keys.prompt             Global key, normal mode: |:RelayPrompt|.
                         Default `<leader>ri`.
@@ -550,6 +594,13 @@ keys.hide, keys.close   In the answers buffer: close the window, the
                         conversations kept; end them all and forget
                         them, after asking through `vim.ui.select`.
                         Defaults `q` and `Q`.
+keys.approvals                                  *relay-keys.approvals*
+                        In the answers buffer, with copilot: what it
+                        approves by itself in this project (its "don't
+                        ask again" answers, which relay's modes do not
+                        hold), in a float: `o` opens copilot's file, `R`
+                        clears them with its `/reset-allowed-tools`,
+                        after asking. Default `ga`.
 keys.submit, keys.newline
                         In the prompt for an instruction or a question,
                         which takes several lines: the insert-mode keys
@@ -562,5 +613,65 @@ keys.submit, keys.newline
                         the word before the cursor, and `<C-a>` and
                         `<C-e>` go to the start and end of the line; a
                         submit or newline key named the same wins.
+keys.normal                                       *relay-keys.normal*
+                        In the prompt, in insert mode: out of typing
+                        without leaving it, as a terminal's
+                        `<C-\><C-n>`. Over the answers, `keys.hide` and
+                        `keys.close` then do what they do in the
+                        answers. A terminal without the kitty keyboard
+                        protocol sends it as `<C-n>`, so set another
+                        key there. Default `<C-S-n>`.
+
+==============================================================================
+6. A MODEL ON VLLM                                                *relay-vllm*
+
+The `vllm` backend asks a model you serve yourself, with vLLM or any
+server that speaks Anthropic's Messages API (`/v1/messages`). In your
+config:
+>lua
+    require("relay").setup({
+      default_backend = "vllm",
+      backends = {
+        vllm = {
+          url = "http://gpu-box:8000",
+          model = "Qwen/Qwen3.6-35B-A3B",
+        },
+      },
+    })
+<
+backends.vllm.url       The server, scheme and port included. Required.
+backends.vllm.model     The name the server serves the model under, as
+                        `curl <url>/v1/models` lists it; nothing asks
+                        the server for it. Required.
+backends.vllm.key       The server's `--api-key`, where it has one.
+                        Default nil.
+backends.vllm.config_dir
+                        Claude Code's directory for this backend: its
+                        conversations (|:RelayResume|), settings and MCP
+                        servers, apart from your own claude's. A
+                        project's `CLAUDE.md` and `.mcp.json` still
+                        apply. Default `"~/.claude-vllm"`.
+
+Without `url` or `model`, relay says which is missing instead of
+running. To keep claude as the default and switch now and then, leave
+`default_backend` out and switch when you want the served model:
+>vim
+    :RelayBackend vllm
+<
+Underneath it is Claude Code (`claude` must be on `$PATH`), pointed at
+the server for every model it uses (titles and subagents included), and
+sending nothing to Anthropic. relay keeps its answers apart from other
+backends' (|relay-resume|).
+
+The server must let the model call tools, and fit Claude Code's prompt:
+about 20k tokens with every tool, 9k with a short `session.builtin`
+(|relay-setup|). For vLLM:
+>sh
+    vllm serve Qwen/Qwen3.6-35B-A3B --enable-auto-tool-choice \
+      --tool-call-parser qwen3_coder --max-model-len 65536
+<
+`--tool-call-parser` depends on the model; its card names it. If the
+server has no `/v1/messages`, put a proxy that has, such as LiteLLM, in
+front of it and set `url` to the proxy.
 
  vim:tw=78:ts=8:ft=help:norl:

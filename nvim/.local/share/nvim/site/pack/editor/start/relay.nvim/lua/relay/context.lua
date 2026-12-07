@@ -48,9 +48,72 @@ local function scope_of(buf, first, last, most)
   end
 end
 
+-- At most this many lines of changes are sent.
+local DIFF_LINES = 40
+
+-- What changed since the last commit on lines `lo`-`hi` of `buf` (as
+-- it is now, unsaved changes too), widened by `config.context.diff`:
+-- the lines of a diff, `@@ line N @@` before each change; nil where
+-- nothing did, or the file is not in a git repository.
+local function changes(buf, lines, lo, hi)
+  local around = config.context.diff
+  local name = vim.api.nvim_buf_get_name(buf)
+  if not around or name == "" or vim.fn.executable("git") == 0 then
+    return nil
+  end
+  local ok, res = pcall(function()
+    return vim
+      .system({
+        "git",
+        "-C",
+        vim.fn.fnamemodify(name, ":h"),
+        "show",
+        "HEAD:./" .. vim.fn.fnamemodify(name, ":t"),
+      }, { text = true })
+      :wait(2000)
+  end)
+  if not ok or res.code ~= 0 then
+    return nil
+  end
+  local now = table.concat(lines, "\n") .. "\n"
+  local diff = (vim.text and vim.text.diff) or vim.diff
+  local hunks = diff(res.stdout or "", now, { result_type = "indices" })
+  local old = vim.split(res.stdout or "", "\n", { plain = true })
+  lo, hi = lo - around, hi + around
+  local out, cut = {}, false
+  for _, h in ipairs(hunks or {}) do
+    local a_start, a_count, b_start, b_count = h[1], h[2], h[3], h[4]
+    local first, last = b_start, math.max(b_start, b_start + b_count - 1)
+    if last >= lo and first <= hi then
+      local hunk = { ("@@ line %d @@"):format(math.max(b_start, 1)) }
+      for i = a_start, a_start + a_count - 1 do
+        table.insert(hunk, "-" .. (old[i] or ""))
+      end
+      for i = b_start, b_start + b_count - 1 do
+        table.insert(hunk, "+" .. (lines[i] or ""))
+      end
+      if #out + #hunk > DIFF_LINES then
+        vim.list_extend(out, vim.list_slice(hunk, 1, DIFF_LINES - #out))
+        cut = true
+        break
+      end
+      vim.list_extend(out, hunk)
+    end
+  end
+  if #out == 0 then
+    return nil
+  end
+  if cut then
+    table.insert(out, "… (more changes, not shown)")
+  end
+  return out
+end
+
 -- `range` is `{ first, last }` (1-based, inclusive) or nil for none;
 -- `cursor` is the line to centre on when there is no range.
-function M.gather(buf, range, cursor)
+-- `opts.near`: with a range, only the code around it, whatever the
+-- file's length -- for an agent that can read the rest itself.
+function M.gather(buf, range, cursor, opts)
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local name = vim.api.nvim_buf_get_name(buf)
   local ctx = {
@@ -65,7 +128,7 @@ function M.gather(buf, range, cursor)
   local focus = range or { cursor or 1, cursor or 1 }
   local first, last = 1, #lines
   local kind
-  if #lines > config.context.max_file_lines then
+  if #lines > config.context.max_file_lines or (range and opts and opts.near) then
     local scope = config.context.scope
       and scope_of(buf, focus[1], focus[2], config.context.max_file_lines)
     if scope then
@@ -101,6 +164,7 @@ function M.gather(buf, range, cursor)
   table.sort(ctx.diagnostics, function(a, b)
     return a.line < b.line
   end)
+  ctx.changes = changes(buf, lines, focus[1], focus[2])
   return ctx
 end
 

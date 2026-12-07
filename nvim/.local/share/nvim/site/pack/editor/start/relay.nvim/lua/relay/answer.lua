@@ -44,9 +44,10 @@ hl.define({
   RelayDraft = { link = "CursorLine" },
   RelayDraftPrompt = { link = "Comment" },
   RelayDraftHint = { link = "Comment" },
-  -- A prompt answered stands apart from the answers under it, and the
-  -- icon before it says which action sent it.
-  RelayQuestion = { link = "Title" },
+  -- A prompt answered stands apart from the answers under it, in a
+  -- colour that is not an error's nor bold; the icon before it says
+  -- which action sent it.
+  RelayQuestion = { link = "Special" },
   RelayIconAsk = { link = "DiagnosticInfo" },
   RelayIconEdit = { link = "DiagnosticWarn" },
   -- The line that says what is waited for, set apart from the grey
@@ -100,6 +101,8 @@ hl.define({
   RelayStatusModeAcceptEdits = { fg = "#af87ff", ctermfg = 141 },
   RelayStatusModePlan = { fg = "#48968c", ctermfg = 30 },
   RelayStatusModeAuto = { link = "DiagnosticWarn" },
+  -- What copilot approves by itself in this project, past the mode.
+  RelayStatusAllowed = { link = "DiagnosticWarn" },
 })
 -- The group a mode is drawn in, by its id; another agent's own modes
 -- in `RelayStatusMode`.
@@ -193,6 +196,10 @@ local function jump()
   vim.cmd("normal! zz")
 end
 
+-- Set while `M.reset` wipes the buffer, so the conversations on disk
+-- stay.
+local resetting = false
+
 local function buffer()
   local buf = vim.fn.bufnr(NAME)
   if buf ~= -1 and vim.api.nvim_buf_is_valid(buf) then
@@ -256,6 +263,13 @@ local function buffer()
       "copy the code block or command under the cursor, else the answer's nearest",
     },
     { "<C-]>", jump, "on a path:line or a Read, go to the code" },
+    {
+      config.keys.approvals,
+      function()
+        require("relay.approvals").show()
+      end,
+      "what copilot runs here without asking: its own saved approvals",
+    },
     {
       config.keys.hide,
       function()
@@ -340,12 +354,12 @@ local function buffer()
   })
   -- The threads' agents go with the buffer, and so do the
   -- conversations kept for the next session -- but not when it is
-  -- wiped by the editor leaving.
+  -- wiped by the editor leaving, or by `M.reset`.
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = buf,
     callback = function()
       require("relay.session").close_all()
-      if vim.v.exiting == vim.NIL then
+      if vim.v.exiting == vim.NIL and not resetting then
         require("relay.history").clear()
       end
     end,
@@ -514,6 +528,21 @@ function M.hide()
   vim.api.nvim_win_close(win, false)
 end
 
+--- Ends every conversation without asking, what is on disk kept: the
+--- agents stopped and the buffer wiped. Returns whether it was shown
+--- in this tab.
+function M.reset()
+  local buf = vim.fn.bufnr(NAME)
+  if buf == -1 then
+    return false
+  end
+  local shown = vim.fn.bufwinid(buf) ~= -1
+  resetting = true
+  pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  resetting = false
+  return shown
+end
+
 --- Ends every conversation, after asking through `vim.ui.select`:
 --- the agents stopped, the buffer wiped and nothing kept for the next
 --- session.
@@ -649,10 +678,10 @@ function M.statusline()
   if th then
     info = th:info()
   else
-    local backend = config.backends[config.backend] or {}
+    local backend = config.backends[require("relay.backend").current()] or {}
     local threaded = require("relay.session").spec() ~= nil
     info = {
-      agent = config.backend,
+      agent = require("relay.backend").current(),
       model = backend.model,
       mode = threaded and require("relay.permission").mode() or nil,
     }
@@ -670,6 +699,13 @@ function M.statusline()
     end
     local group = MODE_GROUPS[info.mode] or "RelayStatusMode"
     table.insert(left, "%#" .. group .. "#" .. escape(mode))
+  end
+  -- What copilot runs here without asking, whatever the mode.
+  local allowed = require("relay.approvals").count()
+  if allowed > 0 then
+    local key = config.keys.approvals
+    local hint = key and key ~= "" and (" (" .. escape(key) .. ")") or ""
+    table.insert(left, ("%%#RelayStatusAllowed#%d allowed here%s"):format(allowed, hint))
   end
   local right = {}
   if info.context then
@@ -1011,8 +1047,10 @@ end
 -- with any key that starts typing there (`M.resume`), as does going to
 -- another window; `<C-c>` or `:q` drops it, back to `opts.origin`.
 --
--- `opts` is `{ label, origin, submit, newline, items, paste, again,
--- unqueue, cycle, mode_key }`: `items(line)` the menu for the first
+-- `opts` is `{ label, origin, submit, newline, normal, hide, close,
+-- items, paste, again, unqueue, cycle, mode_key }`: `normal` the
+-- insert-mode key out of typing, there `hide` and `close` the answers'
+-- own; `items(line)` the menu for the first
 -- line as typed (the agent's slash commands), and the column it
 -- replaces from; `paste` as `common.paste` takes it, a long paste
 -- collapsed; `unqueue()` the last message queued, taken back, or nil;
@@ -1417,6 +1455,20 @@ function M.draft(opts, on_text)
     map(mode, "<Up>", up)
     map(mode, "<Down>", down)
   end
+  -- Out of typing without leaving it, as a terminal's `<C-\><C-n>`;
+  -- there, the answers' own keys: the pane closed, what was typed
+  -- kept, or every conversation ended.
+  map("i", opts.normal, function()
+    vim.cmd("stopinsert")
+  end)
+  map("n", opts.hide, function()
+    leave()
+    M.hide()
+  end)
+  map("n", opts.close, function()
+    leave()
+    M.close()
+  end)
 
   -- The menu for the first line, as the docked prompt has it: the
   -- agent's slash commands under `/`.

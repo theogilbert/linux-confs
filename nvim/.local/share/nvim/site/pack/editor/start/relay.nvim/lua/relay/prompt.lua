@@ -40,6 +40,13 @@ local function header(ctx)
       table.insert(parts, ("- line %d, %s%s: %s"):format(d.line, d.severity, source, d.message))
     end
   end
+  if ctx.changes then
+    table.insert(parts, "")
+    table.insert(parts, "What changed on these lines since the last commit (line numbers as now):")
+    table.insert(parts, "````diff")
+    vim.list_extend(parts, ctx.changes)
+    table.insert(parts, "````")
+  end
   return parts
 end
 

@@ -113,8 +113,8 @@ function Thread:info()
   if self:alive() then
     return self.agent.info
   end
-  local backend = config.backends[config.backend] or {}
-  return { agent = config.backend, model = backend.model, mode = self.mode }
+  local backend = config.backends[require("relay.backend").current()] or {}
+  return { agent = require("relay.backend").current(), model = backend.model, mode = self.mode }
 end
 
 function Thread:busy()
@@ -172,6 +172,19 @@ function Thread:clear(section)
     return false, "still answering the last message"
   end
   table.insert(self.sections, section)
+  -- An agent that opens a new conversation itself (ACP).
+  if self:alive() and self.agent.clear then
+    self.agent:clear(function(err)
+      if err then
+        section.fail(err)
+      else
+        self:forget(section)
+      end
+      self:idle()
+    end)
+    self.last = section
+    return true
+  end
   if self:alive() and self.agent.can_clear and self.agent:can_clear() then
     self.agent:send("/clear", {
       on_done = function(err)

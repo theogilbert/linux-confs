@@ -20,6 +20,10 @@ local plain = {
   prompt = "RelayPrompt",
 }
 
+-- What `:map` and which-key say of a key, where its name says too
+-- little.
+local DESC = { answers = "toggle the answers pane" }
+
 local function each(keys, fn)
   for _, list in ipairs({ actions, plain }) do
     for name, cmd in pairs(list) do
@@ -33,9 +37,10 @@ end
 
 function M.bind()
   each(config.keys, function(key, name, cmd, normal_only)
-    vim.keymap.set("n", key, "<Cmd>" .. cmd .. "<CR>", { silent = true, desc = "relay: " .. name })
+    local desc = "relay: " .. (DESC[name] or name)
+    vim.keymap.set("n", key, "<Cmd>" .. cmd .. "<CR>", { silent = true, desc = desc })
     if not normal_only then
-      vim.keymap.set("x", key, ":" .. cmd .. "<CR>", { silent = true, desc = "relay: " .. name })
+      vim.keymap.set("x", key, ":" .. cmd .. "<CR>", { silent = true, desc = desc })
     end
   end)
 end

@@ -6,6 +6,20 @@ local M = {}
 -- Requests in flight, so `:RelayCancel` can stop them all.
 local running = {}
 
+-- The backend `:RelayBackend` switched to; nil for the default.
+local current
+
+--- The name of the backend that answers: the one switched to, else
+--- `default_backend`.
+function M.current()
+  return current or config.default_backend
+end
+
+--- Makes `name` the backend that answers; nil goes back to the default.
+function M.use(name)
+  current = name
+end
+
 -- The command line for `spec`, and what goes to its stdin.
 local function command(spec, prompt)
   local cmd = vim.list_extend({}, spec.cmd)
@@ -19,14 +33,48 @@ local function command(spec, prompt)
   return cmd, prompt
 end
 
+-- A backend's own `env`, a table or what its function gives; nil and
+-- why when the function errors.
+local function own_env(spec)
+  if type(spec.env) ~= "function" then
+    return spec.env
+  end
+  local ok, env = pcall(spec.env, spec)
+  if not ok then
+    return nil, tostring(env)
+  end
+  return env
+end
+
+--- The environment backend `name` (the configured one by default) sets
+--- for its session, `session.env` over its own `env`; nil for none, or
+--- nil and why it cannot be had.
+function M.env(name)
+  local spec = config.backends[name or M.current()] or {}
+  local env, err = own_env(spec)
+  if err then
+    return nil, err
+  end
+  local session = type(spec.session) == "table" and spec.session.env or nil
+  if not env and not session then
+    return nil
+  end
+  return vim.tbl_extend("force", env or {}, session or {})
+end
+
 -- `on_done(err, text)` is called once, on the main loop. Returns false
 -- (having called it) when the request could not start. `opts.quiet`:
 -- one the user did not ask for, out of what `cancel` stops.
 function M.run(prompt, on_done, opts)
-  local name = config.backend
+  local name = M.current()
   local spec = config.backends[name]
   if not spec then
     on_done("no backend named " .. tostring(name))
+    return false
+  end
+  local env, env_err = own_env(spec)
+  if env_err then
+    on_done(env_err)
     return false
   end
   local cmd, stdin = command(spec, prompt)
@@ -62,6 +110,7 @@ function M.run(prompt, on_done, opts)
   end
 
   local ok, handle = pcall(vim.system, cmd, {
+    env = env,
     stdin = stdin,
     text = true,
     timeout = config.timeout,

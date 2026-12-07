@@ -94,7 +94,7 @@ end
 --- person said in it.
 local function thread_of(discussion)
   local notes = {}
-  local resolvable, resolved = false, true
+  local resolvable, resolved, resolved_by = false, true, nil
   for _, note in ipairs(discussion.notes or {}) do
     if not is_system(note) then
       table.insert(notes, {
@@ -116,6 +116,7 @@ local function thread_of(discussion)
         if not note.resolved then
           resolved = false
         end
+        resolved_by = resolved_by or (note.resolved_by and note.resolved_by.username)
       end
     end
   end
@@ -138,6 +139,9 @@ local function thread_of(discussion)
     -- `resolved` only means anything on a resolvable thread; an overall
     -- comment is never resolvable and must not read as "handled".
     resolved = resolvable and resolved or false,
+    -- Who settled it. Settling your own question is closing it; somebody
+    -- else settling it is an answer you have not read yet.
+    resolved_by = resolvable and resolved and resolved_by or nil,
     path = place and place.path,
     line = place and place.line,
     first_line = place and place.first,
@@ -153,6 +157,18 @@ local function thread_of(discussion)
     head_sha = first and first.position and first.position.head_sha,
     base_sha = first and first.position and first.position.base_sha,
   }
+end
+
+--- Whether `thread` is one `me` started and somebody else resolved.
+--- Pure.
+function M.resolved_by_other(thread, me)
+  local first = thread.notes and thread.notes[1]
+  return thread.resolved == true
+    and me ~= nil
+    and first ~= nil
+    and first.author == me
+    and thread.resolved_by ~= nil
+    and thread.resolved_by ~= me
 end
 
 --- Splits the API's discussions into the ones that sit on a line and the
@@ -370,7 +386,7 @@ end
 --- carry, and in UTC, which is what GitLab writes. In place, and safe
 --- to run again. A note earlier than the first push, or no versions
 --- at all, leaves `commit` unset and the position's head to stand in.
-function M.attach_commits(list, versions)
+local function pushes_of(versions)
   local pushes = {}
   for _, v in ipairs(versions or {}) do
     if v.head_commit_sha and v.created_at then
@@ -384,6 +400,11 @@ function M.attach_commits(list, versions)
   table.sort(pushes, function(a, b)
     return a.at < b.at
   end)
+  return pushes
+end
+
+function M.attach_commits(list, versions)
+  local pushes = pushes_of(versions)
   for _, t in ipairs(list or {}) do
     for _, note in ipairs(t.notes or {}) do
       note.commit, note.pushed_at = nil, nil
@@ -397,6 +418,44 @@ function M.attach_commits(list, versions)
       end
     end
   end
+end
+
+--- The push you last reviewed: `{ sha, at }` for the newest thing you
+--- did on the merge request that says you read it -- a comment of
+--- yours, anywhere on it, or an approval -- and the head it was at
+--- then; nil for a merge request you have done neither on.
+---
+--- Out of the forge's own record rather than out of this editor's, so
+--- that a review done on the page counts as much as one done here: an
+--- approval is a system note in your name. `discussions` as the forge
+--- sends them, system notes and all, `versions` its pushes, and `me`
+--- your username. Pure.
+function M.reviewed(discussions, versions, me)
+  if not me then
+    return nil
+  end
+  local latest
+  for _, d in ipairs(discussions or {}) do
+    for _, n in ipairs(d.notes or {}) do
+      local by_me = type(n.author) == "table" and n.author.username == me
+      local counts = not n.system or tostring(n.body or ""):match("^approved")
+      if by_me and counts and type(n.created_at) == "string" then
+        if not latest or n.created_at > latest then
+          latest = n.created_at
+        end
+      end
+    end
+  end
+  if not latest then
+    return nil
+  end
+  local sha
+  for _, push in ipairs(pushes_of(versions)) do
+    if push.at <= latest:sub(1, 19) then
+      sha = push.sha
+    end
+  end
+  return sha and { sha = sha, at = latest } or nil
 end
 
 --- Puts the reactions on the notes they were given to.
@@ -498,6 +557,49 @@ function M.place(inline, map)
         t.first_line = t.line
       end
     end
+  end
+end
+
+--- `line -> row, changed`: where a line of the file a thread was
+--- written against is in the file in front of you.
+---
+--- A thread's number is the forge's, and the forge numbers the commit
+--- the position names -- which is not what is checked out once a pull
+--- has added lines above it, nor what is in a buffer you have typed
+--- into. `old` is that commit's file and `new` the buffer's lines, and
+--- the diff between them is how far every line moved. A line in a
+--- stretch the diff left alone moves by what was added and taken out
+--- above it; one in a stretch it changed is no longer there to land
+--- on, and goes to the first line of what replaced it -- or, where the
+--- stretch was only taken out, to the line above the gap, which is
+--- where `M.place` puts a thread on a deleted line too. `changed` is
+--- true for those.
+---
+--- Pure: two lists of strings in, a function out.
+function M.shift(old, new)
+  local diff = vim.text and vim.text.diff or vim.diff
+  local hunks = diff(
+    table.concat(old, "\n") .. "\n",
+    table.concat(new, "\n") .. "\n",
+    { result_type = "indices" }
+  ) or {}
+  return function(line)
+    local offset = 0
+    for _, h in ipairs(hunks) do
+      local sa, ca, sb, cb = h[1], h[2], h[3], h[4]
+      if ca > 0 and line >= sa and line < sa + ca then
+        return cb > 0 and sb or math.max(sb, 1), true
+      end
+      -- The first line after the hunk, on either side: a hunk with no
+      -- lines on a side is numbered by the line in front of it there.
+      local next_a = ca == 0 and sa + 1 or sa + ca
+      local next_b = cb == 0 and sb + 1 or sb + cb
+      if line < next_a then
+        break
+      end
+      offset = next_b - next_a
+    end
+    return line + offset, false
   end
 end
 
@@ -1461,6 +1563,12 @@ function M.render(thread, opts)
       draw.blocks(markdown.blocks(vim.split(note.body or "", "\n", { plain = true })), {
         width = limit,
         code = code,
+        -- A table to the window rather than to the prose's measure: its
+        -- cells wrap to fit the pane, and a column is never narrower
+        -- than its longest word -- a table that cannot fit so runs past
+        -- the edge, where the window is scrolled to it.
+        tables = opts.width,
+        table_floor = "word",
         lead = lead,
         lead_hl = rail[2],
         hl = body_hl,

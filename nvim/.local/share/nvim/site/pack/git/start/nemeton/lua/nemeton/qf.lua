@@ -49,7 +49,7 @@ function M.items(mr, opts)
   for _, t in ipairs(inline) do
     table.insert(items, {
       filename = mr.root .. "/" .. t.path,
-      lnum = t.line,
+      lnum = session.row(t),
       col = 1,
       text = summary(t),
     })

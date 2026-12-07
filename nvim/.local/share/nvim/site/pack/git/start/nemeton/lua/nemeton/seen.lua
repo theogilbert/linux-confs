@@ -92,6 +92,8 @@ local function load()
             visited = type(one.visited) == "string" and one.visited or nil,
             seen_sha = type(one.seen_sha) == "string" and one.seen_sha or nil,
             seen_notes = type(one.seen_notes) == "number" and one.seen_notes or nil,
+            reviewed_sha = type(one.reviewed_sha) == "string" and one.reviewed_sha or nil,
+            reviewed_at = type(one.reviewed_at) == "string" and one.reviewed_at or nil,
           })
         end
       end
@@ -118,6 +120,7 @@ end
 local function keep_visit(now, before)
   if before then
     now.visited, now.seen_sha, now.seen_notes = before.visited, before.seen_sha, before.seen_notes
+    now.reviewed_sha, now.reviewed_at = before.reviewed_sha, before.reviewed_at
   end
 end
 
@@ -272,6 +275,37 @@ function M.visit(root, iid, sha, notes)
       return
     end
   end
+end
+
+--- The push of `iid` you last reviewed (`threads.reviewed`), kept so
+--- that it can be asked for with no review open -- by a diff view
+--- wanting it as a base (`nemeton.reviewed`). Only ever moved forward:
+--- a review that opens on a snapshot older than what was written
+--- down does not take it back.
+function M.reviewed(root, iid, sha, at)
+  if not (config.list.remember and root and iid and sha and at) then
+    return
+  end
+  for _, one in ipairs(load()[root] or {}) do
+    if one.iid == iid then
+      if one.reviewed_at and one.reviewed_at >= at then
+        return
+      end
+      one.reviewed_sha, one.reviewed_at = sha, at
+      save()
+      return
+    end
+  end
+end
+
+--- ...and read back: `{ sha, at }` for `iid`, or nil.
+function M.last_review(root, iid)
+  for _, one in ipairs(load()[root] or {}) do
+    if one.iid == iid and one.reviewed_sha then
+      return { sha = one.reviewed_sha, at = one.reviewed_at }
+    end
+  end
+  return nil
 end
 
 --- What each merge request of `root` was when last visited, by

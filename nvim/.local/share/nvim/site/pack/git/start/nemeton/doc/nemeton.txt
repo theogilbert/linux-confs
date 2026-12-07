@@ -33,6 +33,13 @@ lines that carry one in the gutter of whatever file you open. You read
 the code as code -- with your LSP, your treesitter, your keys -- and the
 conversation is drawn on top of it.
 
+A thread's line number is the forge's, of the commit the comment was
+written on. The gutter marker goes where that line is in the file in
+front of you -- the commit's file diffed against the buffer -- so a pull
+or an edit since that added lines above it moves it down, and a line
+that was itself changed puts it on the first line of what replaced it.
+`]m`, the lists and the quickfix list all go where the marker is.
+
 It talks to GitLab through the `glab` command line client. There is no
 HTTP client in here and no token in a config file: every call is a
 `glab` subprocess, and `glab` already knows how to authenticate.
@@ -625,7 +632,10 @@ THE MERGE REQUEST                                      *nemeton-detail-window*
 `<leader>md`, or `:Nemeton description`. What it is for, and the state
 it is in: CI, approvals, how big the change is, how much conversation
 there is, how many open threads somebody else spoke in last, and how
-much of it is yours and unsent. Then the description, drawn as the
+much of it is yours and unsent. Each approval is a name and how long
+ago it was given -- the forge's REST payload says, and otherwise the
+"approved this merge request" note it left -- and a merged or closed
+one says when, and by whom: "merged 3d ago by maintainer". Then the description, drawn as the
 page draws it and as a comment is: a link as its words, a code span
 without its backticks, emphasis as weight, a table ruled
 |nemeton-markdown|.
@@ -693,7 +703,10 @@ THE ISSUES                                             *nemeton-issues-window*
 float where the merge request queue is, with its keys where the two do
 the same thing:
 
-    <CR>            open it, in a tab |nemeton-issue-window|
+    <CR>            open it, where `issues.open` says |nemeton-issue-window|
+    <C-t>           open it in a tab
+    <C-x>           open it in a horizontal split, its comments under it
+    <C-v>           open it in a vertical split, its comments beside it
     /               search, narrowing the list as you type
     d               what it says, under the list
     s               open ones, closed ones, or both, ticked in a float
@@ -793,9 +806,26 @@ marking it done did not unsay it -- or one you have commented on, out
 of your last five hundred comments. It is asked of the same forge the
 to-do list is |nemeton-todos-window|, inside a repository or out
 |nemeton-config-backup-host|. One row
-a merge request however many of those found it: why, a word each --
-`review`, `assigned`, `@you`, `commented` -- then `group/proj!12`, its
-title, its author, and when it last moved, the most recent first.
+a merge request however many of those found it: where your part in it
+has got to, why, a word each -- `review`, `assigned`, `@you`,
+`commented` -- then `group/proj!12`, its title, its author, and when it
+last moved, the most recent first.
+
+Where your part has got to is one word, in the order they are worth
+acting on:
+
+    to reply        somebody answered you in a thread that is still open
+    to approve      every thread of yours is resolved: what is left is
+                    the approval
+    to review       nothing from you yet
+    reviewed        the last word in your threads is yours, or you have
+                    reviewed the latest push here (one of this
+                    repository's) -- the ball is with the author
+    approved        you have approved it
+
+It comes a moment after the rows, out of one GraphQL query for every
+dozen of them, and the column is blank until it does. Your own merge
+requests say nothing there: nobody reviews what they wrote.
 
     <CR>            open it: one of the repository you are in opens
                     here, anything else on GitLab
@@ -805,6 +835,9 @@ title, its author, and when it last moved, the most recent first.
     s               sort it: by when it last moved, when it was last
                     pointed at you, or when it was opened; newest or
                     oldest first |nemeton-checklist-window|
+    d               what the row under the cursor says it is for, in a
+                    pane under the list that follows the cursor; `d`
+                    again closes it
     o               open it on GitLab
     r               ask again
     q               close
@@ -827,8 +860,9 @@ rows under it -- `/` is left to vim, to search the buffer as ever; `<CR>` keeps 
 they were. Every word must match: a number -- `12` or `!12` -- is the
 merge request's own, whole, so `1` does not find `!12`; any other word
 is looked for in its `group/proj!12`, its title, its author, the words
-for its state -- `open`, `closed`, `draft` -- and the words for why it
-is there. Smartcase, as vim's own. It searches what `f` shows, so a
+for its state -- `open`, `closed`, `draft` -- the words for why it
+is there, and where your part in it has got to -- `to reply`, say.
+Smartcase, as vim's own. It searches what `f` shows, so a
 closed one is found once closed is ticked. The title says what was
 searched, and the search is gone on the next opening.
 
@@ -892,6 +926,15 @@ tabs, and opening one already open goes to its tab. Quitting the editor
 closes them first, so a session saved on the way out does not bring
 them back as empty tabs.
 
+`issues.open` is where one opens when nothing says otherwise -- `<CR>`
+in the list, `:Nemeton issue`, a link followed. "tab" is the above;
+"split" is a horizontal split of the window you are in, with the
+comments under the issue rather than beside it, where they would cut a
+window half the height of the screen into a column; "vsplit" is a split
+beside it, with the comments beside the issue. `'splitbelow'` and
+`'splitright'` decide which side, as for any split. The list has a key
+for each whatever `<CR>` does |nemeton-issues-window|.
+
 At the top, what it is, whose and when; then a column of facts -- its
 state when it is closed, who it is assigned to, its labels in their own
 colours as the forge draws them, what it is reacted with, the merge
@@ -910,7 +953,8 @@ wherever the two do the same thing:
     <C-]>           follow the link under the cursor in the description
                     |nemeton-follow|
     K               what the `#12` or `!7` under the cursor is called
-    q               close the tab, back to the one it was opened from
+    q               close the tab, back to the one it was opened from;
+                    or the split and its comments, back to the window
     g?              all of the above, in a float
 
 Beside it, what has been said under it: a split of the issue's window,
@@ -939,7 +983,9 @@ it. What is ticked then is sent, once; nothing is sent where nothing
 changed.
 
 It opens with the issue, the cursor staying on the issue;
-`issues.comments = false` leaves it to `c`. Every comment is posted as
+`issues.comments = false` leaves it to `c`. It never outlives the
+issue: closing the issue's window, by `q` or any other way, closes the
+pane too. Every comment is posted as
 it is sent: GitLab keeps no unsent comments on an issue, and an issue
 has no review to write. A reply to a comment posted on its own turns it
 into a thread, which is what the issue's page offers too.
@@ -1177,17 +1223,21 @@ from -- the walk happens in the code, and your reading position stays
 in the prose.
 
 `f` is which threads the walk stops at, and so which the pane shows: a
-float of two boxes |nemeton-checklist-window|, each applied as it is
+float of three boxes |nemeton-checklist-window|, each applied as it is
 ticked. "Conversations on the merge request" are the ones on no line,
 which the walk visits before the code; untick it for a pass over the
 code alone. "Resolved conversations" is off out of the box: `]m` is
 "what is left", and a settled conversation is history. A second pass
 is the other question -- what was settled, and whether it was settled
-right -- and ticking it makes every thread a stop. Either holds for the
-rest of the editor session. It is a mode, so the pane's header says it
+right -- and ticking it makes every thread a stop. "Mine, resolved by
+someone else" is on out of the box: a conversation you started that
+somebody else resolved is settled for them, but its answer is one you
+have not read, so it stays a stop while the resolved ones are stepped
+over. Each holds for the rest of the editor session. It is a mode, so the pane's header says it
 on the right: `]m open` or `]m all`, with `· code` after it when the
-merge request's own are left out. `comments.walk_resolved = true` and
-`comments.walk_overall = false` start the session that way.
+merge request's own are left out. `comments.walk_resolved = true`,
+`comments.walk_overall = false` and `comments.walk_mine_resolved =
+false` start the session that way.
 
 `q` is `<leader>mx` from inside: while the pane is open it is what
 "expanded" means, so closing it folds the conversations away rather than
@@ -1322,10 +1372,15 @@ starts at the end, where a failure is.
     g?              all of the above, in a float
 
 The jobs window is left standing in the tab it was opened from, so `q`
-puts you back in front of it. What the runner wrote for a terminal is
-taken out on the way in: the colour escapes, GitLab's `section_start:`
-markers, and the carriage returns a progress bar was drawn with -- of
-which only what the line ended up saying is kept.
+puts you back in front of it. The colours the job printed are drawn as
+GitLab's page draws them: the sixteen named ones from the colourscheme's
+`g:terminal_color_N` where it sets them and xterm's where it does not,
+the 256 and any 24-bit colour as given, bold, underline, reverse and
+strikethrough -- italic is left out -- in groups `NemetonAnsi_*` made as
+they are met. The rest of what the runner wrote for a terminal is taken
+out on the way in: GitLab's `section_start:` markers, and the carriage
+returns a progress bar was drawn with -- of which only what the line
+ended up saying is kept.
 
 A FILE'S HISTORY                                      *nemeton-history-window*
 
@@ -1504,6 +1559,10 @@ against will do, and there are three ways of saying which:
 
     comments.old_side   a function of yours, given a buffer number and
                         returning `{ path = ..., sha = ... }` or nil
+                        -- with `line = function(row)` as well where the
+                        buffer's rows are not the file's line numbers: a
+                        side-by-side view padded with blank rows, `line`
+                        giving nil for those
     b:nemeton_old       the same table, on the buffer itself
     the buffer's name   `<scheme>://…/<sha>/<path>`, which is how
                         fugitive, diffview and gitsigns each name one
@@ -1544,9 +1603,9 @@ revision in a window of its own: >lua
     require("nemeton").setup({
       comments = {
         old_side = function(bufnr)
-          local view = require("uatis.oldside").view_for(bufnr)
-          if view then
-            return { path = view.old_path or view.relpath, sha = view.rev }
+          local at = require("uatis").showing(bufnr)
+          if at and at.side == "old" then
+            return { path = at.path, sha = at.rev, line = at.line }
           end
         end,
       },
@@ -1556,6 +1615,15 @@ Neither plugin has to have heard of the other. The function lives in
 your config, which is the only place that knows you run both, and it is
 asked when a key is pressed rather than watched for -- so nothing has to
 fire an event, and nothing goes stale when the view redraws.
+
+                                                          *nemeton.reviewed()*
+The other way round, `require("nemeton").reviewed([dir])` is the push of
+the branch's merge request you last reviewed -- the head it was at when
+you last commented on it or approved it, here or on the page -- as
+`{ sha, at, iid, label }`, or nil. For a diff view to offer as a base:
+what changed since you last looked. It is read off the disk, written
+there by the last review of that merge request opened here, so it
+answers at once and with no review open.
 
     <C-s>  or  :w   keep it for the review (send it, on a reply)
     <C-p>           post it to the merge request now (keep it, on a
@@ -2378,6 +2446,7 @@ ISSUES                                                 *nemeton-config-issues*
       page = 50,              -- issues a call of the sync asks for
       sweep_days = 7,         -- how often every comment is compared
       comments = true,        -- open an issue with its comments beside it
+      open = "tab",           -- where it opens: "tab", "split", "vsplit"
     }
 <
 Every issue of the project is kept on this side of the forge -- its
@@ -2423,7 +2492,7 @@ COMMENTS                                             *nemeton-config-comments*
       reading_number = true, -- ...and whether their numbers take its colour
       virt_text = false,     -- the first line of it at end of line
       expand = "right",      -- which side the pane opens on: "right" or "bottom"
-      expand_anchor = "window", -- ...a split of it, or of the editor
+      expand_anchor = "auto", -- ...a split of it, of the editor, or either
       file_walk = false,     -- the User event that means "next file"
       pane_width = 60,       -- where a pane on the right opens
       pane_height = 15,      -- ...and one along the bottom
@@ -2452,6 +2521,7 @@ COMMENTS                                             *nemeton-config-comments*
       show_resolved = true,  -- draw resolved threads at all
       walk_resolved = false, -- `]m` stops at resolved threads too
       walk_overall = true,   -- ...and at the merge request's own
+      walk_mine_resolved = true, -- ...and at yours someone else resolved
       short_commits = true,  -- a link to a commit as its short sha
       resolve_next = true,   -- resolving a thread walks on, as `]m` would
       syntax = true,         -- a suggestion in its language's colours
@@ -2500,7 +2570,10 @@ reading one you can answer where you are sitting.
 splits the one the code is in, so the pane arrives beside it and the
 rest of the screen keeps its layout; "editor" puts it against the edge
 of the whole editor -- full height down the right, full width along the
-bottom, where the quickfix window already opens. `pane_width` and
+bottom, where the quickfix window already opens. "auto", the default,
+is "window" when the code is a file of the review and "editor" when it
+is not, so a pane opened from a file the merge request does not touch
+is not wedged beside it. `pane_width` and
 `pane_height` are where it starts, and never more than half the screen
 whatever they are set to: sixty columns is most of an eighty column
 terminal, and a pane that leaves nineteen columns of code is a pane you
@@ -2532,6 +2605,12 @@ Neither argument is about prose -- nobody scrolls sideways to read
 English, and a sentence broken at a space is the same sentence -- so a
 comment is wrapped either way. `pane_wrap = true` wraps the code with
 it.
+
+A table is the one block in between, and is fitted either way: its
+columns are narrowed to the width of the window, widest first, and the
+words in a cell wrap onto more lines of its row -- but no column is made
+narrower than its longest word, so a table that cannot fit even then
+runs past the edge, to be scrolled to.
 
 `head_commit` puts the commit a note was written against in its head,
 after the date: eight digits, the ones GitLab itself prints. The other
@@ -2568,8 +2647,9 @@ either way.
 
 `walk_resolved` is where an editor session starts: whether `]m` and
 `[m` stop at a resolved thread or step over it. `walk_overall` is the
-same for a conversation on the merge request as a whole. `f` in the
-pane changes either for the rest of the session |nemeton-pane-window|.
+same for a conversation on the merge request as a whole, and
+`walk_mine_resolved` for one you started that somebody else resolved.
+`f` in the pane changes any of them for the rest of the session |nemeton-pane-window|.
 
 `short_commits` draws a link to a commit as the eight digits GitLab
 itself prints: a permalink is a hundred characters whose only content is
@@ -2932,6 +3012,8 @@ with `default`, and re-linked on every |ColorScheme|.
     NemetonLabel          a label the forge gave no       Visual
                           colour; one it did is drawn in
                           its own, as `NemetonLabel_<rgb>`
+    NemetonAnsi_*         a colour a job's log printed    made as met, from
+                                                          `g:terminal_color_N`
     NemetonMention        somebody a comment calls on     DiagnosticInfo
     NemetonCommit         a commit a comment points at    DiagnosticInfo
     NemetonLink           a page a comment points at      DiagnosticInfo,

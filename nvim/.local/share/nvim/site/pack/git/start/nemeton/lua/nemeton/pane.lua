@@ -122,13 +122,21 @@ end
 --- puts it against the edge of the whole editor, full height down the
 --- right or full width along the bottom, which is where a reader of one
 --- file at a time wants it and where the quickfix window already is.
+--- "auto" is the first beside a file of the review and the second
+--- anywhere else: a pane split off a file it says nothing about would
+--- sit wedged in the middle of somebody's layout, beside the wrong
+--- thing.
 --- Never more than half the screen, whatever it is set to: sixty
 --- columns is a comfortable width for prose and most of an eighty
 --- column terminal, and a pane that leaves nineteen columns of code is
 --- a pane opened once.
-local function placement()
+local function placement(source)
   local c = config.comments
-  local edge = c.expand_anchor == "editor" and "editor" or "window"
+  local edge = c.expand_anchor
+  if edge == "auto" then
+    edge = session.in_review(vim.api.nvim_win_get_buf(source)) and "window" or "editor"
+  end
+  edge = edge == "editor" and "editor" or "window"
   if c.expand == "right" then
     return { side = "right", size = c.pane_width or 60, edge = edge }
   end
@@ -297,10 +305,15 @@ local function choose_walk()
     items = {
       { key = "overall", label = "conversations on the merge request" },
       { key = "resolved", label = "resolved conversations" },
+      { key = "mine", label = "mine, resolved by someone else" },
     },
-    on = { overall = session.walks_overall() or nil, resolved = session.walks_resolved() or nil },
+    on = {
+      overall = session.walks_overall() or nil,
+      resolved = session.walks_resolved() or nil,
+      mine = session.walks_mine_resolved() or nil,
+    },
     on_change = function(on)
-      session.set_walk({ overall = on.overall, resolved = on.resolved })
+      session.set_walk({ overall = on.overall, resolved = on.resolved, mine = on.mine or false })
     end,
   })
 end
@@ -744,7 +757,7 @@ function M.open(at)
   -- whatever happened to the window next door is prose at the wrong
   -- width. `wrap` is the render's, off every time -- the lines arrive
   -- already broken where they should break.
-  M.win = pane.open(vim.tbl_extend("force", placement(), {
+  M.win = pane.open(vim.tbl_extend("force", placement(source), {
     buf = M.buf,
     from = source,
     wo = { linebreak = true, cursorline = true },

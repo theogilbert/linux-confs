@@ -104,10 +104,12 @@ function M.approval(a)
   if type(a) ~= "table" then
     return nil
   end
-  local names = {}
+  local names, at = {}, {}
   for _, entry in ipairs(a.approved_by or {}) do
     local user = entry.user or entry
-    table.insert(names, user.username or user.name or "?")
+    local name = user.username or user.name or "?"
+    table.insert(names, name)
+    at[name] = entry.approved_at
   end
   local required = tonumber(a.approvals_required) or 0
   local enough = required > 0 and (tonumber(a.approvals_left) or 0) == 0
@@ -139,6 +141,9 @@ function M.approval(a)
     -- names do not fit and the count barely does.
     glyph = glyph,
     names = names,
+    -- When each of them approved, by name, where the payload says: the
+    -- REST endpoint does, GraphQL does not.
+    at = at,
     required = required,
     enough = enough,
     -- Whether *you* have approved it, which decides what the approve
@@ -150,6 +155,35 @@ function M.approval(a)
     -- is what it was, is the colour of a fact nobody is waiting on.
     hl = enough and "NemetonOk" or "NemetonBusy",
   }
+end
+
+--- When each person last approved, by username, out of the system
+--- notes among `discussions` (GitLab's own payload): the newest
+--- "approved this merge request" of each that no "unapproved" came
+--- after. The record GraphQL's approvals leave out, and the one REST
+--- keeps only on its own endpoint.
+function M.approved_times(discussions)
+  local approved, unapproved = {}, {}
+  for _, d in ipairs(discussions or {}) do
+    for _, n in ipairs(d.notes or {}) do
+      local who = type(n.author) == "table" and n.author.username
+      local body = n.body or ""
+      local into = body:match("^approved this merge request") and approved
+        or body:match("^unapproved this merge request") and unapproved
+        or nil
+      if n.system and who and n.created_at and into then
+        if not into[who] or into[who] < n.created_at then
+          into[who] = n.created_at
+        end
+      end
+    end
+  end
+  for who, at in pairs(approved) do
+    if unapproved[who] and unapproved[who] > at then
+      approved[who] = nil
+    end
+  end
+  return approved
 end
 
 --- How big the change is: files touched, lines added, lines removed.
@@ -473,7 +507,21 @@ function M.description_chunks(mr)
   -- else in the window says the argument is over.
   local state = mr.state
   if state == "merged" or state == "closed" or state == "locked" then
-    fact(facts, "State", { { state, state == "merged" and "NemetonOk" or "NemetonMeta" } })
+    -- With when and by whom: "merged" says the argument is over, and
+    -- who ended it, and how long ago, is the next thing asked.
+    local chunks = { { state, state == "merged" and "NemetonOk" or "NemetonMeta" } }
+    local when = state == "merged" and mr.merged_at or state == "closed" and mr.closed_at or nil
+    local by = state == "merged" and (mr.merge_user or mr.merged_by)
+      or state == "closed" and mr.closed_by
+      or nil
+    if when then
+      table.insert(chunks, { " " .. M.ago(when) .. " ago", "NemetonMeta" })
+    end
+    if type(by) == "table" and (by.username or by.name) then
+      table.insert(chunks, { " by ", "NemetonMeta" })
+      table.insert(chunks, { by.username or by.name, "NemetonAuthor" })
+    end
+    fact(facts, "State", chunks)
   elseif mr.merge_when_pipeline_succeeds then
     -- ...and one that is not over yet but will be by itself: the next
     -- green pipeline merges it, which is worth knowing before a push.
@@ -519,8 +567,24 @@ function M.description_chunks(mr)
     -- the way this plugin draws people everywhere else.
     local chunks = { { approval.count, approval.hl } }
     if #approval.names > 0 then
+      -- Each name with how long ago, where that is known: the payload's
+      -- own time, or the system note the approval left.
+      local noted = nil
       table.insert(chunks, { " · ", "NemetonMeta" })
-      table.insert(chunks, { table.concat(approval.names, ", "), "NemetonAuthor" })
+      for i, name in ipairs(approval.names) do
+        local when = approval.at[name]
+        if not when then
+          noted = noted or M.approved_times(mr.raw and mr.raw.discussions)
+          when = noted[name]
+        end
+        if i > 1 then
+          table.insert(chunks, { ", ", "NemetonMeta" })
+        end
+        table.insert(chunks, { name, "NemetonAuthor" })
+        if when then
+          table.insert(chunks, { " " .. M.ago(when) .. " ago", "NemetonMeta" })
+        end
+      end
     elseif approval.required > 0 then
       table.insert(chunks, { " · nobody yet", "NemetonMeta" })
     end

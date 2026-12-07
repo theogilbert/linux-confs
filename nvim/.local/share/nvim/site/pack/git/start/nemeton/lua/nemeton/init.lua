@@ -444,6 +444,33 @@ local function reading(bufnr)
   return path, "new", nil
 end
 
+--- `first`..`last`, rows of `bufnr`, as lines of the file it shows.
+---
+--- The same numbers but for an old side laid out against the branch --
+--- a side-by-side diff pads the old revision with blank rows where the
+--- branch has lines it has not, and its rows stop being the file's line
+--- numbers at the first of them. Such a buffer says so with `line(row)`
+--- in what `comments.old_side` returns. Padding at either end of a
+--- selection is stepped over; a selection of nothing but padding is no
+--- lines, and the reason why.
+local function file_lines(bufnr, first, last)
+  local old = session.old_side(bufnr)
+  if not (old and old.line) then
+    return first, last
+  end
+  local from, to
+  for row = first, last do
+    local line = old.line(row)
+    if line then
+      from, to = from or line, line
+    end
+  end
+  if not from then
+    return nil, "that row is padding — the old side has no line there"
+  end
+  return from, to
+end
+
 --- The line under the cursor, as a link to it on the forge.
 ---
 --- What you paste into a comment to point at code the comment is not
@@ -468,7 +495,11 @@ end
 --- way the link key works it out: `cb(url, path)`, or `cb(nil, why)`.
 local function permalink(bufnr, first, last, cb)
   local path, _, sha, why = reading(bufnr)
-  if not path then
+  if path then
+    first, last = file_lines(bufnr, first, last)
+    why = first == nil and last or why
+  end
+  if not (path and first) then
     cb(nil, why)
     return
   end
@@ -496,6 +527,31 @@ local function permalink(bufnr, first, last, cb)
       cb(url, url and path or "no page to link to — this checkout is at no commit")
     end)
   end)
+end
+
+--- The push of the branch's merge request you last reviewed, for
+--- another plugin to offer as a base to compare from: `{ sha, at, iid,
+--- label }`, or nil.
+---
+--- `dir` is anywhere in the repository, the current directory when
+--- nil. Off the disk and nothing else (`seen.lua`), so it answers at
+--- once and with no review open -- it is what the last review of the
+--- merge request found the forge saying: your newest comment or
+--- approval, and the head it was written on.
+function M.reviewed(dir)
+  local seen = require("nemeton.seen")
+  local iid, root = seen.here(dir)
+  local last = iid and seen.last_review(root, iid)
+  if not last then
+    return nil
+  end
+  local ago = require("nemeton.detail").ago(last.at)
+  return {
+    sha = last.sha,
+    at = last.at,
+    iid = iid,
+    label = ("last reviewed !%d%s"):format(iid, ago ~= "" and (" · " .. ago) or ""),
+  }
 end
 
 function M.link(first, last)
@@ -560,7 +616,11 @@ end
 --- puts a multi-line thread and where the reviewer's cursor already is.
 local function comment_on(bufnr, first, last)
   local path, side, _, why = reading(bufnr)
-  if not path then
+  if path then
+    first, last = file_lines(bufnr, first, math.max(last or first, first))
+    why = first == nil and last or why
+  end
+  if not (path and first) then
     session.notify(why, vim.log.levels.WARN)
     return
   end

@@ -163,6 +163,13 @@ return {
     -- On, because an issue is mostly its conversation; `c` in the
     -- issue's tab opens and closes the pane either way.
     comments = true,
+
+    -- Where an issue opens when nothing says otherwise -- `<CR>` in
+    -- the list, `:Nemeton issue`, a link followed: "tab", a tab of its
+    -- own; "split", a split of the window it is opened from with the
+    -- comments under it; "vsplit", one beside it. The list has a key
+    -- for each as well.
+    open = "tab",
   },
 
   comments = {
@@ -287,8 +294,11 @@ return {
     -- the reviewer built. "editor" puts it against the edge of the
     -- whole editor -- full height down the right, full width along the
     -- bottom -- which is where the quickfix window already opens and
-    -- where a reader of one file at a time wants it.
-    expand_anchor = "window",
+    -- where a reader of one file at a time wants it. "auto" is
+    -- "window" when the code is a file of the review and "editor" when
+    -- it is not -- a pane is not wedged beside a file it says nothing
+    -- about.
+    expand_anchor = "auto",
 
     -- How big the pane opens: columns for one on the right, rows for
     -- one along the bottom. Only where it starts -- it is an ordinary
@@ -659,6 +669,10 @@ return {
     -- the code. On: those are what a review is opened with. Where a
     -- session starts too, and changed by the same `f`.
     walk_overall = true,
+    -- ...and at a conversation you started that somebody else resolved,
+    -- even while resolved ones are stepped over: settled for them, but
+    -- an answer you have not read. Changed by the same `f`.
+    walk_mine_resolved = true,
 
     -- Whether a link to a commit is drawn as the commit's short sha.
     --
@@ -1273,7 +1287,10 @@ return {
     -- wherever the two do the same thing, and `/`, which is the reason
     -- the issues are kept here at all.
     issue_list = {
-      select = "<CR>", -- open it, in a tab
+      select = "<CR>", -- open it, where `issues.open` says
+      tab = "<C-t>", -- open it in a tab
+      split = "<C-x>", -- ...in a split, its comments under it
+      vsplit = "<C-v>", -- ...in a split beside the window
       search = "/", -- narrow the list as you type |nemeton-issues-search|
       -- In the search box, out of insert mode: what can be typed in it,
       -- the filters and how they are written, in a float.
@@ -1332,7 +1349,7 @@ return {
       refresh = "r",
       follow = "<C-]>", -- the link under the cursor in the description
       who = "K", -- what the #12 or !7 under the cursor is called
-      quit = "q", -- closes the tab
+      quit = "q", -- closes it, and its comments with it
       help = "g?", -- every key above, in a float
     },
 
@@ -1484,6 +1501,7 @@ return {
       search = "i",
       filter = "f", -- which ways in and which states, ticked in a float
       sort = "s", -- what the rows are in order of, and which way round
+      description = "d", -- what it says, under the list
       browser = "o", -- open it on GitLab
       refresh = "r",
       quit = "q",

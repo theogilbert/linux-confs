@@ -653,20 +653,22 @@ end
 
 local function bind()
   local k = config.keys.issue_list
+  local function open_as(how)
+    return function()
+      local i = current()
+      if not i then
+        return
+      end
+      M.close()
+      back()
+      issue.open(i.iid, nil, how)
+    end
+  end
   local bindings = {
-    {
-      k.select,
-      function()
-        local i = current()
-        if not i then
-          return
-        end
-        M.close()
-        back()
-        issue.open(i.iid)
-      end,
-      "open it, in a tab",
-    },
+    { k.select, open_as(nil), "open it" },
+    { k.tab, open_as("tab"), "open it in a tab" },
+    { k.split, open_as("split"), "open it in a split, its comments under it" },
+    { k.vsplit, open_as("vsplit"), "open it in a split beside" },
     { k.search, M.search, "search: words, phrases, label: assignee: author: state:" },
     { k.description, M.toggle_preview, "what it says, under the list" },
     { k.state, choose_state, "open ones, closed ones, or both, ticked in a float" },

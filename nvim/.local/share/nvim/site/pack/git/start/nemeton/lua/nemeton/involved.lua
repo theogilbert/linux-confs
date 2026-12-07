@@ -54,6 +54,13 @@ local dates = {}
 -- round. Kept across opening and closing it, for the editor session.
 local sort = { by = "moved", newest = true }
 local where, here, back = nil, nil, nil
+-- Forge-wide id -> what your part in it has come to, as
+-- `glab.involved_facts` reads it; asked once a load, a batch at a time,
+-- once the rows have stopped arriving. `me` is whose token answered.
+local facts, asked_facts, me = {}, {}, nil
+-- How many merge requests one request asks about. See
+-- `glab.involved_facts`.
+local FACTS_BATCH = 12
 
 -- The ways in, in the order they are said and `f` offers them: what
 -- somebody is waiting on you for first, what was said to you, and what
@@ -64,6 +71,80 @@ M.REASONS = {
   { name = "mentioned", word = "@you", hl = "NemetonMention" },
   { name = "commented", word = "commented", hl = "NemetonMeta" },
 }
+
+-- Where your part in each merge request has got to, in the order they
+-- are worth acting on: an answer waiting for yours, a review whose
+-- every question was settled and only wants the approval, one not yet
+-- started, one where the ball is with somebody else, and one done.
+M.STATUSES = {
+  { name = "reply", word = "to reply", hl = "NemetonSignOpen" },
+  { name = "approve", word = "to approve", hl = "NemetonKey" },
+  { name = "review", word = "to review", hl = "NemetonThread" },
+  { name = "reviewed", word = "reviewed", hl = "NemetonMeta" },
+  { name = "approved", word = "approved", hl = "NemetonResolved" },
+}
+local STATUS_WIDTH = 10
+
+--- Where `me`'s part in `mr` has got to, by name in `M.STATUSES`, out
+--- of `f` (one entry of `glab.involved_facts`). `reviewed` is whether
+--- the push in front of the forge is one you last reviewed here. Nil
+--- where it is not known yet, and for one of your own: nobody reviews
+--- what they wrote.
+---
+--- Approved by you is the end of it. Before that, a thread you are in
+--- whose last word is somebody else's and that is still open is an
+--- answer owed. Every resolvable thread of yours resolved is a review
+--- that only wants the approval. Having said something -- the last
+--- word yours -- or having read the latest push is reviewed: the ball
+--- is with the author. Nothing at all is a review still to do.
+function M.status(mr, f, me_, reviewed)
+  if not (f and me_) then
+    return nil
+  end
+  if type(mr.author) == "table" and mr.author.username == me_ then
+    return nil
+  end
+  if vim.tbl_contains(f.approved_by or {}, me_) then
+    return "approved"
+  end
+  local spoke, open_mine, settled_mine, answered = false, false, false, false
+  for _, d in ipairs(f.discussions or {}) do
+    local last_mine = nil
+    for i, n in ipairs(d.notes or {}) do
+      if n.author == me_ then
+        last_mine = i
+      end
+    end
+    if last_mine then
+      spoke = true
+      if d.resolvable and d.resolved then
+        settled_mine = true
+      else
+        answered = answered or last_mine < #d.notes
+        open_mine = open_mine or d.resolvable
+      end
+    end
+  end
+  if answered then
+    return "reply"
+  end
+  if settled_mine and not open_mine then
+    return "approve"
+  end
+  if spoke or reviewed then
+    return "reviewed"
+  end
+  return "review"
+end
+
+local function status_of(name)
+  for _, st in ipairs(M.STATUSES) do
+    if st.name == name then
+      return st
+    end
+  end
+  return nil
+end
 
 -- The states a row can be in. Closed is kept, unlike merged: a merge
 -- request closed on you is a question that may still want an answer
@@ -267,6 +348,8 @@ function M.matches(e, q)
       table.insert(said, r.word)
     end
   end
+  local st = status_of(e.status)
+  table.insert(said, st and st.word or nil)
   local hay = table.concat(said, " ")
   for word in (q or ""):gmatch("%S+") do
     local n = word:match("^!?(%d+)$")
@@ -328,12 +411,20 @@ local function why_width(e)
   return n
 end
 
---- One row, as coloured chunks: why, which, what, by whom, and when --
---- `when`, the time it is sorted by, since that is the column that
---- says why it is where it is. `widths` is `{ why, ref }`, the widest
---- of the rows shown.
+--- One row, as coloured chunks: where your part in it has got to, why,
+--- which, what, by whom, and when -- `when`, the time it is sorted by,
+--- since that is the column that says why it is where it is. `widths`
+--- is `{ why, ref }`, the widest of the rows shown. The status is a
+--- column of its own and blank until it is known, so that the rows do
+--- not move sideways when it lands.
 function M.row(e, widths, when)
-  local chunks = { { " " } }
+  local st = status_of(e.status)
+  local word = st and st.word or ""
+  local chunks = {
+    { " " },
+    { word, st and st.hl or nil },
+    { (" "):rep(STATUS_WIDTH - #word + 2) },
+  }
   for _, r in ipairs(M.REASONS) do
     if e.why[r.name] then
       table.insert(chunks, { r.word .. " ", r.hl })
@@ -369,11 +460,39 @@ local function valid()
   return M.win ~= nil and vim.api.nvim_win_is_valid(M.win)
 end
 
+-- The description of the row under the cursor, in a pane under the
+-- list -- as the queue of this repository has it (`d` there). Nothing
+-- to fetch: every way in is a list of merge requests, and the forge's
+-- list carries each one's description whole.
+M.preview = { win = nil, buf = nil }
+-- The list's height with no pane under it, to give back on closing it.
+local full_height = nil
+
+-- Below, after the rows it reads: `draw` asks it too.
+local update_preview
+
+local function preview_open()
+  return M.preview.win ~= nil and vim.api.nvim_win_is_valid(M.preview.win)
+end
+
+local function close_preview()
+  if preview_open() then
+    vim.api.nvim_win_close(M.preview.win, true)
+  end
+  M.preview = { win = nil, buf = nil }
+  if valid() and full_height then
+    vim.api.nvim_win_set_config(M.win, { height = full_height })
+  end
+  full_height = nil
+end
+
 function M.close()
+  close_preview()
   if valid() then
     vim.api.nvim_win_close(M.win, true)
   end
   M.win, M.buf, found, rows, filter, asked_closed = nil, nil, {}, {}, nil, false
+  facts, asked_facts = {}, {}
   query = ""
   checklist.close()
   spin.stop("involved")
@@ -418,9 +537,25 @@ local function set_title()
   vim.api.nvim_win_set_config(M.win, { title = title, title_pos = "center" })
 end
 
+--- Whether `mr` is of the repository this was opened in and its head
+--- is the push you last reviewed here (`seen.last_review`).
+local function reviewed_here(mr)
+  if not (here and where and where.root and mr.sha) then
+    return false
+  end
+  if not (type(mr.references) == "table" and mr.references.full == here .. "!" .. mr.iid) then
+    return false
+  end
+  local last = require("nemeton.seen").last_review(where.root, mr.iid)
+  return last ~= nil and last.sha == mr.sha
+end
+
 local function draw()
   if not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
     return
+  end
+  for _, e in pairs(found) do
+    e.status = M.status(e.mr, facts[e.mr.id], me, reviewed_here(e.mr))
   end
   rows = M.only(found, filter, sort, dates)
   if query ~= "" then
@@ -462,11 +597,76 @@ local function draw()
   vim.api.nvim_buf_clear_namespace(M.buf, marks.ui_ns, 0, -1)
   marks.paint(M.buf, hls)
   set_title()
+  update_preview()
+end
+
+--- What the pane says of the row under the cursor.
+update_preview = function()
+  if not preview_open() then
+    return
+  end
+  local e = rows[vim.api.nvim_win_get_cursor(M.win)[1]]
+  local lines, hls = { "" }, {}
+  if e then
+    lines, hls = threads.flatten(detail.description_chunks(e.mr), 0)
+  end
+  vim.bo[M.preview.buf].modifiable = true
+  vim.api.nvim_buf_set_lines(M.preview.buf, 0, -1, false, lines)
+  vim.bo[M.preview.buf].modifiable = false
+  vim.api.nvim_buf_clear_namespace(M.preview.buf, marks.ui_ns, 0, -1)
+  marks.paint(M.preview.buf, hls)
+  vim.api.nvim_win_set_cursor(M.preview.win, { 1, 0 })
+  vim.api.nvim_win_set_config(M.preview.win, {
+    title = e and (" %s · description "):format(M.reference(e.mr)) or " description ",
+    title_pos = "center",
+  })
+end
+
+--- Opens the pane under the list, or closes it again: the list gives
+--- up the lower half of its height to it, and has it back after.
+function M.toggle_description()
+  if preview_open() then
+    close_preview()
+    return false
+  end
+  if not valid() then
+    return nil
+  end
+  local at = vim.api.nvim_win_get_config(M.win)
+  full_height = at.height
+  local top = math.max(math.floor(full_height * 0.4), 4)
+  -- Two rows of border between them: the list's bottom and the pane's
+  -- top.
+  local below = math.max(full_height - top - 2, 3)
+  vim.api.nvim_win_set_config(M.win, { height = top })
+  local row = type(at.row) == "table" and at.row[false] or at.row
+  local col = type(at.col) == "table" and at.col[false] or at.col
+  M.preview.buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[M.preview.buf].bufhidden = "wipe"
+  vim.bo[M.preview.buf].modifiable = false
+  M.preview.win = vim.api.nvim_open_win(M.preview.buf, false, {
+    relative = "editor",
+    row = row + top + 2,
+    col = col,
+    width = at.width,
+    height = below,
+    style = "minimal",
+    border = "rounded",
+    -- Not focusable, as the queue's own: a second view of the row the
+    -- cursor is on, and a pane you could end up in is one you would
+    -- have to get out of before the list's keys work again.
+    focusable = false,
+  })
+  require("nemeton.win").wrap(M.preview.buf)
+  vim.wo[M.preview.win].linebreak = true
+  update_preview()
+  return true
 end
 
 local function load()
   local mine = M.buf
   found, failed, pending, dates = {}, {}, 0, {}
+  facts, asked_facts = {}, {}
   asked_closed = (filter or M.SHOWN).closed or false
   -- The scopes are asked a state at a time: a page of "all" of what
   -- was ever assigned to you is mostly merged, and would crowd the
@@ -493,6 +693,33 @@ local function load()
       end
       if after then
         after()
+      end
+      -- The rows have stopped arriving: what your part in each has come
+      -- to, for every one not asked about yet.
+      if pending <= 0 then
+        local ids = {}
+        for id in pairs(found) do
+          if not asked_facts[id] then
+            asked_facts[id] = true
+            table.insert(ids, id)
+          end
+        end
+        table.sort(ids)
+        for i = 1, #ids, FACTS_BATCH do
+          local batch = vim.list_slice(ids, i, i + FACTS_BATCH - 1)
+          ask("how far your reviews have got", function(cb2)
+            glab.involved_facts(where, batch, function(got, who)
+              if got then
+                me = who or me
+              end
+              cb2(got, who)
+            end)
+          end, function(got)
+            for id, f in pairs(got) do
+              facts[id] = f
+            end
+          end)
+        end
       end
       draw()
     end)
@@ -678,6 +905,7 @@ local function show()
     { k.search, "search" },
     { k.filter, "filter" },
     { k.sort, "sort" },
+    { k.description, "description" },
     { k.browser, follow.browse_hint() },
   }, k.help)
 
@@ -695,7 +923,7 @@ local function show()
     {
       k.search,
       M.search,
-      "search: its number, group/proj, title, author, open closed draft, why",
+      "search: its number, group/proj, title, author, open closed draft, why, status",
     },
     {
       k.filter,
@@ -706,6 +934,11 @@ local function show()
       k.sort,
       choose_sort,
       "sort by when it last moved, was last pointed at you, or was opened",
+    },
+    {
+      k.description,
+      M.toggle_description,
+      "what the row under the cursor says it is for, in a pane under the list",
     },
     {
       k.browser,
@@ -728,6 +961,20 @@ local function show()
     },
   }
   detail.bind(M.buf, bindings, k.help, " merge requests ")
+  vim.api.nvim_create_autocmd("CursorMoved", {
+    buffer = M.buf,
+    callback = update_preview,
+  })
+  -- The list is the only thing holding the pane up.
+  vim.api.nvim_create_autocmd({ "WinClosed", "BufWipeout" }, {
+    buffer = M.buf,
+    callback = function()
+      if preview_open() then
+        vim.api.nvim_win_close(M.preview.win, true)
+      end
+      M.preview, full_height = { win = nil, buf = nil }, nil
+    end,
+  })
   load()
   return M.win
 end

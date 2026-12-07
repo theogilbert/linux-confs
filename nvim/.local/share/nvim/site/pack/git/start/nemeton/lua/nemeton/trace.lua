@@ -14,44 +14,242 @@ local config = require("nemeton.config")
 local detail = require("nemeton.detail")
 local follow = require("nemeton.follow")
 local glab = require("nemeton.glab")
+local marks = require("nemeton.marks")
 local session = require("nemeton.session")
 
 local M = {}
 
 M.buf = nil
 
---- A trace as lines a buffer can hold.
+-- The sixteen colours a runner names by number, as xterm draws them,
+-- for a colourscheme that has not set `g:terminal_color_N`. One that has
+-- is asked first: those are the colours its own terminal buffers use.
+local XTERM = {
+  "#000000",
+  "#cd0000",
+  "#00cd00",
+  "#cdcd00",
+  "#0000ee",
+  "#cd00cd",
+  "#00cdcd",
+  "#e5e5e5",
+  "#7f7f7f",
+  "#ff0000",
+  "#00ff00",
+  "#ffff00",
+  "#5c5cff",
+  "#ff00ff",
+  "#00ffff",
+  "#ffffff",
+}
+
+--- Colour `n` of the 256 a terminal numbers: the sixteen above, then a
+--- 6x6x6 cube, then a ramp of greys.
+local function indexed(n)
+  if n < 16 then
+    local own = vim.g["terminal_color_" .. n]
+    return type(own) == "string" and own or XTERM[n + 1]
+  end
+  if n < 232 then
+    local steps = { 0, 95, 135, 175, 215, 255 }
+    n = n - 16
+    return ("#%02x%02x%02x"):format(
+      steps[math.floor(n / 36) + 1],
+      steps[math.floor(n / 6) % 6 + 1],
+      steps[n % 6 + 1]
+    )
+  end
+  local grey = 8 + 10 * (n - 232)
+  return ("#%02x%02x%02x"):format(grey, grey, grey)
+end
+
+--- One SGR escape's parameters, applied to the pen. Italic is not
+--- among them: a log is not prose, and a terminal without the face
+--- draws it as reverse video, which reads as a selection.
+local function sgr(pen, params)
+  local codes = {}
+  for p in (params .. ";"):gmatch("([^;]*);") do
+    table.insert(codes, tonumber(p) or 0)
+  end
+  local i = 1
+  while i <= #codes do
+    local c = codes[i]
+    if c == 0 then
+      for k in pairs(pen) do
+        pen[k] = nil
+      end
+    elseif c == 1 then
+      pen.bold = true
+    elseif c == 22 then
+      pen.bold = nil
+    elseif c == 4 then
+      pen.underline = true
+    elseif c == 24 then
+      pen.underline = nil
+    elseif c == 7 then
+      pen.reverse = true
+    elseif c == 27 then
+      pen.reverse = nil
+    elseif c == 9 then
+      pen.strikethrough = true
+    elseif c == 29 then
+      pen.strikethrough = nil
+    elseif c >= 30 and c <= 37 then
+      pen.fg = c - 30
+    elseif c >= 90 and c <= 97 then
+      pen.fg = c - 90 + 8
+    elseif c == 39 then
+      pen.fg = nil
+    elseif c >= 40 and c <= 47 then
+      pen.bg = c - 40
+    elseif c >= 100 and c <= 107 then
+      pen.bg = c - 100 + 8
+    elseif c == 49 then
+      pen.bg = nil
+    elseif c == 38 or c == 48 then
+      -- `38;5;n` is one of the 256, `38;2;r;g;b` any colour at all.
+      local side = c == 38 and "fg" or "bg"
+      if codes[i + 1] == 5 and codes[i + 2] then
+        pen[side] = codes[i + 2] % 256
+        i = i + 2
+      elseif codes[i + 1] == 2 and codes[i + 4] then
+        pen[side] = ("#%02x%02x%02x"):format(
+          codes[i + 2] % 256,
+          codes[i + 3] % 256,
+          codes[i + 4] % 256
+        )
+        i = i + 4
+      end
+    end
+    i = i + 1
+  end
+end
+
+local FLAGS = { bold = "b", underline = "u", reverse = "r", strikethrough = "s" }
+
+--- The group the pen draws in, and what it is: one group per distinct
+--- pen, named for it, so a log of a thousand red lines makes one.
+local function group(pen, groups)
+  if not (pen.fg or pen.bg or pen.bold or pen.underline or pen.reverse or pen.strikethrough) then
+    return nil
+  end
+  local function key(c)
+    return type(c) == "number" and tostring(c) or c and c:sub(2) or "x"
+  end
+  local flags = ""
+  for attr, letter in pairs(FLAGS) do
+    if pen[attr] then
+      flags = flags .. letter
+    end
+  end
+  local letters = vim.split(flags, "")
+  table.sort(letters)
+  local name = ("NemetonAnsi_%s_%s_%s"):format(key(pen.fg), key(pen.bg), table.concat(letters))
+  if not groups[name] then
+    local hl, cterm = {}, {}
+    for attr in pairs(FLAGS) do
+      if pen[attr] then
+        hl[attr], cterm[attr] = true, true
+      end
+    end
+    for side, c in pairs({ fg = pen.fg, bg = pen.bg }) do
+      if type(c) == "number" then
+        hl[side] = indexed(c)
+        hl["cterm" .. side] = c
+      elseif c then
+        hl[side] = c
+      end
+    end
+    hl.cterm = next(cterm) and cterm or nil
+    groups[name] = hl
+  end
+  return name
+end
+
+--- A trace as lines a buffer can hold, and the colours to draw on them.
 ---
 --- A runner's output is a terminal's: SGR escapes for the colours, `\r`
 --- to rewrite a line in place, and GitLab's own `section_start:` markers
---- around each step. None of it means anything in a buffer, and the
---- escapes are not even printable -- left in, they are drawn as `<89>`
---- soup with the log somewhere inside it.
+--- around each step. The escapes are read rather than drawn -- left in,
+--- they are `<89>` soup with the log somewhere inside it -- and the
+--- colours they set are what GitLab's own page shows: the command in
+--- green, the failure in red, and the eye goes to both.
 ---
 --- The carriage returns are a progress bar: each one rewrote the line,
 --- so what the line ended up saying is the piece after the last of them
 --- and the pieces before it are frames of an animation nobody is
 --- watching. Keeping only the last is what a terminal would have shown.
+--- The colour set in a frame that is thrown away still holds after it,
+--- as it would on the terminal, and so does one set on a line above:
+--- a pen stays down until it is reset.
 ---
---- Pure, and public, because it is the half of this module that can be
---- tested without a forge or a window.
+--- Returns the lines; the spans `{ row, col, end_col, group }` on them,
+--- zero-based, columns in bytes; and the groups those name, as
+--- `nvim_set_hl` takes them. Pure, and public, because it is the half of
+--- this module that can be tested without a forge or a window.
 function M.log_lines(text)
-  local out = {}
-  for _, line in ipairs(vim.split(tostring(text or ""), "\n", { plain = true })) do
-    -- Escapes first: a section marker ends in one, and the `\r` this
-    -- splits on is inside it.
-    line = line:gsub("\27%[[%d;?]*%a", "")
-    line = line:gsub("\27%][^\7\27]*[\7\27]?", "")
-    line = line:gsub("\r+$", "")
-    line = line:match("[^\r]*$") or line
-    -- `section_start:1699999999:step_script` and its `section_end`
-    -- twin: machine-readable, and written in front of the heading a
-    -- person actually wants. The marker goes, the heading stays.
-    line = line:gsub("section_%a+:%d+:[%w_%-%.]+", "")
-    -- Anything else that is not text: a bell, a backspace, an escape
-    -- with nothing this knows how to read after it.
-    line = line:gsub("[%z\1-\8\11\12\14-\31\127]", "")
-    table.insert(out, line)
+  local out, spans, groups = {}, {}, {}
+  local pen = {}
+  for _, raw in ipairs(vim.split(tostring(text or ""), "\n", { plain = true })) do
+    -- A line ending in `\r` was not rewritten, only ended twice.
+    raw = raw:gsub("\r+$", "")
+    -- `section_start:1699999999:step_script[collapsed=true]` and its
+    -- `section_end` twin: machine-readable, and written in front of the
+    -- heading a person actually wants. The marker goes, the heading
+    -- stays.
+    raw = raw:gsub("section_%a+:%d+:[%w_%-%.]+%[?[%w_=,]*%]?", "")
+    local pieces, row_spans, col = {}, {}, 0
+    local pos = 1
+    while pos <= #raw do
+      local at = raw:find("[%z\1-\8\11-\31\127]", pos)
+      local chunk = raw:sub(pos, (at or #raw + 1) - 1)
+      if #chunk > 0 then
+        table.insert(pieces, chunk)
+        local hl = group(pen, groups)
+        local last = row_spans[#row_spans]
+        if hl and last and last[3] == hl and last[2] == col then
+          last[2] = col + #chunk
+        elseif hl then
+          table.insert(row_spans, { col, col + #chunk, hl })
+        end
+        col = col + #chunk
+      end
+      if not at then
+        break
+      end
+      local c = raw:sub(at, at)
+      pos = at + 1
+      if c == "\r" then
+        pieces, row_spans, col = {}, {}, 0
+      elseif c == "\27" then
+        local params, final = raw:match("^%[([%d;?]*)(%a)", pos)
+        if final then
+          if final == "m" and not params:find("?", 1, true) then
+            sgr(pen, params)
+          end
+          pos = pos + 1 + #params + 1
+        elseif raw:sub(pos, pos) == "]" then
+          -- A window title or a hyperlink, ended by a bell or by `ESC \`;
+          -- one never ended takes the rest of the line with it.
+          local stop = raw:find("[\7\27]", pos)
+          if not stop then
+            pos = #raw + 1
+          elseif raw:sub(stop, stop) == "\27" and raw:sub(stop + 1, stop + 1) == "\\" then
+            pos = stop + 2
+          else
+            pos = stop + 1
+          end
+        end
+        -- Anything else after an escape is not something this reads,
+        -- and the escape alone goes.
+      end
+      -- ...as does any other control character: a bell, a backspace.
+    end
+    local row = #out
+    table.insert(out, table.concat(pieces))
+    for _, sp in ipairs(row_spans) do
+      table.insert(spans, { row, sp[1], sp[2], sp[3] })
+    end
   end
   -- A trace ends in a newline, and splitting on it leaves one empty
   -- string past the end that is not a line of anything.
@@ -61,16 +259,28 @@ function M.log_lines(text)
   if #out == 0 then
     out = { "(this job printed nothing)" }
   end
-  return out
+  return out, spans, groups
 end
 
-local function draw(lines)
+local function draw(lines, spans, groups)
   if not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
     return
   end
   vim.bo[M.buf].modifiable = true
   vim.api.nvim_buf_set_lines(M.buf, 0, -1, false, lines)
   vim.bo[M.buf].modifiable = false
+  vim.api.nvim_buf_clear_namespace(M.buf, marks.ui_ns, 0, -1)
+  -- Set on every draw rather than once: a colourscheme loaded since
+  -- clears them, and may have changed what colour 1 is.
+  for name, hl in pairs(groups or {}) do
+    vim.api.nvim_set_hl(0, name, hl)
+  end
+  for _, sp in ipairs(spans or {}) do
+    vim.api.nvim_buf_set_extmark(M.buf, marks.ui_ns, sp[1], sp[2], {
+      end_col = sp[3],
+      hl_group = sp[4],
+    })
+  end
 end
 
 --- The tab this opened, closed. Only the tab: the buffer goes with it,

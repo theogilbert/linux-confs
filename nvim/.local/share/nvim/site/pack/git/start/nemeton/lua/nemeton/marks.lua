@@ -904,6 +904,9 @@ end
 --- is not drawn here: it is read in a window of its own
 --- |nemeton-pane-window|, where it has a width to be wrapped to and a
 --- cursor that can be put in it.
+---
+--- `opts.row(line, threads)` is where that line is in this buffer, for
+--- a buffer that is not the file the threads were numbered against.
 function M.render(bufnr, by_line, opts)
   opts = opts or {}
   M.clear(bufnr)
@@ -921,7 +924,7 @@ function M.render(bufnr, by_line, opts)
     -- truncated since, or the local branch is not what the thread was
     -- written against -- is pinned to the last line rather than dropped.
     -- Silently losing a review comment is the one failure that matters.
-    local row = math.min(line, last) - 1
+    local row = math.min(opts.row and opts.row(line, shown) or line, last) - 1
     if #shown > 0 and row >= 0 then
       local unresolved = false
       for _, t in ipairs(shown) do

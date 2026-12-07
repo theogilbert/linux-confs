@@ -130,6 +130,24 @@ function M.relpath(bufnr)
   return full:sub(#prefix + 1)
 end
 
+--- Whether `bufnr` shows a file this merge request changes or has a
+--- conversation on, either side of it. False with no review open.
+function M.in_review(bufnr)
+  local mr = M.current
+  if not mr then
+    return false
+  end
+  local path = M.relpath(bufnr)
+  if not path then
+    local old = M.old_side(bufnr)
+    path = old and old.path
+  end
+  if not path then
+    return false
+  end
+  return (mr.lines and mr.lines[path] ~= nil) or (mr.by_file and mr.by_file[path] ~= nil) or false
+end
+
 --- The old revision of a file, as some buffer that is showing one.
 ---
 --- A line the change deleted is in no buffer of the branch -- that is
@@ -161,7 +179,11 @@ function M.old_side(bufnr)
   local ask = config.comments.old_side
   local told = (type(ask) == "function" and ask(bufnr)) or vim.b[bufnr].nemeton_old
   if type(told) == "table" and told.path and told.sha then
-    return { path = told.path, sha = told.sha }
+    return {
+      path = told.path,
+      sha = told.sha,
+      line = type(told.line) == "function" and told.line or nil,
+    }
   end
   local name = vim.api.nvim_buf_get_name(bufnr)
   local at = 1
@@ -226,6 +248,7 @@ function M.redraw(bufnr)
   -- conversation is read, not what the code looks like.
   marks.render(bufnr, by_line, {
     show_resolved = require("nemeton.config").comments.show_resolved,
+    row = M.placer(bufnr, M.relpath(bufnr)),
   })
 end
 
@@ -513,6 +536,99 @@ local function blob(root, sha, path)
     end)
   end)
   return nil
+end
+
+--- `blob`, but answered before it returns when the commit is here:
+--- for drawing the markers, where a first draw on the old numbers and a
+--- second on the right ones is a jump that lands on the first. A `git
+--- show` of a commit the checkout has is a few milliseconds, once per
+--- file and commit for the session. One it does not have goes the
+--- asynchronous way, which is the way that knows to fetch it.
+local function blob_now(root, sha, path)
+  local key = sha .. ":" .. path
+  if blobs[key] ~= nil then
+    return blobs[key] or nil
+  end
+  local cmd = { "git", "show", key }
+  local done = log.exec(cmd, { cwd = root })
+  local res = vim.system(cmd, { text = true, cwd = root }):wait()
+  done(res.code, res.stderr)
+  if res.code ~= 0 then
+    return blob(root, sha, path)
+  end
+  local lines = vim.split(res.stdout or "", "\n", { plain = true })
+  if lines[#lines] == "" then
+    table.remove(lines)
+  end
+  blobs[key] = lines
+  return lines
+end
+
+-- bufnr -> { tick, by sha -> `threads.shift` }: the diff of a file
+-- against a commit is redone when the buffer changes, not on every
+-- redraw.
+local shifts = {}
+
+--- `opts.row` for `marks.render`: where each line of the index is in
+--- this buffer.
+---
+--- The commit a thread's number belongs to is its position's head --
+--- which the forge moves onto every push the line survives, and leaves
+--- on the push it was outdated by -- or, for a thread on a deleted
+--- line, the merge request's head, whose diff `threads.place` put it on
+--- the branch's side of. Diffed against the buffer rather than against
+--- HEAD, so that lines typed above a thread move it as a pull does.
+function M.placer(bufnr, path)
+  local mr = M.current
+  if not (mr and path) then
+    return nil
+  end
+  local tick = vim.api.nvim_buf_get_changedtick(bufnr)
+  local cache = shifts[bufnr]
+  if not cache or cache.tick ~= tick then
+    cache = { tick = tick, by_sha = {} }
+    shifts[bufnr] = cache
+  end
+  local here
+  return function(line, list)
+    local t = list[1]
+    local sha = t.side == "old" and (mr.diff_refs or {}).head_sha or t.head_sha
+    if not sha then
+      return line
+    end
+    local shift = cache.by_sha[sha]
+    if shift == nil then
+      local old = blob_now(mr.root, sha, path)
+      if old then
+        here = here or vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+        shift = threads.shift(old, here)
+        cache.by_sha[sha] = shift
+      end
+    end
+    return shift and (shift(line)) or line
+  end
+end
+
+--- Where a thread's line is in the file now, for a list that names it
+--- by number: the marker's row in a buffer that has the file open, and
+--- otherwise the same reckoning against the file on disk.
+function M.row(thread)
+  local mr = M.current
+  if not (mr and thread.path and thread.line) then
+    return thread.line
+  end
+  local full = mr.root .. "/" .. thread.path
+  local bufnr = vim.fn.bufnr(full)
+  if bufnr ~= -1 and vim.api.nvim_buf_is_loaded(bufnr) then
+    return marks.rows(bufnr)[thread.line] or thread.line
+  end
+  local sha = thread.side == "old" and (mr.diff_refs or {}).head_sha or thread.head_sha
+  local old = sha and blob_now(mr.root, sha, thread.path)
+  local ok, now = pcall(vim.fn.readfile, full)
+  if not (old and ok) then
+    return thread.line
+  end
+  return (threads.shift(old, now)(thread.line))
 end
 
 --- The revision a thread is read against: the head the merge request
@@ -874,6 +990,12 @@ local function visited(review)
     or (review.raw and review.raw.mr or {}).sha
   local have = review.raw and review.raw.discussions ~= nil
   require("nemeton.seen").visit(review.root, review.iid, sha, have and notes or nil)
+  -- ...and the push you last reviewed, by what you last said or
+  -- approved: wherever that was done, the forge has it.
+  local mine = have and threads.reviewed(review.raw.discussions, review.versions, review.me)
+  if mine then
+    require("nemeton.seen").reviewed(review.root, review.iid, mine.sha, mine.at)
+  end
 end
 
 --- The open review, written down for the next editor started on its
@@ -1717,6 +1839,13 @@ function M.goto_thread(thread, before)
     return false
   end
   M.goto_file(thread.path, thread.line, before)
+  -- The marker, not the number: the number is the forge's, of the
+  -- commit the comment was written on, and the marker is where that
+  -- line is in the file now.
+  local landed = marks.rows(vim.api.nvim_get_current_buf())[thread.line]
+  if landed then
+    vim.api.nvim_win_set_cursor(0, { landed, 0 })
+  end
   -- Going to a thread is asking to be shown it, whichever window asked
   -- -- the every-thread window, the comments window, the quickfix list.
   read_here()
@@ -1979,7 +2108,7 @@ function M.close()
   end
   visited(M.current)
   M.current = nil
-  blobs, fetching = {}, {}
+  blobs, fetching, shifts = {}, {}, {}
   require("nemeton.pane").close()
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     marks.clear(bufnr)
@@ -2072,11 +2201,26 @@ function M.walks_overall()
   return M.walk_overall
 end
 
+--- ...and at a conversation of yours that somebody else resolved, when
+--- it does not stop at the resolved ones anyway. On unless
+--- `comments.walk_mine_resolved` says otherwise, and changed the same
+--- way.
+function M.walks_mine_resolved()
+  if M.walk_mine_resolved == nil then
+    return require("nemeton.config").comments.walk_mine_resolved ~= false
+  end
+  return M.walk_mine_resolved
+end
+
 --- Says what the walk stops at, for the rest of the editor session:
---- `{ resolved = bool, overall = bool }`.
+--- `{ resolved = bool, overall = bool, mine = bool }`. `mine` left out
+--- keeps what it was.
 function M.set_walk(on)
   M.walk_resolved = on.resolved and true or false
   M.walk_overall = on.overall and true or false
+  if on.mine ~= nil then
+    M.walk_mine_resolved = on.mine and true or false
+  end
   require("nemeton.pane").redraw()
 end
 
@@ -2101,7 +2245,9 @@ end
 --- for whoever wants to read it. Most of the time: reading what was
 --- settled is how you find out what a second pass has to check, and
 --- that is what the toggle is for. An unsent comment of your own is
---- always a stop: it is owed a send.
+--- always a stop: it is owed a send. So, unless `M.walks_mine_resolved()`
+--- says not, is a conversation you started that somebody else resolved:
+--- settled for them, but you have not seen how.
 ---
 --- By the row the marker is on now, not the line the thread was written
 --- against. An edit above a thread moves its marker and not the index,
@@ -2116,9 +2262,15 @@ end
 --- empty buffer.
 local function stops()
   local walk_settled = M.walks_resolved()
+  local me = M.walks_mine_resolved() and M.current.me or nil
   local function owed(list)
     for _, t in ipairs(list) do
-      if walk_settled or not t.resolved or threads.unsent(t) then
+      if
+        walk_settled
+        or not t.resolved
+        or threads.unsent(t)
+        or threads.resolved_by_other(t, me)
+      then
         return true
       end
     end

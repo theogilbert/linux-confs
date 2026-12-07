@@ -309,7 +309,9 @@ function M.open(entry)
   end
   vim.api.nvim_set_current_win(from)
   local c = config.comments
-  if c.expand == "right" then
+  -- Under an issue opened in a horizontal split: one beside it would
+  -- cut a window already half the height of the screen into a column.
+  if c.expand == "right" and entry.layout ~= "split" then
     local width = math.min(c.pane_width or 60, math.floor(vim.o.columns / 2))
     vim.cmd(("belowright vertical %dsplit"):format(math.max(width, 10)))
   else

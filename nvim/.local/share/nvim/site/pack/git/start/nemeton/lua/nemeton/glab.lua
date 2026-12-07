@@ -2247,6 +2247,77 @@ function M.comment_events(where, page, cb)
   json({ "api", ("events?action=commented&per_page=100&page=%d"):format(page) }, at(where), cb)
 end
 
+--- What your part in each of the merge requests `ids` (forge-wide ids,
+--- any project) has come to: who approved it, and its conversations
+--- with who said what in what order. One GraphQL request for the lot,
+--- each merge request asked for by its global id under an alias, where
+--- REST wants two calls a merge request.
+---
+--- Twelve at most: a merge request with its discussions and their
+--- notes scores about sixteen of the forge's 300 complexity, and a
+--- query over the ceiling is refused whole. The caller splits.
+---
+--- `cb({ [id] = { approved_by = { username, ... }, discussions = { {
+--- resolvable, resolved, notes = { { author, created_at } } } } } },
+--- me)`, system notes left out; or `cb(nil, err)`.
+function M.involved_facts(where, ids, cb)
+  if #ids == 0 then
+    cb({})
+    return
+  end
+  local parts = { "currentUser { username }" }
+  for _, id in ipairs(ids) do
+    table.insert(
+      parts,
+      ('m%d: mergeRequest(id: "gid://gitlab/MergeRequest/%d") { '):format(id, id)
+        .. "approvedBy { nodes { username } } "
+        .. "discussions(first: 100) { nodes { resolvable resolved "
+        .. "notes(first: 100) { nodes { system createdAt author { username } } } } } }"
+    )
+  end
+  json(
+    { "api", "graphql", "--raw-field", "query={ " .. table.concat(parts, " ") .. " }" },
+    at(where),
+    function(data, err)
+      local got = type(data) == "table" and data.data
+      if type(got) ~= "table" then
+        cb(nil, err or "the forge answered without any merge requests in it")
+        return
+      end
+      local out = {}
+      for _, id in ipairs(ids) do
+        local node = got["m" .. id]
+        if type(node) == "table" then
+          local one = { approved_by = {}, discussions = {} }
+          for _, user in ipairs(vim.tbl_get(node, "approvedBy", "nodes") or {}) do
+            table.insert(one.approved_by, user.username)
+          end
+          for _, d in ipairs(vim.tbl_get(node, "discussions", "nodes") or {}) do
+            local notes = {}
+            for _, n in ipairs(vim.tbl_get(d, "notes", "nodes") or {}) do
+              if not n.system then
+                table.insert(notes, {
+                  author = vim.tbl_get(n, "author", "username"),
+                  created_at = n.createdAt,
+                })
+              end
+            end
+            if #notes > 0 then
+              table.insert(one.discussions, {
+                resolvable = d.resolvable == true,
+                resolved = d.resolved == true,
+                notes = notes,
+              })
+            end
+          end
+          out[id] = one
+        end
+      end
+      cb(out, vim.tbl_get(got, "currentUser", "username"))
+    end
+  )
+end
+
 --- The ones of `iids` in project `id` in `state`: "opened", or "all".
 function M.project_mrs(where, id, iids, state, cb)
   local q = table.concat(

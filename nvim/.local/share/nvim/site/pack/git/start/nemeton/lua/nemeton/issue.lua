@@ -318,10 +318,36 @@ function M.here()
   return nil
 end
 
---- Closes the tab, and goes back to the one it was opened from.
+--- Closes the issue's split and its pane, and goes back to the window
+--- it was opened from. The last window of the editor is left on an
+--- empty buffer rather than closing the editor.
+local function close_split(entry)
+  require("nemeton.issue_comments").close(entry)
+  for _, w in ipairs(vim.fn.win_findbuf(entry.buf or -1)) do
+    if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 then
+      vim.api.nvim_win_close(w, true)
+    else
+      vim.api.nvim_win_call(w, function()
+        vim.cmd("enew")
+      end)
+    end
+  end
+  if valid(entry) then
+    vim.api.nvim_buf_delete(entry.buf, { force = true })
+  end
+  if entry.from_win and vim.api.nvim_win_is_valid(entry.from_win) then
+    vim.api.nvim_set_current_win(entry.from_win)
+  end
+end
+
+--- Closes the tab, and goes back to the one it was opened from -- or
+--- the split, and goes back to the window.
 local function close(entry)
   local from = entry.from
   open[key(entry.subject.root, entry.subject.iid)] = nil
+  if entry.layout and entry.layout ~= "tab" then
+    return close_split(entry)
+  end
   local tab = nil
   for _, w in ipairs(vim.fn.win_findbuf(entry.buf or -1)) do
     tab = vim.api.nvim_win_get_tabpage(w)
@@ -691,7 +717,7 @@ local function bind(entry)
       function()
         close(entry)
       end,
-      "close the tab",
+      "close it, and its comments",
     },
   }
   detail.bind(entry.buf, bindings, k.help, (" #%d "):format(entry.subject.iid))
@@ -719,11 +745,18 @@ function M.refresh(entry, cb)
   require("nemeton.issue_cache").refresh_one(entry.subject.root, entry.subject.iid)
 end
 
---- Opens issue `iid` of the project in `root`'s checkout, in a tab, or
---- goes to the tab it is already open in. `cb(entry)` once it is drawn
---- from something.
-function M.open(iid, cb)
+-- How an issue can be opened: the window it is put in.
+local LAYOUTS = { tab = "tabnew", split = "new", vsplit = "vnew" }
+
+--- Opens issue `iid` of the project in `root`'s checkout, or goes to
+--- the window it is already open in. `cb(entry)` once it is drawn from
+--- something. `how` is "tab", "split" or "vsplit", and nil is
+--- `issues.open`: a tab of its own, or a split of the window it is
+--- opened from -- `'splitbelow'` and `'splitright'` say which side, as
+--- they do for any split.
+function M.open(iid, cb, how)
   iid = tonumber(iid)
+  how = LAYOUTS[how] and how or (LAYOUTS[config.issues.open] and config.issues.open) or "tab"
   local root = session.root()
   if not root then
     session.notify("not inside a git repository", vim.log.levels.ERROR)
@@ -746,7 +779,8 @@ function M.open(iid, cb)
   end
 
   local from = vim.api.nvim_get_current_tabpage()
-  vim.cmd("tabnew")
+  local from_win = vim.api.nvim_get_current_win()
+  vim.cmd(LAYOUTS[how])
   local placeholder = vim.api.nvim_get_current_buf()
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
@@ -767,6 +801,8 @@ function M.open(iid, cb)
   entry = {
     buf = buf,
     from = from,
+    from_win = from_win,
+    layout = how,
     subject = {
       kind = "issue",
       root = root,

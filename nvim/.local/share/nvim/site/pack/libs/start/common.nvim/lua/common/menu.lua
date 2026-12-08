@@ -10,7 +10,8 @@
 -- `j`/`k` move, a digit answers its row and `/` or `i` goes to the
 -- filter; in insert mode what is typed filters, `<C-n>`/`<C-p>` move
 -- and `<Esc>` comes back out with the filter kept. A long list opens
--- typing, since it is found by name rather than by eye.
+-- typing, since it is found by name rather than by eye. `<M-r>` makes
+-- the line one Vim regex rather than words, and back.
 --
 -- One menu at a time: opening one dismisses the last. `M.win` and
 -- `M.buf` are its window and buffer while it is up.
@@ -90,6 +91,26 @@ local function matches(s, query)
     spans[#spans + 1] = { at - 1, at - 1 + #word }
   end
   return spans
+end
+
+--- What finds `query` in a row: `f(s)` -> its spans or nil. As words
+--- by `matches`; or with `regex`, as one Vim pattern, ignoring case,
+--- its first match the span. Nil where the pattern does not compile --
+--- half typed, most of the time.
+local function matcher(query, regex)
+  if not regex then
+    return function(s)
+      return matches(s, query)
+    end
+  end
+  local ok, re = pcall(vim.regex, "\\c" .. query)
+  if not ok then
+    return nil
+  end
+  return function(s)
+    local from, to = re:match_str(s)
+    return from and { { from, to } } or nil
+  end
 end
 
 --- `segments` split where `spans` begin and end, the parts inside them
@@ -226,7 +247,7 @@ local function draw()
     if index then
       local label = (not typing and r <= 9) and (" %d "):format(r) or "   "
       local body = fit(s.drawn[index], width - gutter - 1)
-      local spans = s.query ~= "" and matches(plain(body), s.query) or {}
+      local spans = s.query ~= "" and s.find and s.find(plain(body)) or {}
       body = mark(body, spans or {}, g.match)
       row = { { label, g.number } }
       vim.list_extend(row, body)
@@ -239,7 +260,7 @@ local function draw()
         chunk[2] = chunk[2] or g.text
       end
     elseif r == 1 then
-      row = { { (" "):rep(gutter) .. "no match", g.hint } }
+      row = { { (" "):rep(gutter) .. (s.find and "no match" or "bad pattern"), g.hint } }
     else
       row = { { "" } }
     end
@@ -248,13 +269,15 @@ local function draw()
 
   vim.api.nvim_buf_clear_namespace(M.buf, ns, 0, -1)
   vim.api.nvim_buf_set_extmark(M.buf, ns, 0, 0, {
-    virt_text = { { " › ", g.prompt } },
+    virt_text = { { s.regex and " / " or " › ", g.prompt } },
     virt_text_pos = "inline",
     right_gravity = false,
   })
   if s.query == "" then
     vim.api.nvim_buf_set_extmark(M.buf, ns, 0, 0, {
-      virt_text = { { typing and "filter" or "/ to filter", g.hint } },
+      virt_text = {
+        { (s.regex and "regex " or "") .. (typing and "filter" or "/ to filter"), g.hint },
+      },
       virt_text_win_col = 3,
     })
   end
@@ -271,8 +294,11 @@ end
 local function refilter()
   local s = state
   local shown = {}
+  s.find = s.query == "" and function()
+    return {}
+  end or matcher(s.query, s.regex)
   for i, p in ipairs(s.plain) do
-    if s.query == "" or matches(p, s.query) then
+    if s.find and s.find(p) then
       shown[#shown + 1] = i
     end
   end
@@ -332,6 +358,7 @@ function M.open(items, opts, cb)
     drawn = drawn,
     plain = plains,
     query = "",
+    regex = false,
     width = width,
     gutter = gutter,
     height = height,
@@ -392,6 +419,12 @@ function M.open(items, opts, cb)
   end)
   map("n", "G", function()
     state.sel = math.max(#state.shown, 1)
+    draw()
+  end)
+  map({ "n", "i" }, "<M-r>", function()
+    sync()
+    state.regex = not state.regex
+    refilter()
     draw()
   end)
   for _, lhs in ipairs({ "/", "i", "a" }) do

@@ -16,6 +16,26 @@ local function numbered(ctx)
   return table.concat(out, "\n")
 end
 
+local function diagnostics(parts, ctx)
+  if #ctx.diagnostics > 0 then
+    vim.list_extend(parts, { "", "Diagnostics:" })
+    for _, d in ipairs(ctx.diagnostics) do
+      local source = d.source and " [" .. d.source .. "]" or ""
+      table.insert(parts, ("- line %d, %s%s: %s"):format(d.line, d.severity, source, d.message))
+    end
+  end
+end
+
+local function changes(parts, ctx)
+  vim.list_extend(parts, {
+    "",
+    "What changed on these lines since the last commit (line numbers as now):",
+    "````diff",
+  })
+  vim.list_extend(parts, ctx.changes)
+  table.insert(parts, "````")
+end
+
 local function header(ctx)
   local parts = {
     ("File: %s%s"):format(ctx.path, ctx.filetype ~= "" and " (" .. ctx.filetype .. ")" or ""),
@@ -32,20 +52,9 @@ local function header(ctx)
   table.insert(parts, "````")
   table.insert(parts, numbered(ctx))
   table.insert(parts, "````")
-  if #ctx.diagnostics > 0 then
-    table.insert(parts, "")
-    table.insert(parts, "Diagnostics:")
-    for _, d in ipairs(ctx.diagnostics) do
-      local source = d.source and " [" .. d.source .. "]" or ""
-      table.insert(parts, ("- line %d, %s%s: %s"):format(d.line, d.severity, source, d.message))
-    end
-  end
+  diagnostics(parts, ctx)
   if ctx.changes then
-    table.insert(parts, "")
-    table.insert(parts, "What changed on these lines since the last commit (line numbers as now):")
-    table.insert(parts, "````diff")
-    vim.list_extend(parts, ctx.changes)
-    table.insert(parts, "````")
+    changes(parts, ctx)
   end
   return parts
 end
@@ -57,7 +66,9 @@ local function range_name(range)
   return ("lines %d-%d"):format(range[1], range[2])
 end
 
-function M.edit(ctx, instruction)
+-- `rounds`, optional: the earlier replies to this instruction, each
+-- `{ lines, feedback }`, with what the user said to change in it.
+function M.edit(ctx, instruction, rounds)
   local which = range_name(ctx.range)
   local parts = {
     "You are rewriting part of a file in the user's editor.",
@@ -69,6 +80,13 @@ function M.edit(ctx, instruction)
     "",
     "Instruction: " .. instruction,
     "",
+  })
+  for _, r in ipairs(rounds or {}) do
+    vim.list_extend(parts, { "You replied:", "```" })
+    vim.list_extend(parts, r.lines)
+    vim.list_extend(parts, { "```", "", "The user wants it changed: " .. r.feedback, "" })
+  end
+  vim.list_extend(parts, {
     ("Reply with only the new text that replaces %s: no line numbers, no markers, "):format(which)
       .. "no markdown fences, no explanation. Keep the indentation of the surrounding code. "
       .. "Do not repeat any line outside the marked ones.",
@@ -133,9 +151,77 @@ function M.about(ctx)
   return table.concat(parts, "\n")
 end
 
+-- At most this many marked lines are quoted again with a question about
+-- code the conversation already has; more are named by number only.
+local QUOTED = 20
+
+-- The code a question or an edit is about, in a conversation that has
+-- it already (`relay.known`): where it is, what changed since it was
+-- sent (`known.diff`), the marked lines, and the diagnostics.
+-- `known.changes`: the changes since the last commit are new to it.
+-- `edit`: the lines are to be edited rather than asked about.
+local function known_parts(ctx, known, edit)
+  local first, last = ctx.range and ctx.range[1] or ctx.cursor or 1, ctx.range and ctx.range[2]
+  last = last or first
+  local where = ctx.range and range_name(ctx.range) or ("line %d (the cursor)"):format(first)
+  local parts = {
+    (
+      (edit and "The lines to edit are" or "The question is about")
+      .. " %s of %s, whose code you were sent earlier in this conversation."
+    ):format(where, ctx.path),
+  }
+  if known.diff then
+    vim.list_extend(parts, {
+      "",
+      "It has changed since (old and new line numbers):",
+      "````diff",
+    })
+    vim.list_extend(parts, known.diff)
+    table.insert(parts, "````")
+  end
+  if last - first + 1 <= QUOTED then
+    local width = #tostring(last)
+    vim.list_extend(parts, { "", "The lines, as `line | text`:", "````" })
+    local lines = vim.api.nvim_buf_get_lines(ctx.buf, first - 1, last, false)
+    for i, line in ipairs(lines) do
+      table.insert(parts, ("%" .. width .. "d | %s"):format(first + i - 1, line))
+    end
+    table.insert(parts, "````")
+  end
+  diagnostics(parts, ctx)
+  if known.changes and ctx.changes then
+    changes(parts, ctx)
+  end
+  return parts
+end
+
+local function earlier_diff(parts, diff)
+  if diff then
+    vim.list_extend(parts, {
+      "",
+      "Code of this file you were sent earlier has changed since (old and new line numbers):",
+      "````diff",
+    })
+    vim.list_extend(parts, diff)
+    table.insert(parts, "````")
+  end
+  return parts
+end
+
+function M.about_known(ctx, known)
+  return table.concat(known_parts(ctx, known), "\n")
+end
+
+-- The code a question is about, sent again: what `about` sends, after
+-- what changed elsewhere in code the conversation already has.
+function M.about_again(ctx, diff)
+  return table.concat(earlier_diff({ M.about(ctx) }, diff), "\n")
+end
+
 -- An edit asked of an agent in a conversation: it makes it with its
--- own edit tool, and the user reviews it as a diff.
-function M.edit_request(ctx, instruction)
+-- own edit tool, and the user reviews it as a diff. `known`, optional:
+-- what the conversation has of the file (`relay.known`).
+function M.edit_request(ctx, instruction, known)
   local parts = {
     ("Edit %s of %s: %s"):format(range_name(ctx.range), ctx.path, instruction),
     "",
@@ -147,7 +233,12 @@ function M.edit_request(ctx, instruction)
       ),
     "",
   }
-  vim.list_extend(parts, header(ctx))
+  if known and not known.full then
+    vim.list_extend(parts, known_parts(ctx, known, true))
+  else
+    vim.list_extend(parts, header(ctx))
+    earlier_diff(parts, known and known.diff)
+  end
   return table.concat(parts, "\n")
 end
 

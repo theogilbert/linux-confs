@@ -269,12 +269,11 @@ local function done(item)
   vim.schedule(advance)
 end
 
--- An edit, in the review tab: accepting allows it, `q` refuses it.
 -- Refused by the user: typing in the prompt over the answers next, to
--- say what to do instead.
-local function said_no()
+-- say what to do instead -- where they are shown, unless `asked`.
+local function said_no(asked)
   vim.schedule(function()
-    require("relay").after_refusal()
+    require("relay").after_refusal(asked)
   end)
 end
 
@@ -332,9 +331,13 @@ local function review(req, c, item, answer)
       end
       answer(true, input)
     end,
+    -- `q` refuses it; `r` refuses it and says what to change instead.
     on_reject = function()
       answer(false, "The user refused this edit.")
-      said_no()
+    end,
+    on_reply = function()
+      answer(false, "The user refused this edit and will say what to change.")
+      said_no(true)
     end,
   })
   item.dismiss = function()

@@ -114,6 +114,11 @@ function Session:event(ev)
     end
     require("relay.session").changed()
   end
+  -- Its context summarised (`/compact`, or on its own when full): what
+  -- it was sent is no longer all there, which `relay.thread` reads.
+  if ev.type == "system" and ev.subtype == "compact_boundary" then
+    self.info.compacted = (self.info.compacted or 0) + 1
+  end
   local turn = self.turn
   if not turn then
     return

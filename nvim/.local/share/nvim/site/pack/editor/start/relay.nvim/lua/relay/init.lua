@@ -83,8 +83,9 @@ local function command_items(line)
   return found, 1
 end
 
--- Defined further down: the conversation going, and a message to it.
-local ongoing, post
+-- Defined further down: the conversation going, and a message to it;
+-- a one-shot edit asked for and reviewed.
+local ongoing, post, propose
 
 local function with_input(text, label, fn, draft)
   -- `/resume [id]` is relay's, as `:RelayResume` is, wherever typed.
@@ -327,7 +328,7 @@ function M.edit(first, last, instruction)
           end)
         end
         local th = ongoing() or require("relay.thread").new(nil)
-        return post(th, prompt.edit_request(ctx, text), shown or text, {
+        return post(th, prompt.edit_request(ctx, text, th:known(ctx)), shown or text, {
           label = ("%s:%s"):format(ctx.path, first == last and first or (first .. "-" .. last)),
           file = vim.api.nvim_buf_get_name(buf),
           line = first,
@@ -336,37 +337,59 @@ function M.edit(first, last, instruction)
           edits = true,
         })
       end
-      local before = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-      local tick = vim.api.nvim_buf_get_changedtick(buf)
-      notify("asking " .. backend.current() .. "...")
-      backend.run(prompt.edit(ctx, text), function(err, reply)
-        -- The message said while waiting goes with the wait.
-        vim.api.nvim_echo({}, false, {})
-        if err then
-          return notify(err, vim.log.levels.ERROR)
-        end
-        local lines = prompt.lines(reply)
-        if not vim.api.nvim_buf_is_valid(buf) then
-          return
-        end
-        -- The reply was written for the file as it was; the lines it
-        -- replaces may have moved since. Kept, so it is not lost.
-        if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
-          vim.fn.setreg('"', lines, "l")
-          return notify(
-            "the file changed while waiting; the reply is in the unnamed register",
-            vim.log.levels.WARN
-          )
-        end
-        local proposal = vim.list_slice(before, 1, first - 1)
-        vim.list_extend(proposal, lines)
-        vim.list_extend(proposal, before, last + 1, #before)
-        require("relay.review").open(buf, proposal, first)
-      end)
+      propose(buf, ctx, label, text, {})
     end,
     threaded and { label = label:gsub("^edit · ", ""), after = ongoing() and ongoing().last }
       or nil
   )
+end
+
+-- One-shot: asks the backend to rewrite `ctx.range` of `buf` as `text`
+-- says and reviews its reply. `rounds` are its earlier replies, each
+-- with what the user said to change (`relay.prompt.edit`); the
+-- review's `keys.reply` adds one and asks again.
+function propose(buf, ctx, label, text, rounds)
+  local first, last = ctx.range[1], ctx.range[2]
+  local before = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  notify("asking " .. backend.current() .. "...")
+  backend.run(prompt.edit(ctx, text, rounds), function(err, reply)
+    -- The message said while waiting goes with the wait.
+    vim.api.nvim_echo({}, false, {})
+    if err then
+      return notify(err, vim.log.levels.ERROR)
+    end
+    local lines = prompt.lines(reply)
+    if not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    -- The reply was written for the file as it was; the lines it
+    -- replaces may have moved since. Kept, so it is not lost.
+    if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+      vim.fn.setreg('"', lines, "l")
+      return notify(
+        "the file changed while waiting; the reply is in the unnamed register",
+        vim.log.levels.WARN
+      )
+    end
+    local proposal = vim.list_slice(before, 1, first - 1)
+    vim.list_extend(proposal, lines)
+    vim.list_extend(proposal, before, last + 1, #before)
+    require("relay.review").open(buf, proposal, first, {
+      on_reply = function()
+        with_input(nil, (label:gsub("^edit", "revise")), function(feedback)
+          if not vim.api.nvim_buf_is_valid(buf) then
+            return
+          end
+          local more = vim.list_extend({}, rounds)
+          table.insert(more, { lines = lines, feedback = feedback })
+          -- Gathered again: the file may have changed while typing.
+          local again = context.gather(buf, ctx.range, nil, { near = false })
+          propose(buf, again, label, text, more)
+        end)
+      end,
+    })
+  end)
 end
 
 -- Answers `question` about lines `first`-`last`, or about the file
@@ -402,7 +425,7 @@ function M.ask(first, last, question)
         file = vim.api.nvim_buf_get_name(buf),
         line = first or cursor,
         origin = origin,
-        attach = prompt.about(ctx),
+        attach = th:about(ctx),
         icon = icon,
         waiting = waiting_for(ctx),
       })
@@ -541,9 +564,15 @@ end
 
 -- After the user refused a tool: typing in the prompt over the answers,
 -- to tell the agent what to do instead -- the prompt left open, else a
--- reply to the latest conversation.
-function M.after_refusal()
-  if require("relay.answer").resume() then
+-- reply to the latest conversation. Only where the answers are shown in
+-- this tab, unless `asked` (the user said they would say what to do):
+-- a refusal from another tab does not open them there.
+function M.after_refusal(asked)
+  local answer = require("relay.answer")
+  if not asked and not answer.shown_here() then
+    return
+  end
+  if answer.resume() then
     return
   end
   local th = ongoing()

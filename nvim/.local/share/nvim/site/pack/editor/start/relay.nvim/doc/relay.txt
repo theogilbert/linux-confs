@@ -100,6 +100,28 @@ progress, `☐` to do (`RelayPlan`, `RelayPlanDone`, `RelayPlanActive`,
 `RelayPlanPending`). claude's session allows `TodoWrite`, which gives
 `-p` its task tools; an ACP agent sends its `plan` updates.
 
+                                                             *relay-changes*
+In a git work tree, a turn in which the agent ran tools ends with the
+files it changed under its answer, a fold of a line for each: >
+    ✎ 2 files changed +14 -3
+      M lua/relay/thread.lua +12 -3
+      A tests/spec/new_spec.lua +2
+<
+relay writes the working tree as a git tree when the turn starts and
+again when it ends, through a copy of the index (yours is not touched,
+ignored files are left out), so whatever wrote a file shows: an edit
+tool, a command, a formatter the agent ran. Files saved while the turn
+runs, or changed by another conversation, show too.
+
+`<C-]>` on a file compares it as it was before the turn with the file
+as it is now, in diff mode in a tab of its own (`q` on the left closes
+it); on the title, the whole of what the turn changed as one diff,
+where `<CR>` goes to the line under the cursor in its file.
+|relay-keys.revert| on the title puts every file back as it was, on a
+file only that one, after asking. Reverted files are dim and stay so in
+the history. Colours: `RelayChanges`, `RelayChangeAdded`,
+`RelayChangeModified`, `RelayChangeDeleted`, `RelayChangeReverted`.
+
 While an answer streams, the window follows it down until the cursor is
 moved in it. Under a finished answer, a dim line says what it took:
 `✻ 12s · 2 tools · 340 tokens` (`RelayFooter`).
@@ -297,6 +319,14 @@ structural diff. Ending the comparison (`q`) drops the edit.
                                                                 *:RelayReject*
 q, :RelayReject         Drops the proposal and closes the tab. Closing
                         the proposal window does the same.
+
+                                                                *:RelayRevise*
+r, :RelayRevise         Drops the proposal and opens the prompt to say
+                        what to change: the edit is asked again with
+                        the proposal and what you typed. For an agent's
+                        edit, it is refused as one you will say more
+                        about, and what you type goes to the
+                        conversation.
 g?                      Lists the review's keys.
 
 If the file changes while the request is out, the reply goes to the
@@ -395,6 +425,12 @@ context.diff            What changed since the last commit on the
                         sent as a short diff (at most 40 lines; nothing
                         outside a git repository). false for none.
                         Default 2.
+context.once            In a conversation, a file's code is sent once:
+                        a later question about code the agent already
+                        has is sent the lines it is about and what
+                        changed since, as a diff. Sent again after a
+                        `/clear` or a compaction. false sends the code
+                        every time. Default true.
 
 terminal.match          Process names that count as an agent. Default
                         `{ "claude" }`.
@@ -438,9 +474,12 @@ ask.permissions         The mode a conversation starts in: what else the
                         others,
                         with `;`, `&&`, `|`, `$(` or a redirection, only
                         as itself), the command shown whole and in its
-                        colours, wrapped rather than cut. Refusing an
-                        edit or a tool leaves you typing in the prompt
-                        over the answers, to say what to do instead;
+                        colours, wrapped rather than cut. Refusing a
+                        tool, or answering an edit with `r`, leaves you
+                        typing in the prompt over the answers, to say
+                        what to do instead (`q` on an edit only refuses
+                        it; a tool refused in a tab where the answers
+                        are not shown leaves that tab as it is);
                         allowing one, typing where you were. A question
                         up while you type ignores its keys for half a
                         second: the next letters typed are not answers.
@@ -473,11 +512,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         approval copilot remembers) is already written:
                         relay warns and puts the conversation in accept
                         edits, the mode the agent is in fact in; a
-                        fetch run unasked is warned about. The status
-                        line counts what copilot has saved as approved
-                        for this project (`2 allowed here (ga)`,
-                        `RelayStatusAllowed`); |relay-keys.approvals|
-                        lists them, read from
+                        fetch run unasked is warned about.
+                        |relay-keys.approvals| lists what copilot has
+                        saved as approved for this project, read from
                         `~/.copilot/permissions-config.json`.
                         copilot runs its reads, searches and the
                         commands it holds to be read-only (`ls`, `cat`,
@@ -516,10 +553,10 @@ prompt.style            How an instruction, a question or a reply is
                         typed kept, as going to another window does:
                         `i` (or any key that starts typing) there goes
                         back to it, `q` closes the pane. `<C-S-n>`
-                        (|relay-keys.normal|) leaves typing but stays
-                        in the prompt; there `q` and `Q` close the pane
-                        (what was typed kept) or end the conversations,
-                        as in the answers. `<C-c>` in it
+                        (|relay-keys.normal|) does the same as `<Esc>`.
+                        In normal mode in the prompt, `q` and `Q` close
+                        the pane (what was typed kept) or end the
+                        conversations, as in the answers. `<C-c>` in it
                         stops the answer being written, what was typed
                         kept; with none, `<C-c>` or `:q` drops it, and
                         a question asked meanwhile takes over its text. `<Up>` on its
@@ -566,6 +603,18 @@ answer.titles           Ask the backend's CLI for a title of a few
                         ACP agent names its own. Default true.
 answer.icons            Put before a prompt in the answers, by the action
                         that sent it. Default `{ ask = "?", edit = "✎" }`.
+answer.changes          List the files a turn changed under its answer,
+                        in a git work tree (|relay-changes|). Default
+                        true.
+answer.bell                                               *relay-bell*
+                        Ring the terminal's bell when an answer is done
+                        and the answers are out of sight (nvim without
+                        focus, or not in its tab), and when the agent
+                        asks whether a tool may run while nvim has no
+                        focus. A stopped answer does not ring. tmux
+                        flags the window `!`, and tells nvim of focus
+                        only with `set -g focus-events on`. Default
+                        true.
 review.uatis            Draw an edit with uatis (|relay-review|) when it
                         is installed. Default true.
 
@@ -588,8 +637,9 @@ keys.copy               In the answers buffer: copy the code block under
                         fence ends with a hint of the key
                         (`RelayCopyHint`). Default `gy`.
 keys.reply              In the answers buffer: reply to the answer under
-                        the cursor, in its thread (|relay-reply|).
-                        Default `r`.
+                        the cursor, in its thread (|relay-reply|). In
+                        the review: drop the edit and say what to
+                        change (|:RelayRevise|). Default `r`.
 keys.mode               In the answers buffer, and in the prompt over it
                         (with the menu up, its previous item): the
                         conversation's next mode (|:RelayMode|).
@@ -598,13 +648,27 @@ keys.hide, keys.close   In the answers buffer: close the window, the
                         conversations kept; end them all and forget
                         them, after asking through `vim.ui.select`.
                         Defaults `q` and `Q`.
+keys.revert                                        *relay-keys.revert*
+                        In the answers buffer, on the files a turn
+                        changed (|relay-changes|): put them back as they
+                        were before it, or the one under the cursor,
+                        after asking. A file the turn added is deleted;
+                        one open with unsaved changes is left alone.
+                        Default `gR`.
 keys.approvals                                  *relay-keys.approvals*
                         In the answers buffer, with copilot: what it
                         approves by itself in this project (its "don't
                         ask again" answers, which relay's modes do not
-                        hold), in a float: `o` opens copilot's file, `R`
-                        clears them with its `/reset-allowed-tools`,
-                        after asking. Default `ga`.
+                        hold), in a float, by folder and kind, each MCP
+                        server's tools folded under it: `<Tab>` shows or
+                        hides them, `o` opens copilot's file, `R` clears
+                        them with its `/reset-allowed-tools`, after
+                        asking. Colours: `RelayApprovalsNote`,
+                        `RelayApprovalsKey`, `RelayApprovalsLocation`,
+                        `RelayApprovalsKind`, `RelayApprovalsItem`,
+                        `RelayApprovalsServer`, and `RelayApprovalsAll`
+                        for an approval of everything of its kind.
+                        Default `ga`.
 keys.submit, keys.newline
                         In the prompt for an instruction or a question,
                         which takes several lines: the insert-mode keys
@@ -618,13 +682,12 @@ keys.submit, keys.newline
                         `<C-e>` go to the start and end of the line; a
                         submit or newline key named the same wins.
 keys.normal                                       *relay-keys.normal*
-                        In the prompt, in insert mode: out of typing
-                        without leaving it, as a terminal's
-                        `<C-\><C-n>`. Over the answers, `keys.hide` and
-                        `keys.close` then do what they do in the
-                        answers. A terminal without the kitty keyboard
-                        protocol sends it as `<C-n>`, so set another
-                        key there. Default `<C-S-n>`.
+                        In the prompt, in insert mode: out of typing.
+                        Over the answers, back to them as `<Esc>`
+                        goes, what was typed kept. A terminal without
+                        the kitty keyboard protocol sends it as
+                        `<C-n>`, so set another key there. Default
+                        `<C-S-n>`.
 
 ==============================================================================
 6. A MODEL ON VLLM                                                *relay-vllm*

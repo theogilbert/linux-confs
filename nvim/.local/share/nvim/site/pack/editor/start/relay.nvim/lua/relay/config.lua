@@ -208,6 +208,10 @@ return {
     -- selection or the cursor's line and this many lines either side,
     -- sent as a short diff; false for none.
     diff = 2,
+    -- In a conversation, a file's code is sent once: a later question
+    -- about code it already has is sent the lines it is about and
+    -- what changed since, as a diff. false sends the code every time.
+    once = true,
   },
 
   -- Where `:RelaySend` sends a reference to the selection: a running
@@ -278,6 +282,16 @@ return {
     titles = true,
     -- Put before a prompt in the answers, by the action that sent it.
     icons = { ask = "?", edit = "✎" },
+    -- Under an answer whose tools changed files of the project (a git
+    -- work tree), the files it changed: compared with the working
+    -- tree as it was when the turn started, whatever wrote them.
+    changes = true,
+    -- Ring the terminal's bell when an answer is done and the answers
+    -- are not in sight (nvim without focus, or another tab), or when
+    -- the agent asks whether a tool may run and nvim has no focus.
+    -- tmux flags the window `!`; it needs `focus-events on` to tell
+    -- nvim of focus.
+    bell = true,
   },
 
   review = {
@@ -312,12 +326,12 @@ return {
     -- may be a list; `<CR>` in normal mode always sends. For Enter as
     -- a new line: `submit = "<C-s>", newline = "<CR>"`.
     submit = "<CR>",
-    -- In the prompt, in insert mode: out of typing without leaving it,
-    -- as in a terminal; there, over the answers, `hide` and `close` do
-    -- what they do in the answers.
+    -- In the prompt, in insert mode: out of typing; over the answers,
+    -- back to them as `<Esc>` goes, what was typed kept.
     normal = "<C-S-n>",
     -- In the answers buffer: reply to the answer under the cursor, in
-    -- its thread (backends with a `session` only).
+    -- its thread (backends with a `session` only). In the review of an
+    -- edit: drop it and say what to change instead.
     reply = "r",
     -- In the answers buffer: the code block under the cursor (else the
     -- answer's nearest) or a tool's command, into the unnamed
@@ -332,6 +346,10 @@ return {
     -- in this project (its "don't ask again" answers), which the
     -- status line counts.
     approvals = "ga",
+    -- In the answers buffer, on the files a turn changed: put them
+    -- back as they were before it (one file on its line), after
+    -- asking.
+    revert = "gR",
     newline = { "<S-CR>", "<C-j>" },
   },
 }

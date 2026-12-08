@@ -36,40 +36,59 @@ local KINDS = {
   url = "URLs",
   urls = "URLs",
   memory = "memories",
+  ["custom-tool"] = "custom tools",
+  hook = "hooks",
 }
 
--- An approval as a line, `commands: printf, git push`, and how many
--- things it allows; nil for one not understood.
+-- The strings in `v`, a string or a list of them, added to `into`.
+local function strings(v, into)
+  if type(v) == "string" then
+    table.insert(into, v)
+  elseif type(v) == "table" then
+    for _, item in ipairs(v) do
+      if type(item) == "string" then
+        table.insert(into, item)
+      end
+    end
+  end
+  return into
+end
+
+-- An approval as `{ kind, items, server }`, the kind as it reads
+-- (`commands`), what it allows (`{ "git push", "printf" }`, none for
+-- all of them) and, for an MCP tool, its server; nil for one not
+-- understood.
 local function describe(a)
   if type(a) ~= "table" or type(a.kind) ~= "string" then
     return nil
   end
-  local what = {}
-  for key, v in pairs(a) do
-    if key ~= "kind" then
-      if type(v) == "string" then
-        table.insert(what, v)
-      elseif type(v) == "table" then
-        for _, item in ipairs(v) do
-          if type(item) == "string" then
-            table.insert(what, item)
-          end
-        end
+  if a.kind == "mcp" then
+    if type(a.serverName) ~= "string" then
+      return nil
+    end
+    return { kind = "MCP", server = a.serverName, items = strings(a.toolName, {}) }
+  end
+  local kind, what = KINDS[a.kind] or a.kind, {}
+  if a.kind == "path" and type(a.accessKind) == "string" then
+    kind = a.accessKind .. " paths"
+    strings(a.paths, what)
+  else
+    for key, v in pairs(a) do
+      if key ~= "kind" then
+        strings(v, what)
       end
     end
   end
   table.sort(what)
-  local name = KINDS[a.kind] or a.kind
-  if #what == 0 then
-    return ("%s: all"):format(name), 1
-  end
-  return ("%s: %s"):format(name, table.concat(what, ", ")), #what
+  return { kind = kind, items = what }
 end
 
 local cache = { mtime = nil, cwd = nil, list = nil }
 
 --- The approvals that hold in `cwd` (nvim's by default): those saved
---- for it or a folder above it. `{ location, text, count }` each.
+--- for it or a folder above it, `{ location, kind, items, server,
+--- text, count }` each: `server` an MCP tool's, `items` empty where
+--- the approval is for all of its kind (or of its server).
 function M.list(cwd)
   cwd = cwd or vim.fn.getcwd()
   local stat = vim.uv.fs_stat(M.path())
@@ -88,9 +107,13 @@ function M.list(cwd)
     if cwd == loc or vim.startswith(cwd, loc .. "/") then
       local approvals = type(entry) == "table" and entry.tool_approvals or nil
       for _, a in ipairs(type(approvals) == "table" and approvals or {}) do
-        local text, count = describe(a)
-        if text then
-          table.insert(out, { location = loc, text = text, count = count })
+        local d = describe(a)
+        if d then
+          local what = #d.items == 0 and "all" or table.concat(d.items, ", ")
+          d.location = loc
+          d.text = ("%s: %s"):format(d.server and ("MCP " .. d.server) or d.kind, what)
+          d.count = math.max(1, #d.items)
+          table.insert(out, d)
         end
       end
     end
@@ -149,7 +172,157 @@ local function reset(cb)
   end)
 end
 
---- A float listing them, with keys to open copilot's file and to clear
+local hl = require("common.hl")
+hl.define({
+  -- What the float says around the list, and its keys.
+  RelayApprovalsNote = { link = "Comment" },
+  RelayApprovalsKey = { link = "Special" },
+  -- The folder they were saved for, each kind of approval, what it
+  -- allows, and an MCP server.
+  RelayApprovalsLocation = { link = "Directory" },
+  RelayApprovalsKind = { link = "Label" },
+  RelayApprovalsItem = { link = "Normal" },
+  RelayApprovalsServer = { link = "Function" },
+  -- An approval for all of its kind, the broadest there is.
+  RelayApprovalsAll = { link = "DiagnosticWarn" },
+})
+
+local ns = vim.api.nvim_create_namespace("relay.approvals")
+
+-- Each folder's approvals in the order they are shown: one row per
+-- kind, what it allows merged, then one per MCP server with its tools.
+local function grouped(list)
+  local out, by = {}, {}
+  for _, a in ipairs(list) do
+    local key = a.location .. "\0" .. (a.server and ("\1" .. a.server) or a.kind)
+    local row = by[key]
+    if not row then
+      row = { location = a.location, kind = a.kind, server = a.server, items = {} }
+      by[key] = row
+      table.insert(out, row)
+    end
+    -- An approval for all of them covers the others.
+    if #a.items == 0 then
+      row.all = true
+    end
+    for _, item in ipairs(a.items) do
+      if not vim.tbl_contains(row.items, item) then
+        table.insert(row.items, item)
+      end
+    end
+  end
+  for _, row in ipairs(out) do
+    table.sort(row.items)
+  end
+  table.sort(out, function(x, y)
+    if x.location ~= y.location then
+      return x.location < y.location
+    end
+    if (x.server ~= nil) ~= (y.server ~= nil) then
+      return y.server ~= nil
+    end
+    return (x.server or x.kind) < (y.server or y.kind)
+  end)
+  return out
+end
+
+-- The float's lines as segments `{ { text, group } }`, and the ranges
+-- `{ first, last }` (1-based) each MCP server's tools fold over.
+local function render(list)
+  local note = "RelayApprovalsNote"
+  local lines = {
+    { { "copilot runs these here without asking relay,", note } },
+    { { "whatever the conversation's mode:", note } },
+  }
+  local rows = grouped(list)
+  local width = 0
+  for _, row in ipairs(rows) do
+    if not row.server then
+      width = math.max(width, vim.fn.strdisplaywidth(row.kind))
+    end
+  end
+  local folds, at = {}, nil
+  for _, row in ipairs(rows) do
+    if row.location ~= at then
+      at = row.location
+      table.insert(lines, {})
+      table.insert(lines, { { vim.fn.fnamemodify(at, ":~"), "RelayApprovalsLocation" } })
+    end
+    if row.server then
+      local n = #row.items
+      local count = row.all and "all tools" or ("%d tool%s"):format(n, n == 1 and "" or "s")
+      table.insert(lines, {
+        { "  MCP ", "RelayApprovalsKind" },
+        { row.server, "RelayApprovalsServer" },
+        { "  " .. count, row.all and "RelayApprovalsAll" or note },
+      })
+      if n > 0 then
+        local first = #lines
+        for _, tool in ipairs(row.items) do
+          table.insert(lines, { { "    " .. tool, "RelayApprovalsItem" } })
+        end
+        table.insert(folds, { first, #lines })
+      end
+    else
+      local line = { { "  " .. row.kind, "RelayApprovalsKind" } }
+      table.insert(line, { (" "):rep(width - vim.fn.strdisplaywidth(row.kind) + 2), nil })
+      if row.all then
+        table.insert(line, { "all", "RelayApprovalsAll" })
+      else
+        for i, item in ipairs(row.items) do
+          if i > 1 then
+            table.insert(line, { ", ", note })
+          end
+          table.insert(line, { item, "RelayApprovalsItem" })
+        end
+      end
+      table.insert(lines, line)
+    end
+  end
+  local keys = { { "o", "open that file" }, { "R", "clear them (/reset-allowed-tools)" } }
+  if #folds > 0 then
+    table.insert(keys, { "<Tab>", "tools" })
+  end
+  table.insert(keys, { "q", "close" })
+  local footer = {}
+  for i, k in ipairs(keys) do
+    table.insert(footer, { (i > 1 and "    " or "") .. k[1], "RelayApprovalsKey" })
+    table.insert(footer, { "  " .. k[2], note })
+  end
+  vim.list_extend(lines, {
+    {},
+    { { "From " .. vim.fn.fnamemodify(M.path(), ":~"), note } },
+    footer,
+  })
+  return lines, folds
+end
+
+-- How many lines `win` shows, a closed fold counted as one.
+local function shown(win)
+  return vim.api.nvim_win_call(win, function()
+    local n, lnum, last = 0, 1, vim.fn.line("$")
+    while lnum <= last do
+      local fold_end = vim.fn.foldclosedend(lnum)
+      lnum = (fold_end > 0 and fold_end or lnum) + 1
+      n = n + 1
+    end
+    return n
+  end)
+end
+
+-- `win` as tall as what it shows, centred again.
+local function fit(win)
+  local height = math.max(1, math.min(shown(win), vim.o.lines - vim.o.cmdheight - 3))
+  vim.api.nvim_win_set_config(win, {
+    relative = "editor",
+    height = height,
+    row = math.max(0, math.floor((vim.o.lines - height - 2) / 2)),
+    col = vim.api.nvim_win_get_config(win).col,
+  })
+end
+
+--- A float listing them by folder and kind, each MCP server's tools
+--- folded under it, with keys to open copilot's file and to clear
 --- them.
 function M.show()
   if not M.applies() then
@@ -161,37 +334,45 @@ function M.show()
       .new("relay")
       .info("copilot has no approvals saved for this project: it asks relay about everything")
   end
-  local lines = {
-    "copilot runs these here without asking relay,",
-    "whatever the conversation's mode:",
-    "",
-  }
-  local at
-  for _, a in ipairs(list) do
-    if a.location ~= at then
-      at = a.location
-      table.insert(lines, vim.fn.fnamemodify(at, ":~"))
+  local segments, folds = render(list)
+  local lines, width = {}, 0
+  for _, segs in ipairs(segments) do
+    local text = ""
+    for _, seg in ipairs(segs) do
+      text = text .. seg[1]
     end
-    table.insert(lines, "  " .. a.text)
+    table.insert(lines, text)
+    width = math.max(width, vim.fn.strdisplaywidth(text))
   end
-  vim.list_extend(lines, {
-    "",
-    "From " .. vim.fn.fnamemodify(M.path(), ":~"),
-    "o  open that file    R  clear them (/reset-allowed-tools)    q  close",
-  })
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  for i, segs in ipairs(segments) do
+    local col = 0
+    for _, seg in ipairs(segs) do
+      if seg[2] and #seg[1] > 0 then
+        vim.api.nvim_buf_set_extmark(buf, ns, i - 1, col, {
+          end_col = col + #seg[1],
+          hl_group = seg[2],
+        })
+      end
+      col = col + #seg[1]
+    end
+  end
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = "wipe"
-  local width = 0
-  for _, l in ipairs(lines) do
-    width = math.max(width, vim.fn.strdisplaywidth(l))
-  end
   local win = require("common.float").open(buf, {
     width = width + 2,
     height = #lines,
     title = " copilot's own approvals ",
+    -- A closed fold shows its server's line as it is, colours and all.
+    wo = { foldmethod = "manual", foldenable = true, foldtext = "", fillchars = "fold: " },
   })
+  vim.api.nvim_win_call(win, function()
+    for _, f in ipairs(folds) do
+      vim.cmd(("%d,%dfold"):format(f[1], f[2]))
+    end
+  end)
+  fit(win)
   local function close()
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
@@ -202,6 +383,20 @@ function M.show()
   end
   map("q", close)
   map("<Esc>", close)
+  -- A server's tools shown or hidden, the float as tall as what it
+  -- then shows.
+  for _, key in ipairs({ "za", "zo", "zc", "zA", "zO", "zC", "zR", "zM", "zv", "zx" }) do
+    map(key, function()
+      vim.cmd("silent! normal! " .. key)
+      fit(win)
+    end)
+  end
+  local function toggle()
+    vim.cmd("silent! normal! za")
+    fit(win)
+  end
+  map("<Tab>", toggle)
+  map("<CR>", toggle)
   map("o", function()
     close()
     vim.cmd.tabedit(vim.fn.fnameescape(M.path()))

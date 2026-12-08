@@ -9,12 +9,16 @@
 :RelayPrompt	relay.txt	/*:RelayPrompt*
 :RelayReject	relay.txt	/*:RelayReject*
 :RelayResume	relay.txt	/*:RelayResume*
+:RelayRevise	relay.txt	/*:RelayRevise*
 :RelaySend	relay.txt	/*:RelaySend*
+relay-bell	relay.txt	/*relay-bell*
+relay-changes	relay.txt	/*relay-changes*
 relay-commands	relay.txt	/*relay-commands*
 relay-contents	relay.txt	/*relay-contents*
 relay-intro	relay.txt	/*relay-intro*
 relay-keys.approvals	relay.txt	/*relay-keys.approvals*
 relay-keys.normal	relay.txt	/*relay-keys.normal*
+relay-keys.revert	relay.txt	/*relay-keys.revert*
 relay-mcp	relay.txt	/*relay-mcp*
 relay-plan	relay.txt	/*relay-plan*
 relay-reply	relay.txt	/*relay-reply*

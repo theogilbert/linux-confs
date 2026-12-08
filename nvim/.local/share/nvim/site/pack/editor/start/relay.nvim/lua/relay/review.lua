@@ -38,8 +38,11 @@ local function close(state)
   if state.uatis then
     state.uatis.close()
   end
-  -- Closed without accepting: refused, for a caller that asked to be told.
-  if not state.accepted and state.on_reject then
+  -- Closed without accepting: refused, for a caller that asked to be
+  -- told; or answered with what to change instead.
+  if state.replied then
+    vim.schedule(state.on_reply)
+  elseif not state.accepted and state.on_reject then
     vim.schedule(state.on_reject)
   end
   if vim.api.nvim_tabpage_is_valid(state.tab) and #vim.api.nvim_list_tabpages() > 1 then
@@ -81,7 +84,9 @@ end
 --
 -- `opts.on_accept(lines)` takes the place of applying the proposal to
 -- `buf`, and `opts.on_reject()` is called when it is dropped or its tab
--- closed; `opts.title` is what the winbar calls it.
+-- closed; `opts.title` is what the winbar calls it. `opts.on_reply()`,
+-- when given, is what `keys.reply` does once the review is closed: ask
+-- what to change.
 function M.open(buf, proposal, line, opts)
   opts = opts or {}
   local state = {
@@ -89,7 +94,12 @@ function M.open(buf, proposal, line, opts)
     tick = vim.api.nvim_buf_get_changedtick(buf),
     on_accept = opts.on_accept,
     on_reject = opts.on_reject,
+    on_reply = opts.on_reply,
   }
+  local function reply()
+    state.replied = true
+    close(state)
+  end
 
   local rb = vim.api.nvim_create_buf(false, true)
   state.review = rb
@@ -100,7 +110,7 @@ function M.open(buf, proposal, line, opts)
   vim.bo[rb].filetype = vim.bo[buf].filetype
   pcall(vim.api.nvim_buf_set_name, rb, "relay://review/" .. vim.fn.bufname(buf))
   -- Bound with `common.help`, so `g?` lists them.
-  require("common.help").bind(rb, {
+  local keys = {
     {
       config.keys.accept,
       function()
@@ -115,7 +125,14 @@ function M.open(buf, proposal, line, opts)
       end,
       "drop this edit",
     },
-  }, { title = " relay review ", prefix = "relay: " })
+  }
+  if state.on_reply then
+    table.insert(keys, { config.keys.reply, reply, "drop this edit and say what to change" })
+    vim.api.nvim_buf_create_user_command(rb, "RelayRevise", reply, {
+      desc = "relay: drop this edit and say what to change",
+    })
+  end
+  require("common.help").bind(rb, keys, { title = " relay review ", prefix = "relay: " })
   vim.api.nvim_buf_create_user_command(rb, "RelayAccept", function()
     accept(state)
   end, { desc = "relay: apply this edit" })
@@ -135,6 +152,9 @@ function M.open(buf, proposal, line, opts)
 
   local title = opts.title or "relay: proposed edit"
   local hints = { { config.keys.accept, "accept" }, { config.keys.reject, "reject" } }
+  if state.on_reply then
+    table.insert(hints, { config.keys.reply, "reply" })
+  end
   -- uatis, where it is there and can: it has the window's winbar, so
   -- the title and keys are said once instead.
   local ok, uatis = pcall(require, "uatis")

@@ -77,6 +77,13 @@ hl.define({
   RelayPlanPending = { link = "Normal" },
   RelayPlanActive = { link = "DiagnosticInfo" },
   RelayPlanDone = { link = "Comment" },
+  -- The files a turn changed: its title, each file's status and the
+  -- lines it added and removed; a file put back, dim.
+  RelayChanges = { link = "Title" },
+  RelayChangeAdded = { link = "Added" },
+  RelayChangeModified = { link = "Changed" },
+  RelayChangeDeleted = { link = "Removed" },
+  RelayChangeReverted = { link = "Comment" },
   -- A side question (`/btw`) and its answer, apart from the
   -- conversation.
   RelayAside = { link = "ColorColumn" },
@@ -101,8 +108,6 @@ hl.define({
   RelayStatusModeAcceptEdits = { fg = "#af87ff", ctermfg = 141 },
   RelayStatusModePlan = { fg = "#48968c", ctermfg = 30 },
   RelayStatusModeAuto = { link = "DiagnosticWarn" },
-  -- What copilot approves by itself in this project, past the mode.
-  RelayStatusAllowed = { link = "DiagnosticWarn" },
 })
 -- The group a mode is drawn in, by its id; another agent's own modes
 -- in `RelayStatusMode`.
@@ -137,7 +142,7 @@ local refs = {}
 -- Each question's section, by the id of the mark over the question.
 local quote_ns = vim.api.nvim_create_namespace("relay.answer.quotes")
 local sections = {}
-local reply, copy
+local reply, copy, revert
 -- The last section of a thread, for `:RelaySend` to add to.
 local latest
 
@@ -174,6 +179,18 @@ local function jump()
   if not ref then
     local found = vim.api.nvim_buf_get_extmarks(buf, quote_ns, { row, -1 }, { 0, 0 }, { limit = 1 })
     local section = found[1] and sections[found[1][1]]
+    -- ...or the files a turn changed: one compared with how it was
+    -- before, or the whole of them as a diff.
+    local at = section and section.change_at and section.change_at(row)
+    if at then
+      local changes = require("relay.changes")
+      if at.path then
+        changes.open(at.change, at.path)
+      else
+        changes.show(at.change)
+      end
+      return
+    end
     ref = section and section.ref_at and section.ref_at(row)
   end
   if not ref then
@@ -262,7 +279,18 @@ local function buffer()
       end,
       "copy the code block or command under the cursor, else the answer's nearest",
     },
-    { "<C-]>", jump, "on a path:line or a Read, go to the code" },
+    {
+      "<C-]>",
+      jump,
+      "on a path:line or a Read, go to the code; on the files a turn changed, their diff",
+    },
+    {
+      config.keys.revert,
+      function()
+        revert()
+      end,
+      "on the files a turn changed, put them (or the one) back as they were",
+    },
     {
       config.keys.approvals,
       function()
@@ -592,6 +620,21 @@ local function section_at(buf, row)
   return found[1] and sections[found[1][1]]
 end
 
+-- On the files a turn changed: puts them back as they were before
+-- it, or the one under the cursor, after asking.
+function revert()
+  local buf = vim.api.nvim_get_current_buf()
+  local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+  local section = section_at(buf, row)
+  local at = section and section.change_at and section.change_at(row)
+  if not at then
+    return notify.warn("no changed files here to revert")
+  end
+  require("relay.changes").revert(at.change, at.path and { at.path }, function(paths)
+    section.reverted(at.change, paths)
+  end)
+end
+
 -- `r` on an answer replies to it, in the same thread.
 function reply()
   -- A draft left unsent is gone back to, rather than a new one started.
@@ -700,13 +743,6 @@ function M.statusline()
     local group = MODE_GROUPS[info.mode] or "RelayStatusMode"
     table.insert(left, "%#" .. group .. "#" .. escape(mode))
   end
-  -- What copilot runs here without asking, whatever the mode.
-  local allowed = require("relay.approvals").count()
-  if allowed > 0 then
-    local key = config.keys.approvals
-    local hint = key and key ~= "" and (" (" .. escape(key) .. ")") or ""
-    table.insert(left, ("%%#RelayStatusAllowed#%d allowed here%s"):format(allowed, hint))
-  end
   local right = {}
   if info.context then
     table.insert(right, context_share(info.context.used, info.context.size))
@@ -742,18 +778,27 @@ function M.statusline()
   return line(false, false, false)
 end
 
+--- Whether the answers are shown in this tab.
+function M.shown_here()
+  local buf = vim.fn.bufnr(NAME)
+  if buf == -1 then
+    return false
+  end
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_buf(win) == buf then
+      return true
+    end
+  end
+  return false
+end
+
 -- The thread a selection goes to with `:RelaySend`: the latest one in
 -- the answers buffer, while that is shown in this tab; nil otherwise.
 function M.thread_in_tab()
   if not latest or not latest.thread or not vim.api.nvim_buf_is_valid(latest.buf) then
     return nil
   end
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.api.nvim_win_get_buf(win) == latest.buf then
-      return latest.thread
-    end
-  end
-  return nil
+  return M.shown_here() and latest.thread or nil
 end
 
 -- The row a new section starts on: under `after` (a section of this
@@ -1455,12 +1500,10 @@ function M.draft(opts, on_text)
     map(mode, "<Up>", up)
     map(mode, "<Down>", down)
   end
-  -- Out of typing without leaving it, as a terminal's `<C-\><C-n>`;
-  -- there, the answers' own keys: the pane closed, what was typed
+  -- Back to the answers, as `<Esc>`, what was typed kept. In normal
+  -- mode in it, the answers' own keys: the pane closed, what was typed
   -- kept, or every conversation ended.
-  map("i", opts.normal, function()
-    vim.cmd("stopinsert")
-  end)
+  map("i", opts.normal, leave)
   map("n", opts.hide, function()
     leave()
     M.hide()
@@ -1684,6 +1727,9 @@ function M.start(question, about)
   -- The code blocks and commands to copy, `{ from, to, text, what }`
   -- by rows from the region's top, in order.
   local row_code = {}
+  -- The files a turn changed, by row offset: `{ change, path }`, the
+  -- path nil on the line over them.
+  local row_changes = {}
 
   -- A tool call as its lines and their highlights, rows from 0: the
   -- call, what it gave, an edit's change and the first lines of its
@@ -1791,6 +1837,7 @@ function M.start(question, about)
     local lines, hls, folds = {}, {}, {}
     row_refs = {}
     row_code = {}
+    row_changes = {}
     local hint = config.keys.copy
     hint = hint and hint ~= "" and (" " .. require("common.bar").pretty(hint) .. " copy ") or nil
     local function mark(row, from, to, group, priority)
@@ -1953,6 +2000,51 @@ function M.start(question, about)
           mark(#lines - 1, 0, #l, box[2])
         end
         last = "plan"
+      elseif item.kind == "changes" then
+        if #lines > 0 then
+          table.insert(lines, "")
+        end
+        local top = #lines
+        -- `+3 -1` after a line, each count in its colour.
+        local function counts(line, f_added, f_removed)
+          local parts = {}
+          if f_added and f_added > 0 then
+            table.insert(parts, { "+" .. f_added, "RelayChangeAdded" })
+          end
+          if f_removed and f_removed > 0 then
+            table.insert(parts, { "-" .. f_removed, "RelayChangeDeleted" })
+          end
+          for _, p in ipairs(parts) do
+            local from = #line + 1
+            line = line .. " " .. p[1]
+            table.insert(hls, { row = #lines, col = from, end_col = #line, hl = p[2] })
+          end
+          return line
+        end
+        local added, removed = 0, 0
+        for _, f in ipairs(item.files) do
+          added, removed = added + (f.added or 0), removed + (f.removed or 0)
+        end
+        local nfiles = #item.files
+        local title = ("✎ %d file%s changed"):format(nfiles, nfiles == 1 and "" or "s")
+        mark(#lines, 0, #title, "RelayChanges")
+        table.insert(lines, counts(title, added, removed))
+        row_changes[top] = { change = item }
+        local by_status = { A = "RelayChangeAdded", D = "RelayChangeDeleted" }
+        for _, f in ipairs(item.files) do
+          local line = "  " .. f.status .. " " .. f.path
+          if item.reverted and item.reverted[f.path] then
+            line = line .. "  reverted"
+            mark(#lines, 0, #line, "RelayChangeReverted")
+          else
+            mark(#lines, 2, 3, by_status[f.status] or "RelayChangeModified")
+            line = counts(line, f.added, f.removed)
+          end
+          table.insert(lines, line)
+          row_changes[#lines - 1] = { change = item, path = f.path }
+        end
+        table.insert(folds, { from = top, to = #lines - 1, level = 1, state = item })
+        last = "changes"
       elseif item.kind == "warning" then
         if #lines > 0 then
           table.insert(lines, "")
@@ -2112,7 +2204,12 @@ function M.start(question, about)
     if follow and not keep and win ~= -1 then
       placed = row + count
       vim.api.nvim_win_set_cursor(win, { placed, 0 })
-      keep_end(buf)
+      -- Scrolled to the end, not only kept in view: a fold closed under
+      -- the window's top (thinking done, a tool's output) would leave
+      -- the end near the top and the pane under it empty.
+      vim.api.nvim_win_call(win, function()
+        vim.cmd("normal! zb")
+      end)
     end
     shade()
   end
@@ -2441,7 +2538,7 @@ function M.start(question, about)
         })
       elseif item.kind == "thinking" and vim.trim(item.text) ~= "" then
         table.insert(out, { kind = "thinking", text = item.text })
-      elseif item.kind == "plan" then
+      elseif item.kind == "plan" or item.kind == "changes" then
         table.insert(out, vim.deepcopy(item))
       end
     end
@@ -2496,6 +2593,44 @@ function M.start(question, about)
     end
     local b = above or below
     return b.text, b.what
+  end
+
+  -- The files `change` (`relay.changes.finish`) a finished turn
+  -- changed, under its answer: a fold, open, of a line for each.
+  function section.changes(change)
+    table.insert(items, vim.tbl_extend("force", change, { kind = "changes", open = true }))
+    render(false)
+  end
+
+  -- Files `paths` of `change` put back as they were, shown as such,
+  -- and kept as such in the history.
+  function section.reverted(change, paths)
+    local function mark_in(c)
+      c.reverted = c.reverted or {}
+      for _, p in ipairs(paths) do
+        c.reverted[p] = true
+      end
+    end
+    mark_in(change)
+    render(false, true)
+    local th = section.thread
+    if th then
+      for _, e in ipairs(th.entries or {}) do
+        for _, it in ipairs(type(e.items) == "table" and e.items or {}) do
+          if it.kind == "changes" and it.after == change.after and it.before == change.before then
+            mark_in(it)
+          end
+        end
+      end
+      require("relay.history").save()
+    end
+  end
+
+  -- The changed files at `row`, for `<C-]>` and reverting:
+  -- `{ change, path }`, the path nil on the line over them.
+  function section.change_at(row)
+    local top = region()
+    return top and row_changes[row - top]
   end
 
   -- Where the tool line at `row` points, for `<C-]>`.

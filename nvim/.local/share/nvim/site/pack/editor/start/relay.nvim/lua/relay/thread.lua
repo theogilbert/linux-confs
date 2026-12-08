@@ -210,7 +210,7 @@ end
 -- What a `/clear` leaves: nothing said, a new conversation's id, and
 -- in the answers only the `/clear` itself.
 function Thread:forget(section)
-  self.turns, self.entries, self.switched = {}, {}, nil
+  self.turns, self.entries, self.switched, self.seen = {}, {}, nil, nil
   self.session_id = self:alive() and self.agent.info.session_id or nil
   require("relay.history").save()
   for _, s in ipairs(self.sections) do
@@ -331,6 +331,49 @@ function Thread:model(name, section)
   return true
 end
 
+-- What it has been sent of each file (`relay.known`), forgotten where
+-- the agent may have lost it: compacted, cleared, a message that
+-- failed and is not resent to a next agent.
+function Thread:knows()
+  local agent = self.agent
+  local n = agent and agent.info.compacted or 0
+  if agent ~= self.known_agent then
+    self.known_agent, self.known_compacted = agent, n
+  elseif n ~= self.known_compacted then
+    self.known_compacted, self.seen = n, nil
+  end
+  self.seen = self.seen or {}
+  return self.seen
+end
+
+--- What goes along with a question about `ctx`: its code, or where the
+--- conversation has it already, a reference to it and what changed.
+function Thread:about(ctx)
+  local known = self:known(ctx)
+  if not known then
+    return prompt.about(ctx)
+  end
+  if known.full then
+    return prompt.about_again(ctx, known.diff)
+  end
+  return prompt.about_known(ctx, known)
+end
+
+--- What it has of the code of `ctx` (`relay.known.next`), recorded as
+--- sent; nil where it is not kept (`context.once` off).
+function Thread:known(ctx)
+  if config.context.once then
+    return require("relay.known").next(self:knows(), ctx)
+  end
+end
+
+--- Records that the code of `ctx` was sent as it is.
+function Thread:saw(ctx)
+  if config.context.once and ctx.buf and vim.api.nvim_buf_is_valid(ctx.buf) then
+    require("relay.known").saw(self:knows(), ctx)
+  end
+end
+
 -- `display` is the question as the answers show it, where that is not
 -- what is sent (a long paste collapsed). `opts.edits`: a turn
 -- `:RelayEdit` asked for, its edits reviewed whatever the mode.
@@ -377,6 +420,9 @@ function Thread:ask(question, section, attach, display, opts)
   elseif #self.turns == 0 then
     message = self.ctx and prompt.ask(self.ctx, question, tools, self.mode)
       or prompt.chat(question, tools, self.mode)
+    if self.ctx then
+      self:saw(self.ctx)
+    end
   else
     message = prompt.resume(self.ctx, self.turns, question, tools, self.mode)
   end
@@ -398,6 +444,7 @@ function Thread:ask(question, section, attach, display, opts)
   if not self:alive() then
     local agent, err = session.open(self.mode, { resume = resume })
     if not agent then
+      self.seen = nil
       return false, err
     end
     self.agent = agent
@@ -407,14 +454,27 @@ function Thread:ask(question, section, attach, display, opts)
       end)
     end
   end
+  -- The project as it was before the turn, to show what it changed
+  -- once it is done; looked at again only where a tool ran.
+  local snap = not command and config.answer.changes and require("relay.changes").start() or nil
+  local tooled = false
+  local bell = require("relay.bell")
   self.agent:send(message, {
     edits = (opts or {}).edits,
     on_text = section.stream,
     on_thinking = section.think,
     on_plan = section.plan,
     on_warning = section.warn,
-    on_tool = section.tool,
-    on_held = section.held,
+    on_tool = function(call)
+      tooled = true
+      section.tool(call)
+    end,
+    on_held = function(yes)
+      section.held(yes)
+      if yes then
+        bell.ring("held")
+      end
+    end,
     on_tool_done = function(id, result)
       section.tool_done(id, result)
       -- A file it may have written is read again where it is open:
@@ -449,6 +509,18 @@ function Thread:ask(question, section, attach, display, opts)
         section.fail(err)
       else
         section.done(text, meta)
+      end
+      if err ~= "cancelled" then
+        bell.ring("done")
+      end
+      local changed = snap and tooled and require("relay.changes").finish(snap)
+      if changed then
+        section.changes(changed)
+      end
+      -- What it was sent may be gone: not resent to a next agent when
+      -- the message failed, summarised when it was compacted.
+      if (err and err ~= "cancelled") or (command and vim.trim(question) == "/compact") then
+        self.seen = nil
       end
       local entry = {
         question = shown,

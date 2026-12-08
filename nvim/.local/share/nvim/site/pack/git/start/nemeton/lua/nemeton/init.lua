@@ -903,6 +903,12 @@ M.resolve = with_session(function()
   pick_thread(require("nemeton.edit").resolve)
 end)
 
+--- An issue to follow the thread here up, resolving it as it is filed:
+--- the pane's `I`, from the line the thread sits on.
+M.follow_up = with_session(function()
+  pick_thread(require("nemeton.edit").issue)
+end)
+
 --- What the merge request says it is for, in a float over the code.
 ---
 --- Fetched with the merge request itself rather than on demand: it is
@@ -1283,6 +1289,7 @@ local function bindings()
     { k.link, M.link, "copy a link to this line" },
     { k.link, M.link_lines, "copy a link to these lines", "x" },
     { k.resolve, M.resolve, "resolve the thread here" },
+    { k.issue, M.follow_up, "file an issue to follow the thread here up" },
     { k.description, M.description, "what this merge request is for" },
     { k.notes, M.notes, "every comment on the merge request" },
     { k.threads, M.threads, "every thread on the merge request" },
@@ -1417,6 +1424,7 @@ local SUBCOMMANDS = {
   end,
   reply = M.reply,
   resolve = M.resolve,
+  ["follow-up"] = M.follow_up,
   note = M.note,
   refresh = M.refresh,
   status = M.status,

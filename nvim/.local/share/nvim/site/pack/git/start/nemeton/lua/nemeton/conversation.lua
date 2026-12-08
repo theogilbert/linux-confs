@@ -351,6 +351,7 @@ function M.open()
       end),
       "delete the comment under the cursor",
     },
+    { k.issue, instead(edit.issue), "file an issue to follow the thread up, resolving it" },
     -- Not `instead`: nothing is opened, and the window stays up to
     -- copy the next one from.
     {

@@ -95,8 +95,22 @@ end
 local function thread_of(discussion)
   local notes = {}
   local resolvable, resolved, resolved_by = false, true, nil
+  local changed = nil
   for _, note in ipairs(discussion.notes or {}) do
-    if not is_system(note) then
+    local body = is_system(note) and note.body or ""
+    if body:match("^changed this line in ") or body:match("^changed this file in ") then
+      -- The one system note a thread keeps: the forge's own word that a
+      -- push has changed the code it is about. The comment may now be
+      -- about code that is not there, or already answered by the push,
+      -- and the reader of it should know which push before reading the
+      -- argument. The version's id is in its link; `attach_commits`
+      -- turns it into the commit.
+      changed = {
+        at = note.created_at,
+        diff_id = tonumber(body:match("[?&]diff_id=(%d+)")),
+        version = tonumber(body:match("version (%d+) of the diff")),
+      }
+    elseif not is_system(note) then
       table.insert(notes, {
         id = note.id,
         author = (note.author and (note.author.username or note.author.name)) or "?",
@@ -156,6 +170,8 @@ local function thread_of(discussion)
     -- the old side of the diff, and the old side is the base.
     head_sha = first and first.position and first.position.head_sha,
     base_sha = first and first.position and first.position.base_sha,
+    -- `{ at, diff_id, version }` when a push has changed the code since.
+    changed = changed,
   }
 end
 
@@ -169,6 +185,46 @@ function M.resolved_by_other(thread, me)
     and first.author == me
     and thread.resolved_by ~= nil
     and thread.resolved_by ~= me
+end
+
+--- How much `thread` is waiting on `me`, as a rank: the lower, the
+--- sooner `]m` gets to it. Pure.
+---
+--- 1. somebody answered in a conversation you are in, and you have not
+---    answered back -- the one thing in a review only you can unblock;
+--- 2. a conversation you have not taken part in yet -- what reviewing
+---    is, once the answers are given;
+--- 3. one you started that somebody else resolved -- settled, but by an
+---    answer you have not read;
+--- 4. one with something of yours unsent in it -- owed a send, and
+---    already read;
+--- 5. one where you spoke last -- the ball is in somebody else's court;
+--- 6. a settled one, which is history.
+---
+--- With `me` unknown nobody is anybody, and every open conversation is
+--- a 2: the walk is then the order of the files, as it was before it
+--- knew who was walking.
+function M.owed(thread, me)
+  if M.unsent(thread) then
+    return 4
+  end
+  if thread.resolved then
+    return M.resolved_by_other(thread, me) and 3 or 6
+  end
+  if not me then
+    return 2
+  end
+  local mine, last = false, nil
+  for _, note in ipairs(thread.notes or {}) do
+    if note.author == me then
+      mine = true
+    end
+    last = note.author
+  end
+  if last == me then
+    return 5
+  end
+  return mine and 1 or 2
 end
 
 --- Splits the API's discussions into the ones that sit on a line and the
@@ -405,7 +461,27 @@ end
 
 function M.attach_commits(list, versions)
   local pushes = pushes_of(versions)
+  local by_id = {}
+  for _, v in ipairs(versions or {}) do
+    if v.id and v.head_commit_sha then
+      by_id[v.id] = v.head_commit_sha
+    end
+  end
   for _, t in ipairs(list or {}) do
+    -- ...and on a thread whose code a push has changed, that push: the
+    -- version its note links to, or, where the link said none, the push
+    -- current when the forge noticed.
+    if t.changed then
+      local sha = t.changed.diff_id and by_id[t.changed.diff_id]
+      if not sha and t.changed.at then
+        for _, push in ipairs(pushes) do
+          if push.at <= t.changed.at:sub(1, 19) then
+            sha = push.sha
+          end
+        end
+      end
+      t.changed.commit = sha
+    end
     for _, note in ipairs(t.notes or {}) do
       note.commit, note.pushed_at = nil, nil
       if t.path and note.created_at then
@@ -1373,7 +1449,43 @@ function M.render(thread, opts)
   -- whether it is over in so many words rather than in a tick.
   local notes = opts.summary and { thread.notes[1] } or thread.notes
 
+  -- Where a push changed the code this is about, said in the thread
+  -- at the moment it happened, the way the forge's page says it: the
+  -- answers above it were about the code as it was, the ones under it
+  -- about the code as it is. The commit a reference like any other --
+  -- `<C-]>` follows it, `K` reads it -- because "changed" is a question
+  -- before it is an answer, and what the push did is the answer.
+  local change = not opts.summary and config.comments.changed and thread.changed
+  local function changed_line()
+    local line = { { rail[1], rail[2] } }
+    table.insert(out, { { config.comments.rail, rail[2] } })
+    table.insert(line, { config.comments.changed .. " the code changed since", "NemetonMeta" })
+    local sha = change.commit
+    if sha then
+      table.insert(line, { ", in ", "NemetonMeta" })
+      table.insert(
+        line,
+        { sha:sub(1, 8), "NemetonCommit", ref = { kind = "commit", text = sha, sha = sha } }
+      )
+    elseif change.version then
+      table.insert(line, { (", in version %d"):format(change.version), "NemetonMeta" })
+    end
+    local age = M.age(change.at)
+    if age then
+      table.insert(
+        line,
+        { " · " .. age, "NemetonMeta", ref = { kind = "stamp", written = change.at } }
+      )
+    end
+    table.insert(out, line)
+    change = nil
+  end
+
   for i, note in ipairs(notes) do
+    -- A note with no time is one being written now, after any push.
+    if change and i > 1 and (change.at or "") < (note.created_at or "~") then
+      changed_line()
+    end
     -- Where this note starts, so that every line of it can be marked as
     -- an answer once it is drawn -- and so that every line of it can
     -- say which note it is, which is what a window acting on "the
@@ -1633,6 +1745,9 @@ function M.render(thread, opts)
         out[j].inset = #rail[1]
       end
     end
+  end
+  if change then
+    changed_line()
   end
   return out
 end

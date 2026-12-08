@@ -557,6 +557,9 @@ local function draw()
   for _, e in pairs(found) do
     e.status = M.status(e.mr, facts[e.mr.id], me, reviewed_here(e.mr))
   end
+  -- The cursor stays on the merge request it was on as rows arrive, or
+  -- as the forge's answer replaces last time's.
+  local was = current()
   rows = M.only(found, filter, sort, dates)
   if query ~= "" then
     rows = vim.tbl_filter(function(e)
@@ -596,6 +599,12 @@ local function draw()
   vim.bo[M.buf].modifiable = false
   vim.api.nvim_buf_clear_namespace(M.buf, marks.ui_ns, 0, -1)
   marks.paint(M.buf, hls)
+  for i, e in ipairs(was and rows or {}) do
+    if e.mr.id == was.mr.id then
+      vim.api.nvim_win_set_cursor(M.win, { i, 0 })
+      break
+    end
+  end
   set_title()
   update_preview()
 end
@@ -663,11 +672,55 @@ function M.toggle_description()
   return true
 end
 
+--- What `snapshot.write_involved` keeps: the rows, your part in each,
+--- and when each was pointed at you, as lists where JSON wants them.
+local function kept()
+  local rows_, facts_ = {}, {}
+  for _, e in pairs(found) do
+    table.insert(rows_, { mr = e.mr, why = e.why })
+  end
+  for id, f in pairs(facts) do
+    table.insert(facts_, { id = id, facts = f })
+  end
+  return { found = rows_, facts = facts_, dates = dates, me = me }
+end
+
+--- ...and the tables drawn from it, or nil where nothing is kept.
+local function unkept(k)
+  if not k then
+    return nil
+  end
+  local f, fa = {}, {}
+  for _, e in ipairs(k.found) do
+    if type(e) == "table" and type(e.mr) == "table" and e.mr.id and type(e.why) == "table" then
+      f[e.mr.id] = { mr = e.mr, why = e.why }
+    end
+  end
+  for _, one in ipairs(type(k.facts) == "table" and k.facts or {}) do
+    if type(one) == "table" and one.id and type(one.facts) == "table" then
+      fa[one.id] = one.facts
+    end
+  end
+  return { found = f, facts = fa, dates = type(k.dates) == "table" and k.dates or {}, me = k.me }
+end
+
 local function load()
   local mine = M.buf
-  found, failed, pending, dates = {}, {}, 0, {}
-  facts, asked_facts = {}, {}
+  failed, pending = {}, 0
+  asked_facts = {}
   asked_closed = (filter or M.SHOWN).closed or false
+  -- What the forge says goes in here, and is drawn as it lands -- or,
+  -- where there are rows from last time up instead, once every row has
+  -- landed: a list half of which has arrived is not a better list to
+  -- read than yesterday's whole one. Your part in each is kept from
+  -- last time until the forge says it again, a batch at a time.
+  local fresh = { found = {}, dates = {} }
+  local last = not asked_closed and unkept(require("nemeton.snapshot").read_involved(where))
+  if last then
+    found, facts, dates, me = last.found, last.facts, last.dates, last.me or me
+  else
+    found, facts, dates = fresh.found, {}, fresh.dates
+  end
   -- The scopes are asked a state at a time: a page of "all" of what
   -- was ever assigned to you is mostly merged, and would crowd the
   -- open ones off it. A list of numbers is short whatever it is asked.
@@ -694,9 +747,16 @@ local function load()
       if after then
         after()
       end
-      -- The rows have stopped arriving: what your part in each has come
-      -- to, for every one not asked about yet.
+      -- The rows have stopped arriving: they are the list now, and what
+      -- your part in each has come to is asked for every one not asked
+      -- about yet. Once that has landed too, and nothing failed, it is
+      -- what the window opens on next time.
       if pending <= 0 then
+        -- Except where a way in failed: last time's rows stay up, with
+        -- what went wrong under them, as the queue's do.
+        if found ~= fresh.found and #failed == 0 then
+          found, dates = fresh.found, fresh.dates
+        end
         local ids = {}
         for id in pairs(found) do
           if not asked_facts[id] then
@@ -720,6 +780,9 @@ local function load()
             end
           end)
         end
+        if pending <= 0 and #failed == 0 and not asked_closed then
+          require("nemeton.snapshot").write_involved(where, kept())
+        end
       end
       draw()
     end)
@@ -728,18 +791,23 @@ local function load()
   -- What you commented on is looked up last, because it is a set of
   -- numbers rather than merge requests: whatever the other ways in
   -- found need not be asked for again. Calls to wait on: two scopes a
-  -- state, two kinds of to-do, and the pages of comments.
-  local events, waiting = {}, 2 * #states + 3
+  -- state, two kinds of to-do, and every page of comments.
+  local pages, waiting = {}, 2 * #states + 2 + COMMENT_PAGES
   local function landed()
     waiting = waiting - 1
     if waiting > 0 then
       return
     end
-    for project, iids in pairs(M.commented(events, found)) do
+    -- In page order, newest first, whatever order they landed in.
+    local events = {}
+    for n = 1, COMMENT_PAGES do
+      vim.list_extend(events, pages[n] or {})
+    end
+    for project, iids in pairs(M.commented(events, fresh.found)) do
       ask("the merge requests you commented on", function(cb)
         glab.project_mrs(where, project, iids, asked_closed and "all" or "opened", cb)
       end, function(mrs)
-        M.add(found, mrs, "commented")
+        M.add(fresh.found, mrs, "commented")
       end)
     end
   end
@@ -752,7 +820,7 @@ local function load()
       ask(s[3], function(cb)
         s[1](where, state, cb)
       end, function(mrs)
-        M.add(found, mrs, s[2])
+        M.add(fresh.found, mrs, s[2])
       end, landed)
     end
   end
@@ -760,27 +828,22 @@ local function load()
     ask("the comments that name you", function(cb)
       glab.mr_todos(where, state, cb)
     end, function(todos)
-      M.add(found, M.mentioned(todos), "mentioned")
-      M.dated(dates, todos)
+      M.add(fresh.found, M.mentioned(todos), "mentioned")
+      M.dated(fresh.dates, todos)
     end, landed)
   end
-  local function page(n)
-    local more = false
+  -- Every page at once rather than each on the one before it: five
+  -- round trips one after another were most of the wait, and somebody
+  -- who comments a lot fills all five anyway. One who does not pays
+  -- for a few empty pages.
+  for n = 1, COMMENT_PAGES do
     ask("your comments", function(cb)
       glab.comment_events(where, n, cb)
     end, function(data)
-      vim.list_extend(events, data)
-      M.dated(dates, nil, data)
-      more = #data >= 100 and n < COMMENT_PAGES
-    end, function()
-      if more then
-        page(n + 1)
-      else
-        landed()
-      end
-    end)
+      pages[n] = data
+      M.dated(fresh.dates, nil, data)
+    end, landed)
   end
-  page(1)
   draw()
 end
 

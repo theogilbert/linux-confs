@@ -552,6 +552,19 @@ function M.open(focus, back)
       end,
       "delete a comment in the thread here",
     },
+    -- Closed first, as for a reply: the form is a float of its own,
+    -- and this one under it is in the way of the issue it opens on.
+    {
+      k.issue,
+      function()
+        local thread = thread_at()
+        if thread then
+          M.close()
+          require("nemeton.edit").issue(thread)
+        end
+      end,
+      "file an issue to follow the thread up, resolving it",
+    },
     {
       k.link,
       function()

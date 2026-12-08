@@ -124,6 +124,13 @@ return {
     -- the merge request it was on. What people wrote is then on disk,
     -- 0600, beside the reviews `cache_review` keeps. `false` to wait.
     cache = true,
+
+    -- ...and the same for the merge requests you are in, across the
+    -- forge (`<leader>mM`): that list is a dozen calls, some of them on
+    -- the ones before, and its rows and their statuses are up on the
+    -- keypress instead, replaced once the forge has said them all again.
+    -- `false` to wait.
+    cache_involved = true,
   },
 
   -- The project's issues, which are kept here whole -- every issue and
@@ -322,6 +329,13 @@ return {
     -- Comments on a line only; one on the merge request as a whole was
     -- written against no commit and gets none.
     head_commit = true,
+
+    -- What a thread says where a push has changed the code it is about
+    -- since it was written -- GitLab's "changed this line in version 3
+    -- of the diff" -- as a line in the thread at the moment it
+    -- happened, with the commit of that push to `<C-]>` and `K` on.
+    -- The glyph it opens with; false says nothing.
+    changed = "↻",
 
     -- Whether a `:name:` in a comment is drawn as the emoji GitLab
     -- would have drawn -- `:tada:` as the picture rather than as seven
@@ -673,6 +687,13 @@ return {
     -- even while resolved ones are stepped over: settled for them, but
     -- an answer you have not read. Changed by the same `f`.
     walk_mine_resolved = true,
+    -- ...and in which order. "owed": what is waiting on you first -- an
+    -- answer to you in a conversation you are in, then the ones you
+    -- have not joined, then yours somebody else resolved, then your
+    -- unsent ones, then the ones where you spoke last -- and the order
+    -- of the files within each. "file": the order of the files, for a
+    -- pass that reads the change top to bottom. Changed by the same `f`.
+    walk_order = "owed",
 
     -- Whether a link to a commit is drawn as the commit's short sha.
     --
@@ -1142,8 +1163,8 @@ return {
       toggle = false, -- :Nemeton comments -- the markers on and off
       link = false, -- moved to `keys.global.link`: it needs no review open
 
-      -- ...and the four verbs that act on a conversation that is
-      -- already there, which are `r`, `x`, `e` and `d` in the pane
+      -- ...and the five verbs that act on a conversation that is
+      -- already there, which are `r`, `x`, `I`, `e` and `d` in the pane
       -- (|nemeton-pane-window|).
       --
       -- Out here they were four keys that each asked a question the
@@ -1160,6 +1181,7 @@ return {
       resolve = false, -- :Nemeton resolve -- `x` there
       edit = false, -- :Nemeton edit -- `e` there
       delete = false, -- :Nemeton delete -- `d` there
+      issue = false, -- :Nemeton follow-up -- `I` there
     },
     -- The MR list window.
     list = {
@@ -1220,6 +1242,7 @@ return {
       thread = "t", -- one people can reply to
       edit = "e", -- rewrite one of the comments in this thread
       delete = "d", -- delete one of them, after asking
+      issue = "I", -- file an issue to follow the thread up, resolving it
       follow = "<C-]>", -- what the word under the cursor points at
       who = "K", -- who reacted, when, what commit, where a link goes
       -- A link to the thread under the cursor on the clipboard. The
@@ -1370,6 +1393,7 @@ return {
       reply = "r",
       edit = "e",
       delete = "d",
+      issue = "I", -- file an issue to follow the thread up, resolving it
       follow = "<C-]>", -- what the word under the cursor points at
       who = "K", -- who reacted, when, what commit, where a link goes
       link = "<leader>mL", -- a link to the comment under the cursor, copied

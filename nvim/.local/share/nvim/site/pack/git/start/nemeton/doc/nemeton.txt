@@ -197,6 +197,10 @@ A review, end to end:
 :Nemeton resolve        Resolve the thread under the cursor, or reopen
                         it if it is already resolved.
 
+:Nemeton follow-up      File an issue to follow the thread under the
+                        cursor up, resolving it as it is filed: the
+                        pane's `I` |nemeton-pane-window|.
+
 :Nemeton suggest        Suggest a change to the line under the cursor,
                         or to the lines of the last visual selection.
                         The composer opens with the current text in a
@@ -381,7 +385,8 @@ a checkout makes it do.
     <leader>mq      end the review -- the markers and these keys go
                     away, and the branch stays checked out
     ]m  [m          next / previous thread, across the whole merge
-                    request -- not just this file
+                    request -- not just this file -- what is waiting
+                    on you first
 
 What is bound out here is what the pane cannot do: read the review, walk
 it, and start a comment where the cursor is. Acting on a conversation
@@ -404,6 +409,7 @@ once in a review:
     resolve = false     `x` there
     edit = false        `e` there
     delete = false      `d` there
+    issue = false       `I` there -- |:Nemeton| `follow-up`
     notes = false       `t` on <leader>md -- every thread on it
     approve = false     `x` there
     jobs = false        `p` there
@@ -827,6 +833,15 @@ It comes a moment after the rows, out of one GraphQL query for every
 dozen of them, and the column is blank until it does. Your own merge
 requests say nothing there: nobody reviews what they wrote.
 
+The window opens on what was found last time, rows and statuses both,
+while the forge is asked again: the title turns until every row has
+landed and replaces them, the cursor kept on the merge request it was
+on, and where a call fails last time's rows stay up with what went
+wrong under them. They are kept per repository, or per host outside
+one, under `involved/` beside `merge-requests.json`, 0600 since they
+hold what people wrote; `list.cache_involved = false` writes none and
+waits for the forge.
+
     <CR>            open it: one of the repository you are in opens
                     here, anything else on GitLab
     i               narrow the rows as you type, see below
@@ -1009,6 +1024,8 @@ then the ones that are about no line at all.
     t               write one people can reply to
     e               edit the comment under the cursor
     d               delete it, after asking
+    I               file an issue to follow the thread up, resolving
+                    it, as the pane's `I` does
     <C-]>           follow what is under the cursor |nemeton-follow|
     K               who reacted, when, what commit, where a link goes
     <leader>mL      a link to it, on the clipboard
@@ -1064,6 +1081,8 @@ EVERY THREAD                                     *nemeton-conversation-window*
     r               reply
     e               edit the comment under the cursor
     d               delete it, after asking
+    I               file an issue to follow the thread up, resolving
+                    it, as the pane's `I` does
     <C-]>           follow what is under the cursor |nemeton-follow|
     K               who reacted, when, what commit, where a link goes
     <leader>mL      a link to the comment under the cursor, copied
@@ -1182,7 +1201,8 @@ enough.
     <leader>mL      a link to the comment under the cursor, copied
     f               what ]m stops at, ticked in a float: the merge
                     request's own conversations, resolved ones -- the
-                    header says which ("]m open", "]m all · code")
+                    header says which ("]m open", "]m all · code"),
+                    and whether what is waiting on you goes first
     R               refetch
     q               fold the conversations away
     ]m  [m          the next thread owed an answer, and the previous
@@ -1238,6 +1258,24 @@ on the right: `]m open` or `]m all`, with `· code` after it when the
 merge request's own are left out. `comments.walk_resolved = true`,
 `comments.walk_overall = false` and `comments.walk_mine_resolved =
 false` start the session that way.
+
+The walk goes to what is waiting on you first, and in the order of the
+files within each of these:
+
+  1. a conversation you are in where somebody answered and you have not
+     answered back;
+  2. one you have not taken part in yet;
+  3. one you started that somebody else resolved;
+  4. one with a comment of yours still unsent in it;
+  5. one where you spoke last;
+  6. a resolved one, where those are stops at all.
+
+From a line that is not one of them it starts again at the top of that
+list; from one that is, it goes on from there. "What is waiting on me
+first", unticked, is the order of the files instead -- the merge
+request's own conversations, then file by file and line by line, from
+wherever the cursor is -- and the header says `· by file`.
+`comments.walk_order = "file"` starts the session that way.
 
 `q` is `<leader>mx` from inside: while the pane is open it is what
 "expanded" means, so closing it folds the conversations away rather than
@@ -2407,6 +2445,7 @@ LIST                                                     *nemeton-config-list*
       resume = true,          -- open the review of the branch nvim started on
       cache_review = true,    -- ...drawn off last time's answer, then refreshed
       cache = true,           -- the queue drawn off last time's list, then refreshed
+      cache_involved = true,  -- |:Nemeton| involved, the same way
     }
 <
 GitLab's merge request list carries no pipeline, no approvals and no
@@ -2497,6 +2536,7 @@ COMMENTS                                             *nemeton-config-comments*
       pane_width = 60,       -- where a pane on the right opens
       pane_height = 15,      -- ...and one along the bottom
       head_commit = true,    -- the commit a note was written against
+      changed = "↻",         -- a push changed the code since; or false
       emoji = true,          -- `:tada:` drawn as the picture it names
       references = true,     -- `@name` and a commit in a colour of their own
       links = true,          -- a link as the words it was given
@@ -2522,6 +2562,7 @@ COMMENTS                                             *nemeton-config-comments*
       walk_resolved = false, -- `]m` stops at resolved threads too
       walk_overall = true,   -- ...and at the merge request's own
       walk_mine_resolved = true, -- ...and at yours someone else resolved
+      walk_order = "owed",   -- what is waiting on you first; or "file"
       short_commits = true,  -- a link to a commit as its short sha
       resolve_next = true,   -- resolving a thread walks on, as `]m` would
       syntax = true,         -- a suggestion in its language's colours
@@ -2622,6 +2663,15 @@ carries, which GitLab moves forward on every push it can trace the
 line through. A comment on the merge request as a whole was written
 against no commit and gets none. `false` spares the call as well.
 
+`changed` is what a thread says where a push has changed the code it is
+about since it was written -- GitLab's "changed this line in version 3
+of the diff" -- as a line in the thread where that happened, between the
+notes written before the push and those after:
+`↻ the code changed since, in a1b2c3d4 · 2d`. The commit is the head of
+that push, and is a reference like one written in a comment: `<C-]>`
+follows it and `K` reads its message. The string is the glyph it opens
+with; `false` leaves the line out.
+
 `emoji` draws a `:name:` GitLab knows as the character it names; see
 |nemeton-emoji|.
 
@@ -2649,6 +2699,8 @@ either way.
 `[m` stop at a resolved thread or step over it. `walk_overall` is the
 same for a conversation on the merge request as a whole, and
 `walk_mine_resolved` for one you started that somebody else resolved.
+`walk_order` is the order it goes in: "owed", what is waiting on you
+first, or "file" |nemeton-pane-window|.
 `f` in the pane changes any of them for the rest of the session |nemeton-pane-window|.
 
 `short_commits` draws a link to a commit as the eight digits GitLab

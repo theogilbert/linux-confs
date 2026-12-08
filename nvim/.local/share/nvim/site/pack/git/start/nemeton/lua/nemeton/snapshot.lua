@@ -150,6 +150,48 @@ function M.drop(root, iid)
   end
 end
 
+-- The merge requests you are in, across the forge, as they were last
+-- found (`list.cache_involved`): the rows, your part in each, and when
+-- each was last pointed at you. One file per place it is asked from --
+-- a repository, or a host where there is none -- since that is what
+-- says which forge and whose token.
+local function involved_file(where)
+  local seen = require("nemeton.seen").path()
+  local base = seen and seen:match("^(.*)/[^/]+$")
+  local key = where and (where.root or (where.host and "host:" .. where.host))
+  return base and key and ("%s/involved/%s.json"):format(base, vim.fn.sha256(key):sub(1, 16))
+end
+
+--- Keeps `found` (a list of `{ mr, why }`), `facts` (a list of `{ id,
+--- facts }`), `dates` and `me`, all of what the window draws.
+function M.write_involved(where, kept)
+  local path = config.list.cache_involved and involved_file(where)
+  if not path then
+    return
+  end
+  local data = vim.tbl_extend("force", kept, { version = VERSION, key = where.root or where.host })
+  if not jsonfile.write(path, data) then
+    require("nemeton.log").note("involved not kept: " .. path)
+  end
+end
+
+--- What `M.write_involved` kept for `where`, or nil.
+function M.read_involved(where)
+  local path = config.list.cache_involved and involved_file(where)
+  if not path then
+    return nil
+  end
+  local kept = jsonfile.read(path, { luanil = true })
+  if
+    not (kept.version == VERSION and kept.key == (where.root or where.host))
+    or not vim.islist(kept.found)
+    or #kept.found == 0
+  then
+    return nil
+  end
+  return kept
+end
+
 --- ...and every one of a repository that is gone.
 function M.drop_all(root)
   local dir = M.dir(root)

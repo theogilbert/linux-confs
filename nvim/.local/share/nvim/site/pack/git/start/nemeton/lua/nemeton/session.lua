@@ -2212,23 +2212,38 @@ function M.walks_mine_resolved()
   return M.walk_mine_resolved
 end
 
+--- ...and in which order: `"owed"`, what is waiting on you first, or
+--- `"file"`, the order of the files. `comments.walk_order` to start
+--- with, and changed the same way.
+function M.walk_order()
+  if M.walk_by == nil then
+    return require("nemeton.config").comments.walk_order == "file" and "file" or "owed"
+  end
+  return M.walk_by
+end
+
 --- Says what the walk stops at, for the rest of the editor session:
---- `{ resolved = bool, overall = bool, mine = bool }`. `mine` left out
---- keeps what it was.
+--- `{ resolved = bool, overall = bool, mine = bool, order = string }`.
+--- `mine` or `order` left out keeps what it was.
 function M.set_walk(on)
   M.walk_resolved = on.resolved and true or false
   M.walk_overall = on.overall and true or false
   if on.mine ~= nil then
     M.walk_mine_resolved = on.mine and true or false
   end
+  if on.order ~= nil then
+    M.walk_by = on.order == "file" and "file" or "owed"
+  end
   require("nemeton.pane").redraw()
 end
 
---- Every stop `]m` makes, in the order it makes them: the conversations
---- on the merge request as a whole first, then by file, then by row --
---- the order the quickfix list is in, because they are two answers to
---- the same question and disagreeing about the order of a review is
---- worse than either order.
+--- Every stop `]m` makes, in the order it makes them: what is waiting
+--- on you first (`threads.owed`), and within each of those the
+--- conversations on the merge request as a whole, then by file, then
+--- by row. A review is walked to be unblocked, and the reply somebody
+--- is waiting on in the last file is worth more than the first file's
+--- conversation you already answered. `M.walk_order() == "file"` drops
+--- the first of those, for a pass that reads the change top to bottom.
 ---
 --- The overall ones first because they are what a review is opened
 --- with -- "why is this split in two", "can this wait for the next
@@ -2277,13 +2292,24 @@ local function stops()
     return false
   end
 
+  local owner = M.current.me
+  local function rank(list)
+    local best = math.huge
+    for _, t in ipairs(list) do
+      if owed({ t }) then
+        best = math.min(best, threads.owed(t, owner))
+      end
+    end
+    return best
+  end
+
   local out = {}
   local overall = M.walks_overall() and { M.current.overview or {}, M.current.draft_overview or {} }
     or {}
   for _, list in ipairs(overall) do
     for _, t in ipairs(list) do
       if owed({ t }) then
-        table.insert(out, { thread = t })
+        table.insert(out, { thread = t, rank = rank({ t }) })
       end
     end
   end
@@ -2307,7 +2333,12 @@ local function stops()
       local last = bufnr and vim.api.nvim_buf_line_count(bufnr) or math.huge
       for line, at in pairs(by_line) do
         if owed(at) then
-          table.insert(code, { path = path, line = line, row = rows[line] or math.min(line, last) })
+          table.insert(code, {
+            path = path,
+            line = line,
+            row = rows[line] or math.min(line, last),
+            rank = rank(at),
+          })
         end
       end
     end
@@ -2321,7 +2352,20 @@ local function stops()
     end
     return a.line < b.line
   end)
-  return vim.list_extend(out, code)
+  out = vim.list_extend(out, code)
+  if M.walk_order() == "owed" then
+    -- Stable on the order above: a tie in rank is the file order.
+    for i, s in ipairs(out) do
+      s.at = i
+    end
+    table.sort(out, function(a, b)
+      if a.rank ~= b.rank then
+        return a.rank < b.rank
+      end
+      return a.at < b.at
+    end)
+  end
+  return out
 end
 
 --- Which stop the walk is standing on, if it is standing on one: the
@@ -2389,9 +2433,21 @@ function M.jump(dir)
 
   local target
   local i = standing(list, path, row)
+  local by_owed = M.walk_order() == "owed"
+  if not i and path and by_owed then
+    -- Ordered by what is owed, "after the cursor" means nothing: on a
+    -- marker the walk goes on from it, and anywhere else it starts
+    -- again from the most owed.
+    for j, s in ipairs(list) do
+      if s.path == path and s.row == row then
+        i = j
+        break
+      end
+    end
+  end
   if i then
     target = list[(i - 1 + dir) % #list + 1]
-  elseif not path then
+  elseif not path or by_owed then
     target = dir > 0 and list[1] or list[#list]
   else
     -- The overall conversations are before every file.

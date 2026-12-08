@@ -292,6 +292,9 @@ local function walking()
   if not session.walks_overall() then
     stops = stops .. " · code"
   end
+  if session.walk_order() == "file" then
+    stops = stops .. " · by file"
+  end
   return { stops .. " ", "NemetonHint" }
 end
 
@@ -306,14 +309,21 @@ local function choose_walk()
       { key = "overall", label = "conversations on the merge request" },
       { key = "resolved", label = "resolved conversations" },
       { key = "mine", label = "mine, resolved by someone else" },
+      { key = "owed", label = "what is waiting on me first" },
     },
     on = {
       overall = session.walks_overall() or nil,
       resolved = session.walks_resolved() or nil,
       mine = session.walks_mine_resolved() or nil,
+      owed = session.walk_order() == "owed" or nil,
     },
     on_change = function(on)
-      session.set_walk({ overall = on.overall, resolved = on.resolved, mine = on.mine or false })
+      session.set_walk({
+        overall = on.overall,
+        resolved = on.resolved,
+        mine = on.mine or false,
+        order = on.owed and "owed" or "file",
+      })
     end,
   })
 end

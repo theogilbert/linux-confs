@@ -337,6 +337,13 @@ return {
     -- The glyph it opens with; false says nothing.
     changed = "↻",
 
+    -- What a thread says where an issue was filed to follow it up --
+    -- GitLab's "created #12 to continue this discussion" -- as a line
+    -- in the thread at the moment it happened, the issue to `<C-]>` and
+    -- `K` on; a tick instead where filing it resolved the thread. The
+    -- glyph it opens with; false says nothing.
+    followed = "↗",
+
     -- Whether a `:name:` in a comment is drawn as the emoji GitLab
     -- would have drawn -- `:tada:` as the picture rather than as seven
     -- characters and two colons.

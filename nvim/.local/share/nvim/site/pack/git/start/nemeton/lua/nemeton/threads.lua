@@ -94,8 +94,9 @@ end
 --- person said in it.
 local function thread_of(discussion)
   local notes = {}
-  local resolvable, resolved, resolved_by = false, true, nil
+  local resolvable, resolved, resolved_by, resolved_at = false, true, nil, nil
   local changed = nil
+  local followed = {}
   for _, note in ipairs(discussion.notes or {}) do
     local body = is_system(note) and note.body or ""
     if body:match("^changed this line in ") or body:match("^changed this file in ") then
@@ -110,6 +111,16 @@ local function thread_of(discussion)
         diff_id = tonumber(body:match("[?&]diff_id=(%d+)")),
         version = tonumber(body:match("version (%d+) of the diff")),
       }
+    elseif body:match("^created %S+ to continue this discussion") then
+      -- ...and the other: an issue filed to follow the thread up, which
+      -- is where the argument went on. Filing it from the forge's page
+      -- (or from here) resolves the thread too, and a tick with no
+      -- reason beside it reads as "answered" when it is "moved".
+      table.insert(followed, {
+        at = note.created_at,
+        ref = body:match("^created (%S+) to continue"),
+        by = note.author and (note.author.username or note.author.name),
+      })
     elseif not is_system(note) then
       table.insert(notes, {
         id = note.id,
@@ -131,11 +142,22 @@ local function thread_of(discussion)
           resolved = false
         end
         resolved_by = resolved_by or (note.resolved_by and note.resolved_by.username)
+        resolved_at = resolved_at or note.resolved_at
       end
     end
   end
   if #notes == 0 then
     return nil
+  end
+
+  -- The forge resolves the thread and writes its note in the same
+  -- request, milliseconds apart: an issue filed within a minute of the
+  -- thread being resolved is what resolved it. One filed earlier, with
+  -- the thread resolved by hand later, did not.
+  local settled = resolvable and resolved and M.epoch(resolved_at)
+  for _, f in ipairs(followed) do
+    local at = M.epoch(f.at)
+    f.resolved = settled and at and math.abs(at - settled) <= 60 or nil
   end
 
   local first = (discussion.notes or {})[1]
@@ -172,6 +194,9 @@ local function thread_of(discussion)
     base_sha = first and first.position and first.position.base_sha,
     -- `{ at, diff_id, version }` when a push has changed the code since.
     changed = changed,
+    -- `{ at, ref, by, resolved }` per issue filed to follow it up, oldest
+    -- first; `resolved` when filing it is what resolved the thread.
+    followed = followed[1] and followed or nil,
   }
 end
 
@@ -1455,6 +1480,7 @@ function M.render(thread, opts)
   -- about the code as it is. The commit a reference like any other --
   -- `<C-]>` follows it, `K` reads it -- because "changed" is a question
   -- before it is an answer, and what the push did is the answer.
+  local events = {}
   local change = not opts.summary and config.comments.changed and thread.changed
   local function changed_line()
     local line = { { rail[1], rail[2] } }
@@ -1478,13 +1504,52 @@ function M.render(thread, opts)
       )
     end
     table.insert(out, line)
-    change = nil
+  end
+  if change then
+    table.insert(events, { at = change.at, draw = changed_line })
   end
 
+  -- Where an issue was filed to follow this up, said the same way and
+  -- at the same kind of moment: the argument went on there, and the
+  -- issue a reference like one written in a comment, to follow and to
+  -- read the title of. Where filing it is what resolved the thread it
+  -- says so, in the resolved colour: that tick is not "answered".
+  local follow_glyph = not opts.summary and config.comments.followed
+  for _, f in ipairs(follow_glyph and thread.followed or {}) do
+    table.insert(events, {
+      at = f.at,
+      draw = function()
+        local line = { { rail[1], rail[2] } }
+        table.insert(out, { { config.comments.rail, rail[2] } })
+        table.insert(line, {
+          (f.resolved and "✓" or follow_glyph) .. " ",
+          f.resolved and "NemetonResolved" or "NemetonMeta",
+        })
+        table.insert(line, { (f.by or "somebody") .. " filed ", "NemetonMeta" })
+        table.insert(line, { f.ref, "NemetonLink", ref = { kind = "issue", text = f.ref } })
+        table.insert(line, {
+          " to follow this up" .. (f.resolved and ", which resolved it" or ""),
+          f.resolved and "NemetonResolved" or "NemetonMeta",
+        })
+        local age = M.age(f.at)
+        if age then
+          table.insert(
+            line,
+            { " · " .. age, "NemetonMeta", ref = { kind = "stamp", written = f.at } }
+          )
+        end
+        table.insert(out, line)
+      end,
+    })
+  end
+  table.sort(events, function(a, b)
+    return (a.at or "") < (b.at or "")
+  end)
+
   for i, note in ipairs(notes) do
-    -- A note with no time is one being written now, after any push.
-    if change and i > 1 and (change.at or "") < (note.created_at or "~") then
-      changed_line()
+    -- A note with no time is one being written now, after all of them.
+    while events[1] and i > 1 and (events[1].at or "") < (note.created_at or "~") do
+      table.remove(events, 1).draw()
     end
     -- Where this note starts, so that every line of it can be marked as
     -- an answer once it is drawn -- and so that every line of it can
@@ -1609,6 +1674,15 @@ function M.render(thread, opts)
         opts.summary and { " · ✓ resolved", on_band("NemetonResolved") }
           or { "  ✓", on_band("NemetonResolved") }
       )
+      -- ...and in a list, where the thread is one line, what resolved
+      -- it when that was an issue: the line is all of it that is read.
+      local by = nil
+      for _, f in ipairs(opts.summary and thread.followed or {}) do
+        by = f.resolved and f.ref or by
+      end
+      if by then
+        table.insert(head, { " in " .. by, on_band("NemetonResolved") })
+      end
     end
     if i == 1 and opts.summary and #thread.notes > 1 then
       -- How much of the argument is not on the screen. A thread with
@@ -1746,8 +1820,8 @@ function M.render(thread, opts)
       end
     end
   end
-  if change then
-    changed_line()
+  for _, event in ipairs(events) do
+    event.draw()
   end
   return out
 end

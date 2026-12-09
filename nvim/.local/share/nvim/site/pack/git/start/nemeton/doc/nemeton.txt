@@ -2537,6 +2537,7 @@ COMMENTS                                             *nemeton-config-comments*
       pane_height = 15,      -- ...and one along the bottom
       head_commit = true,    -- the commit a note was written against
       changed = "↻",         -- a push changed the code since; or false
+      followed = "↗",        -- an issue was filed to follow it up
       emoji = true,          -- `:tada:` drawn as the picture it names
       references = true,     -- `@name` and a commit in a colour of their own
       links = true,          -- a link as the words it was given
@@ -2671,6 +2672,17 @@ notes written before the push and those after:
 that push, and is a reference like one written in a comment: `<C-]>`
 follows it and `K` reads its message. The string is the glyph it opens
 with; `false` leaves the line out.
+
+`followed` is what a thread says where an issue was filed to follow it
+up -- GitLab's "created #12 to continue this discussion", whether the
+issue was filed on the forge's page or with `:Nemeton follow-up` -- as a
+line in the thread where that happened:
+`↗ tgilbert filed #12 to follow this up · 2d`. Filing it resolves the
+thread, and where that is what resolved it the line opens with a tick
+and says `, which resolved it`, and a list's `✓ resolved` says
+`in #12`: the thread was moved, not answered. The issue is a reference:
+`<C-]>` follows it and `K` reads its title. The string is the glyph it
+opens with; `false` leaves the line out (the list keeps its `in #12`).
 
 `emoji` draws a `:name:` GitLab knows as the character it names; see
 |nemeton-emoji|.

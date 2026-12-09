@@ -31,10 +31,13 @@ end
 --- Rings for `event`: "done", an answer finished, unless nvim has focus
 --- and the answers are shown in its tab; "held", asked whether a tool
 --- may run, unless nvim has focus (the question comes up where the
---- user is).
+--- user is); "elsewhere", a question waiting in another tab, always.
 function M.ring(event)
   if not config.answer.bell then
     return
+  end
+  if event == "elsewhere" then
+    return M.send("\a")
   end
   if focused and (event == "held" or require("relay.answer").shown_here()) then
     return

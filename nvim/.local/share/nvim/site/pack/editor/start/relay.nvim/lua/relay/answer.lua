@@ -11,10 +11,18 @@ local NAME = "relay://answers"
 -- The fold level of each row, in 'foldexpr' terms: ">1" where a fold
 -- starts (a tool's call, thinking's header, the line over a run of
 -- tools), "1" in it; ">2" and "2" for a tool's in a run. Kept with the
--- lines as they are written, and the windows' folds made from it.
-local levels = {}
+-- lines as they are written, and the windows' folds made from it; by
+-- buffer, a conversation each.
+local levels_of = {}
+local function levels_in(buf)
+  levels_of[buf] = levels_of[buf] or {}
+  return levels_of[buf]
+end
 -- Defined with the folds, called where a window is made before them.
 local build_folds
+-- The cursor in the answers kept above the question being typed over
+-- them (`M.draft`), defined with it.
+local clear_of_draft
 -- At most this many lines of a tool's output are shown under it.
 -- Each step of a plan, by its state: its box and colour.
 local PLAN = {
@@ -39,6 +47,13 @@ local ICON_GROUPS = { ask = "RelayIconAsk", edit = "RelayIconEdit" }
 
 local hl = require("common.hl")
 hl.define({
+  -- The header over the pane: the conversations, the one shown first
+  -- among equals, and one working or waiting on the user marked.
+  RelayHeader = { link = "TabLineFill" },
+  RelayHeaderCurrent = { link = "TabLineSel" },
+  RelayHeaderOther = { link = "TabLine" },
+  RelayHeaderWorking = { link = "DiagnosticInfo" },
+  RelayHeaderWaiting = { link = "DiagnosticWarn" },
   RelayQuestionPending = { link = "Comment" },
   -- The question being typed: its own background, the text as typed.
   RelayDraft = { link = "CursorLine" },
@@ -142,9 +157,11 @@ local refs = {}
 -- Each question's section, by the id of the mark over the question.
 local quote_ns = vim.api.nvim_create_namespace("relay.answer.quotes")
 local sections = {}
+-- The key of mark `id` in `buf` in those: a mark's id is its buffer's.
+local function mark_key(buf, id)
+  return buf .. ":" .. id
+end
 local reply, copy, revert
--- The last section of a thread, for `:RelaySend` to add to.
-local latest
 
 -- A window for the code a reference points at: the one the question
 -- was asked from while it is there, else any other in the tab, else a
@@ -173,12 +190,12 @@ local function jump()
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
   local ref
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, refs_ns, { row, 0 }, { row, -1 }, {})) do
-    ref = ref or refs[m[1]]
+    ref = ref or refs[mark_key(buf, m[1])]
   end
   -- ...or a file a tool read, on that tool's line.
   if not ref then
     local found = vim.api.nvim_buf_get_extmarks(buf, quote_ns, { row, -1 }, { 0, 0 }, { limit = 1 })
-    local section = found[1] and sections[found[1][1]]
+    local section = found[1] and sections[mark_key(buf, found[1][1])]
     -- ...or the files a turn changed: one compared with how it was
     -- before, or the whole of them as a diff.
     local at = section and section.change_at and section.change_at(row)
@@ -213,23 +230,65 @@ local function jump()
   vim.cmd("normal! zz")
 end
 
--- Set while `M.reset` wipes the buffer, so the conversations on disk
+-- Set while `M.reset` wipes the buffers, so the conversations on disk
 -- stay.
 local resetting = false
 
-local function buffer()
-  local buf = vim.fn.bufnr(NAME)
-  if buf ~= -1 and vim.api.nvim_buf_is_valid(buf) then
-    if vim.b[buf].relay_answers then
-      return buf
+-- The conversations, a buffer each, in the order they began, and by
+-- buffer `{ thread }`, the thread that goes on in it once there is one.
+local order, convs = {}, {}
+-- The conversation shown last, for a tab that has shown none.
+local last_used
+
+local function is_answers(buf)
+  return buf ~= nil and vim.api.nvim_buf_is_valid(buf) and vim.b[buf].relay_answers == true
+end
+
+--- The window showing a conversation in tab `tab` (this one by
+--- default), or -1.
+function M.pane(tab)
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab or 0)) do
+    if
+      vim.api.nvim_win_get_config(w).relative == ""
+      and is_answers(vim.api.nvim_win_get_buf(w))
+    then
+      return w
     end
-    -- One of its name not made here (a session restored, say): plain
-    -- text anyone could type in, out of the way.
-    pcall(vim.api.nvim_buf_delete, buf, { force = true })
   end
-  buf = vim.api.nvim_create_buf(false, true)
-  levels = {}
-  vim.api.nvim_buf_set_name(buf, NAME)
+  return -1
+end
+
+-- The name of a new conversation's buffer: `relay://answers` for the
+-- first, `relay://answers/2` and on for the others. One of that name
+-- not made here (a session restored, say), plain text anyone could
+-- type in, is put out of the way.
+local function free_name()
+  local n = 1
+  while true do
+    local name = n == 1 and NAME or (NAME .. "/" .. n)
+    local buf = vim.fn.bufnr(name)
+    if buf ~= -1 and vim.api.nvim_buf_get_name(buf) ~= name then
+      buf = -1
+    end
+    if buf == -1 or not vim.api.nvim_buf_is_valid(buf) then
+      return name
+    end
+    if not vim.b[buf].relay_answers then
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
+      return name
+    end
+    n = n + 1
+  end
+end
+
+-- A new conversation's buffer, empty.
+local function make()
+  local name = free_name()
+  local buf = vim.api.nvim_create_buf(false, true)
+  levels_of[buf] = {}
+  vim.api.nvim_buf_set_name(buf, name)
+  table.insert(order, buf)
+  convs[buf] = {}
   vim.b[buf].relay_answers = true
   vim.bo[buf].bufhidden = "hide"
   vim.bo[buf].filetype = "markdown"
@@ -313,6 +372,41 @@ local function buffer()
       "end the conversations and forget them",
     },
     {
+      config.keys.next_conversation,
+      function()
+        M.step(vim.v.count1)
+      end,
+      "next conversation",
+    },
+    {
+      config.keys.prev_conversation,
+      function()
+        M.step(-vim.v.count1)
+      end,
+      "previous conversation",
+    },
+    {
+      config.keys.list_conversations,
+      function()
+        M.pick()
+      end,
+      "list the conversations, to show one",
+    },
+    {
+      config.keys.fork_conversation,
+      function()
+        require("relay").fork()
+      end,
+      "fork the conversation, to go on apart from it",
+    },
+    {
+      config.keys.new_conversation,
+      function()
+        require("relay").new()
+      end,
+      "new conversation, apart from the others",
+    },
+    {
       "]p",
       function()
         M.step_prompt(1)
@@ -368,6 +462,41 @@ local function buffer()
       end)
     end,
   })
+  -- Never scrolled past its end, whatever scrolled it (a fold opened
+  -- near the end, `zt`): the window filled down to the last line and
+  -- the room under it, the cursor where it was.
+  vim.api.nvim_create_autocmd("WinScrolled", {
+    group = vim.api.nvim_create_augroup("relay.answer.fill." .. buf, { clear = true }),
+    callback = function()
+      if not vim.api.nvim_buf_is_valid(buf) then
+        return true
+      end
+      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        vim.api.nvim_win_call(win, function()
+          local top = vim.fn.line("w0")
+          if top == 1 then
+            return
+          end
+          local used = vim.api.nvim_win_text_height(win, { start_row = top - 1 }).all
+          -- The text's rows, the header's not counted.
+          if used >= vim.fn.winheight(win) then
+            return
+          end
+          local cursor = vim.api.nvim_win_get_cursor(win)
+          vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+          vim.cmd("normal! zb")
+          vim.api.nvim_win_set_cursor(win, cursor)
+        end)
+      end
+    end,
+  })
+  -- Its cursor never under the question being typed over it.
+  vim.api.nvim_create_autocmd("CursorMoved", {
+    buffer = buf,
+    callback = function()
+      clear_of_draft(vim.api.nvim_get_current_win())
+    end,
+  })
   -- Whether it was left at its end, closed: shown again, it is there
   -- still, whatever was written meanwhile.
   vim.api.nvim_create_autocmd("BufWinLeave", {
@@ -380,15 +509,25 @@ local function buffer()
       end
     end,
   })
-  -- The threads' agents go with the buffer, and so do the
-  -- conversations kept for the next session -- but not when it is
-  -- wiped by the editor leaving, or by `M.reset`.
+  -- Its thread's agent goes with the buffer, and so does the
+  -- conversation kept for the next session -- but not when it is wiped
+  -- by the editor leaving, or by `M.reset`.
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = buf,
     callback = function()
-      require("relay.session").close_all()
-      if vim.v.exiting == vim.NIL and not resetting then
-        require("relay.history").clear()
+      local th = convs[buf] and convs[buf].thread
+      convs[buf], levels_of[buf] = nil, nil
+      for i, b in ipairs(order) do
+        if b == buf then
+          table.remove(order, i)
+          break
+        end
+      end
+      if th and th.agent then
+        pcall(th.agent.close, th.agent)
+      end
+      if th and vim.v.exiting == vim.NIL and not resetting then
+        require("relay.history").forget(th)
       end
     end,
   })
@@ -396,7 +535,7 @@ local function buffer()
   -- it has stopped changing: shown first, or resized.
   local width, settling
   vim.api.nvim_create_autocmd({ "WinResized", "VimResized", "BufWinEnter" }, {
-    group = vim.api.nvim_create_augroup("relay.answer.resize", { clear = true }),
+    group = vim.api.nvim_create_augroup("relay.answer.resize." .. buf, { clear = true }),
     callback = function()
       settling = settling or vim.uv.new_timer()
       settling:stop()
@@ -423,18 +562,80 @@ local function buffer()
       )
     end,
   })
-  -- The conversations of the last session, back as they were.
+  return buf
+end
+
+-- Thread `th` as the one conversation `buf` goes on with.
+local function bind(buf, th)
+  convs[buf].thread = th
+  th.answers = buf
+end
+
+-- The conversation of this tab: the one its pane shows, else the one
+-- it showed last, else the one shown last anywhere. With `create`, the
+-- conversations of the last session put back the first time, each in
+-- a buffer of its own, and an empty one made where there are none.
+local function current(create)
+  local pane = M.pane(0)
+  if pane ~= -1 then
+    return vim.api.nvim_win_get_buf(pane)
+  end
+  if is_answers(vim.t.relay_conv) then
+    return vim.t.relay_conv
+  end
+  if is_answers(last_used) then
+    return last_used
+  end
+  for i = #order, 1, -1 do
+    if is_answers(order[i]) then
+      return order[i]
+    end
+  end
+  if not create then
+    return nil
+  end
+  local buf
   for _, saved in ipairs(require("relay.history").restore()) do
-    M.replay(saved.thread, saved.entries)
+    buf = make()
+    bind(buf, saved.thread)
+    M.replay(saved.thread, saved.entries, { quiet = true })
+  end
+  return buf or make()
+end
+
+-- The conversation thread `th` goes on in: its own, else this tab's,
+-- unless that one goes on with another thread, when a new one is made.
+local function conversation_of(th)
+  if th and is_answers(th.answers) then
+    return th.answers
+  end
+  local buf = current(true)
+  if th then
+    if convs[buf].thread and convs[buf].thread ~= th then
+      buf = make()
+    end
+    bind(buf, th)
   end
   return buf
+end
+
+--- The conversations, in the order they began: `{ buf, thread }` each.
+function M.conversations()
+  local out = {}
+  for _, buf in ipairs(order) do
+    if is_answers(buf) then
+      table.insert(out, { buf = buf, thread = convs[buf].thread })
+    end
+  end
+  return out
 end
 
 --- Shows `entries` (`{ question, answer, label, file, line, items,
 --- error }`) as the sections of thread `th`, answered already: with
 --- the tools called between the text where `items` has them, and as
---- stopped or failed where there is an `error`.
-function M.replay(th, entries)
+--- stopped or failed where there is an `error`. Its conversation is
+--- shown after, unless `opts.quiet`.
+function M.replay(th, entries, opts)
   for _, e in ipairs(entries) do
     local section = M.start(e.question, {
       label = e.label,
@@ -455,13 +656,18 @@ function M.replay(th, entries)
     table.insert(th.sections, section)
     th.last = section
   end
+  if not (opts and opts.quiet) and is_answers(th.answers) then
+    M.show(th.answers)
+  end
 end
 
 -- The pane's status line, in place of the buffer's name: who answers
 -- and in what mode, then what the conversation has used and what the
--- account has left. A window bar instead where the status line is
--- global (`laststatus=3`).
+-- account has left. In the header too where the status line is global
+-- (`laststatus=3`).
 local STATUS = "%{%v:lua.require'relay.answer'.statusline()%}"
+-- Its header (the window bar): the conversations by name.
+local HEADER = "%{%v:lua.require'relay.answer'.header()%}"
 local function redraw()
   vim.schedule(function()
     pcall(vim.cmd.redrawstatus, { bang = true })
@@ -470,16 +676,11 @@ end
 usage.on_change(redraw)
 require("relay.session").on_change(redraw)
 
-local function show(buf)
-  local win = vim.fn.bufwinid(buf)
-  if win ~= -1 then
-    return win
-  end
-  local split = config.answer.split
-  -- Prose, not code: wrapped, no gutter beside it.
-  -- Each tool call and thinking folded to its first line, drawn as it
-  -- is (`foldtext` empty), until opened.
-  local wo = {
+-- The pane's window options. Prose, not code: wrapped, no gutter
+-- beside it. Each tool call and thinking folded to its first line,
+-- drawn as it is (`foldtext` empty), until opened.
+local function pane_options()
+  return {
     wrap = true,
     linebreak = true,
     -- A question's lines, and a list item's, wrapped under their text
@@ -488,7 +689,7 @@ local function show(buf)
     breakindentopt = "list:-1",
     statuscolumn = "",
     statusline = STATUS,
-    winbar = vim.o.laststatus == 3 and STATUS or "",
+    winbar = HEADER,
     -- Made by hand from `levels` (`build_folds`): an 'foldexpr' is not
     -- worked out again in insert mode, which the prompt over the
     -- answers mostly is, and the answers came unfolded.
@@ -501,6 +702,39 @@ local function show(buf)
     -- it for a moment (a flash on entering) would stay on the pane.
     winhighlight = "",
   }
+end
+
+-- `buf` the conversation this tab goes on with, and the one shown last.
+local function remember(buf)
+  vim.t.relay_conv = buf
+  last_used = buf
+end
+
+-- Shows conversation `buf` in this tab's pane, in place of the one it
+-- shows, or in a new pane: at its end where it was left there.
+local function show(buf)
+  local win = M.pane(0)
+  if win ~= -1 then
+    if vim.api.nvim_win_get_buf(win) ~= buf then
+      vim.api.nvim_win_set_buf(win, buf)
+      for name, value in pairs(pane_options()) do
+        vim.wo[win][name] = value
+      end
+      vim.api.nvim_win_call(win, function()
+        vim.cmd("silent! normal! zE")
+      end)
+      build_folds(win, 0, vim.api.nvim_buf_line_count(buf))
+      if vim.b[buf].relay_at_end ~= false then
+        vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+      end
+      redraw()
+    end
+    remember(buf)
+    return win
+  end
+  remember(buf)
+  local split = config.answer.split
+  local wo = pane_options()
   if split == "tab" then
     vim.cmd("tab split")
     win = vim.api.nvim_get_current_win()
@@ -532,20 +766,19 @@ end
 --- agent's conversation `id`, if one is in them (restored from the
 --- last session too): true where there was one.
 function M.reveal(id)
-  local buf = buffer()
+  current(true)
   local th = require("relay.history").find(id)
-  if not th or not th.last then
+  if not th or not th.last or not is_answers(th.answers) then
     return false
   end
-  local win = show(buf)
+  local win = show(th.answers)
   pcall(vim.api.nvim_win_set_cursor, win, { th.last.tail() + 1, 0 })
   return true
 end
 
 --- Closes the answers' window in this tab, the buffer kept.
 function M.hide()
-  local buf = vim.fn.bufnr(NAME)
-  local win = buf ~= -1 and vim.fn.bufwinid(buf) or -1
+  local win = M.pane(0)
   if win == -1 then
     return
   end
@@ -557,35 +790,60 @@ function M.hide()
 end
 
 --- Ends every conversation without asking, what is on disk kept: the
---- agents stopped and the buffer wiped. Returns whether it was shown
+--- agents stopped and the buffers wiped. Returns whether one was shown
 --- in this tab.
 function M.reset()
-  local buf = vim.fn.bufnr(NAME)
-  if buf == -1 then
-    return false
-  end
-  local shown = vim.fn.bufwinid(buf) ~= -1
+  local shown = M.pane(0) ~= -1
   resetting = true
-  pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  for _, c in ipairs(M.conversations()) do
+    pcall(vim.api.nvim_buf_delete, c.buf, { force = true })
+  end
   resetting = false
+  last_used = nil
   return shown
 end
 
---- Ends every conversation, after asking through `vim.ui.select`:
---- the agents stopped, the buffer wiped and nothing kept for the next
---- session.
-function M.close()
-  local buf = vim.fn.bufnr(NAME)
-  if buf == -1 then
+--- Ends the conversation of this tab, after asking through
+--- `vim.ui.select` (not with `opts.ask = false`): its agent stopped,
+--- its buffer wiped and nothing of it kept for the next session. The
+--- windows that showed it show the one before it, or the one after,
+--- where there is another; the pane is closed where there is none.
+function M.close(opts)
+  local buf = current(false)
+  if not buf then
     return
+  end
+  local function finish()
+    if not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    local list = M.conversations()
+    local other
+    for i, c in ipairs(list) do
+      if c.buf == buf then
+        other = (list[i - 1] or list[i + 1] or {}).buf
+      end
+    end
+    if other then
+      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        vim.api.nvim_win_set_buf(win, other)
+      end
+      if last_used == buf then
+        last_used = other
+      end
+    end
+    vim.api.nvim_buf_delete(buf, { force = true })
+  end
+  if opts and opts.ask == false then
+    return finish()
   end
   -- Through `vim.ui.select`, so it is asked as the user's other
   -- choices are.
   vim.ui.select({ "No", "Yes" }, {
-    prompt = "End the conversations and forget them?",
+    prompt = "End this conversation and forget it?",
   }, function(choice)
-    if choice == "Yes" and vim.api.nvim_buf_is_valid(buf) then
-      vim.api.nvim_buf_delete(buf, { force = true })
+    if choice == "Yes" then
+      finish()
     end
   end)
 end
@@ -593,7 +851,7 @@ end
 --- The columns an answer is drawn in: the pane's, where it is shown,
 --- else about what a split of the editor would be.
 function M.pane_width()
-  local pane = vim.fn.bufwinid(NAME)
+  local pane = M.pane(0)
   if pane == -1 then
     return math.floor(vim.o.columns / 2)
   end
@@ -601,23 +859,126 @@ function M.pane_width()
   return vim.api.nvim_win_get_width(pane) - (info and info.textoff or 0)
 end
 
---- Shows the answers in a split, or closes the one in this tab: the
---- conversations of the last session are in it the first time.
+--- Shows this tab's conversation in a split, or closes the one in this
+--- tab: the conversations of the last session are put back the first
+--- time.
 function M.toggle()
-  local existing = vim.fn.bufnr(NAME)
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if existing ~= -1 and vim.api.nvim_win_get_buf(win) == existing then
-      return vim.api.nvim_win_close(win, false)
+  local pane = M.pane(0)
+  if pane ~= -1 then
+    return vim.api.nvim_win_close(pane, false)
+  end
+  show(current(true))
+end
+
+M.show = show
+
+--- The conversation `by` places after this tab's (before it where
+--- negative), round the list, shown in its pane.
+function M.step(by)
+  local list = M.conversations()
+  local buf = current(false)
+  if #list == 0 or not buf then
+    return
+  end
+  for i, c in ipairs(list) do
+    if c.buf == buf then
+      return show(list[(i - 1 + by) % #list + 1].buf)
     end
   end
-  -- Made now, the restored conversations open it themselves.
-  show(buffer())
+end
+
+--- What conversation `buf` is called: its title (`relay.title`), else
+--- what was asked first in it, else "new conversation"; `⑂ ` before
+--- one forked from another.
+function M.name(buf)
+  local th = convs[buf] and convs[buf].thread
+  local fork = th and th.forked and "⑂ " or ""
+  local id = th and (th.session_id or th.fork_of)
+  local title = id and require("relay.title").get(id)
+  if title then
+    return fork .. title
+  end
+  local first = th and th.sections and th.sections[1]
+  local asked = first and first.question
+    or th and th.entries and th.entries[1] and th.entries[1].question
+  if asked and vim.trim(asked) ~= "" then
+    return fork .. vim.trim((asked:gsub("%s+", " ")))
+  end
+  return fork .. "new conversation"
+end
+
+--- Forks the conversation of this tab: a copy of it to go on with
+--- apart from it (`relay.thread.fork`), what was said in it shown in a
+--- buffer of its own, shown in its place. Its buffer, or nil where
+--- there is nothing to fork.
+function M.fork()
+  local here = current(false)
+  local th = here and convs[here].thread
+  if not th or #th.entries == 0 then
+    notify.info("nothing to fork yet")
+    return nil
+  end
+  local forked = require("relay.thread").fork(th)
+  local buf = make()
+  bind(buf, forked)
+  M.replay(forked, forked.entries, { quiet = true })
+  show(buf)
+  return buf
+end
+
+--- What conversation `buf` is doing: "waiting" on the user (a tool to
+--- allow, an edit to review), "working", or nil, idle.
+function M.state(buf)
+  local th = convs[buf] and convs[buf].thread
+  if not th then
+    return nil
+  end
+  if th.held then
+    return "waiting"
+  end
+  return th:busy() and "working" or nil
+end
+
+--- The conversations in a list (`common.pick`), to show one: each by
+--- its name, what it is doing, the one this tab shows marked.
+function M.pick()
+  local list = M.conversations()
+  if #list == 0 then
+    return notify.info("no conversation yet")
+  end
+  local here = current(false)
+  local STATES = { waiting = { "! ", "DiagnosticWarn" }, working = { "… ", "DiagnosticInfo" } }
+  require("common.pick").select(list, {
+    prompt = "relay: conversations",
+    format = function(c)
+      local state = STATES[M.state(c.buf)] or { "  ", "Comment" }
+      return {
+        { c.buf == here and "> " or "  ", "Special" },
+        state,
+        { vim.fn.strcharpart(M.name(c.buf), 0, 100) },
+      }
+    end,
+  }, function(c)
+    if is_answers(c.buf) then
+      show(c.buf)
+    end
+  end)
+end
+
+--- Starts a new conversation, empty, shown in this tab's pane in place
+--- of the one it showed: what is asked next goes to it. Its buffer.
+function M.new()
+  -- The last session's put back first, so they come before it.
+  current(true)
+  local buf = make()
+  show(buf)
+  return buf
 end
 
 -- The section that starts at or above `row`, by its question's mark.
 local function section_at(buf, row)
   local found = vim.api.nvim_buf_get_extmarks(buf, quote_ns, { row, -1 }, { 0, 0 }, { limit = 1 })
-  return found[1] and sections[found[1][1]]
+  return found[1] and sections[mark_key(buf, found[1][1])]
 end
 
 -- On the files a turn changed: puts them back as they were before
@@ -649,14 +1010,10 @@ function reply()
   require("relay").reply(section)
 end
 
--- The thread `:RelayMode` and the status line are about: the one under
--- the cursor in the answers, the latest otherwise; nil before any.
--- The latest thread, while its answers are still there.
+-- The thread of this tab's conversation, nil before it has one.
 local function latest_thread()
-  if latest and latest.thread and vim.api.nvim_buf_is_valid(latest.buf) then
-    return latest.thread
-  end
-  return nil
+  local buf = current(false)
+  return buf and convs[buf] and convs[buf].thread or nil
 end
 M.latest_thread = latest_thread
 
@@ -674,7 +1031,7 @@ function M.step_prompt(dir)
     local found = vim.api.nvim_buf_get_extmarks(buf, quote_ns, from, dir > 0 and -1 or 0, {})
     local next_row
     for _, m in ipairs(found) do
-      if sections[m[1]] then
+      if sections[mark_key(buf, m[1])] then
         next_row = m[2]
         break
       end
@@ -690,9 +1047,12 @@ function M.step_prompt(dir)
   end
 end
 
+-- The thread `:RelayMode` and the status line are about: the one under
+-- the cursor in the answers, this tab's conversation's otherwise; nil
+-- before any.
 function M.current_thread()
   local buf = vim.api.nvim_get_current_buf()
-  if vim.api.nvim_buf_get_name(buf) == NAME then
+  if is_answers(buf) then
     local section = section_at(buf, vim.api.nvim_win_get_cursor(0)[1] - 1)
     if section and section.thread then
       return section.thread
@@ -716,7 +1076,9 @@ end
 
 --- `claude · sonnet-5-5 · ask   ctx 12% │ 5h 42% · 7d 13%`.
 function M.statusline()
-  local th = latest_thread()
+  local winid = vim.g.statusline_winid
+  local in_win = winid and vim.api.nvim_win_is_valid(winid) and vim.api.nvim_win_get_buf(winid)
+  local th = in_win and convs[in_win] and convs[in_win].thread or latest_thread()
   local info
   if th then
     info = th:info()
@@ -764,7 +1126,6 @@ function M.statusline()
   end
   -- What fits the pane: the account's usage left out first where it
   -- is narrow, then the conversation's, then the model.
-  local winid = vim.g.statusline_winid
   local width = winid and vim.api.nvim_win_is_valid(winid) and vim.api.nvim_win_get_width(winid)
   for _, parts in ipairs({ { true, true, true }, { true, false, true }, { false, false, true } }) do
     local out = line(unpack(parts))
@@ -778,27 +1139,104 @@ function M.statusline()
   return line(false, false, false)
 end
 
---- Whether the answers are shown in this tab.
-function M.shown_here()
-  local buf = vim.fn.bufnr(NAME)
-  if buf == -1 then
-    return false
+local STATE_MARKS = {
+  working = { "…", "RelayHeaderWorking" },
+  waiting = { "!", "RelayHeaderWaiting" },
+}
+
+--- The pane's header: each conversation by its number and name, the
+--- one shown highlighted, `…` after one working and `!` after one
+--- waiting on the user. Where they do not all fit, the others by
+--- their numbers alone, then the one shown alone with how many more.
+--- With a global status line, the pane's status at its right.
+function M.header()
+  local winid = vim.g.statusline_winid
+  if not (winid and vim.api.nvim_win_is_valid(winid)) then
+    winid = M.pane(0)
   end
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.api.nvim_win_get_buf(win) == buf then
-      return true
+  if winid == -1 then
+    return ""
+  end
+  local here = vim.api.nvim_win_get_buf(winid)
+  local width = vim.api.nvim_win_get_width(winid)
+  local status = ""
+  if vim.o.laststatus == 3 then
+    status = M.statusline()
+    width = width - vim.api.nvim_eval_statusline(status:gsub("%%=", " "), { maxwidth = 1000 }).width
+  end
+  local list = M.conversations()
+  local function part(i, c, named)
+    local name = named and (" " .. vim.fn.strcharpart(M.name(c.buf), 0, c.buf == here and 60 or 24))
+      or ""
+    local mark = STATE_MARKS[M.state(c.buf)]
+    local group = c.buf == here and "RelayHeaderCurrent" or "RelayHeaderOther"
+    local out = {
+      { " " .. i .. name .. (mark and " " or " "), group },
+    }
+    if mark then
+      table.insert(out, { mark[1] .. " ", mark[2] })
+    end
+    return out
+  end
+  local function measure(parts)
+    local n = 0
+    for _, seg in ipairs(parts) do
+      n = n + vim.fn.strdisplaywidth(seg[1])
+    end
+    return n
+  end
+  local layouts = {
+    function(i, c)
+      return part(i, c, true)
+    end,
+    function(i, c)
+      return part(i, c, c.buf == here)
+    end,
+  }
+  local chosen
+  for _, layout in ipairs(layouts) do
+    local parts = {}
+    for i, c in ipairs(list) do
+      vim.list_extend(parts, layout(i, c))
+    end
+    if measure(parts) <= width then
+      chosen = parts
+      break
     end
   end
-  return false
+  if not chosen then
+    chosen = {}
+    for i, c in ipairs(list) do
+      if c.buf == here then
+        chosen = part(i, c, true)
+      end
+    end
+    if #list > 1 then
+      table.insert(chosen, { ("+%d "):format(#list - 1), "RelayHeaderOther" })
+    end
+  end
+  local out = {}
+  for _, seg in ipairs(chosen) do
+    table.insert(out, "%#" .. seg[2] .. "#" .. seg[1]:gsub("%%", "%%%%"))
+  end
+  table.insert(out, "%#RelayHeader#")
+  if status ~= "" then
+    table.insert(out, "%=" .. status)
+  end
+  return table.concat(out)
 end
 
--- The thread a selection goes to with `:RelaySend`: the latest one in
--- the answers buffer, while that is shown in this tab; nil otherwise.
+--- Whether the answers are shown in this tab.
+function M.shown_here()
+  return M.pane(0) ~= -1
+end
+
+-- The thread a selection goes to with `:RelaySend`: that of the
+-- conversation shown in this tab; nil where none is.
 function M.thread_in_tab()
-  if not latest or not latest.thread or not vim.api.nvim_buf_is_valid(latest.buf) then
-    return nil
-  end
-  return M.shown_here() and latest.thread or nil
+  local pane = M.pane(0)
+  local buf = pane ~= -1 and vim.api.nvim_win_get_buf(pane)
+  return buf and convs[buf] and convs[buf].thread or nil
 end
 
 -- The row a new section starts on: under `after` (a section of this
@@ -920,7 +1358,7 @@ end
 function copy()
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
   local found = vim.api.nvim_buf_get_extmarks(0, quote_ns, { row, -1 }, { 0, 0 }, { limit = 1 })
-  local section = found[1] and sections[found[1][1]]
+  local section = found[1] and sections[mark_key(vim.api.nvim_get_current_buf(), found[1][1])]
   local text, what = nil, nil
   if section and section.code_at then
     text, what = section.code_at(row)
@@ -931,12 +1369,16 @@ function copy()
   require("common.yank").copy(text, { notify = what })
 end
 
--- The question being typed, while there is one (`M.draft`).
-local drafting
+-- The question being typed in each tab, while there is one
+-- (`M.draft`): a tab's stays in it, whatever is asked in another.
+local drafts = {}
+local function drafting()
+  return drafts[vim.api.nvim_get_current_tabpage()]
+end
 -- The room left under the answers for it, so it covers none of them.
 local room_ns = vim.api.nvim_create_namespace("relay.answer.room")
 
-local function level_of(row)
+local function level_of(levels, row)
   local l = levels[row]
   return l and tonumber(l:match("%d+")) or 0
 end
@@ -946,6 +1388,7 @@ end
 -- after it at level n or deeper. Closed, as made: those in others
 -- first, a range on a closed fold reaching over the whole of it.
 function build_folds(win, from, stop)
+  local levels = levels_in(vim.api.nvim_win_get_buf(win))
   local made = {}
   for row = from, stop - 1 do
     local l = levels[row]
@@ -954,7 +1397,8 @@ function build_folds(win, from, stop)
       local last = row
       while last + 1 < stop do
         local next = levels[last + 1]
-        local deeper = level_of(last + 1) > n or (level_of(last + 1) == n and next:sub(1, 1) ~= ">")
+        local below = level_of(levels, last + 1)
+        local deeper = below > n or (below == n and next:sub(1, 1) ~= ">")
         if not deeper then
           break
         end
@@ -1001,7 +1445,8 @@ local function make_room(buf)
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, room_ns, 0, -1)
-  local rows = drafting and drafting.height and drafting.height() or 0
+  local draft = drafting()
+  local rows = draft and draft.height and draft.height() or 0
   if rows == 0 then
     return
   end
@@ -1013,11 +1458,25 @@ local function make_room(buf)
   vim.api.nvim_buf_set_extmark(buf, room_ns, last, 0, { virt_lines = blank })
 end
 
+-- The room as tall as the question typed in the tab gone to.
+vim.api.nvim_create_autocmd("TabEnter", {
+  group = vim.api.nvim_create_augroup("relay.answer.room", { clear = true }),
+  callback = function()
+    for _, c in ipairs(M.conversations()) do
+      vim.api.nvim_buf_clear_namespace(c.buf, room_ns, 0, -1)
+    end
+    local pane = M.pane(0)
+    if pane ~= -1 then
+      make_room(vim.api.nvim_win_get_buf(pane))
+    end
+  end,
+})
+
 -- The pane at its end, with the cursor on the last line: that line
 -- kept above the question being typed rather than under it.
 local function keep_end(buf)
   local win = vim.fn.bufwinid(buf)
-  if not drafting or win == -1 then
+  if not drafting() or win == -1 then
     return
   end
   if vim.api.nvim_win_get_cursor(win)[1] == vim.api.nvim_buf_line_count(buf) then
@@ -1027,13 +1486,38 @@ local function keep_end(buf)
   end
 end
 
+-- Scrolled as far as it takes for the cursor in `win` to be above the
+-- question typed over it, which would hide its line: `G` puts the last
+-- line at the window's bottom, under the prompt.
+function clear_of_draft(win)
+  local draft = drafting()
+  local rows = draft and draft.over and draft.over(win) or 0
+  if rows == 0 then
+    return
+  end
+  local above = vim.fn.winheight(win) - rows
+  vim.api.nvim_win_call(win, function()
+    local line = vim.fn.winline()
+    if line <= above then
+      return
+    end
+    -- The last line with the room under it, which `<C-e>` does not
+    -- scroll to.
+    if vim.fn.line(".") == vim.fn.line("$") then
+      vim.cmd("normal! zb")
+    else
+      vim.cmd(("normal! %d\5"):format(line - above))
+    end
+  end)
+end
+
 -- The buffer is read-only but to relay: what is in it is answers. `lv`
 -- is the levels of the new lines, by offset from `from`.
 local function write(buf, from, to, lines, lv)
   local stop = to < 0 and vim.api.nvim_buf_line_count(buf) + to + 1 or to
   local delta = #lines - (stop - from)
   local moved = {}
-  for row, level in pairs(levels) do
+  for row, level in pairs(levels_in(buf)) do
     if row < from then
       moved[row] = level
     elseif row >= stop then
@@ -1043,7 +1527,7 @@ local function write(buf, from, to, lines, lv)
   for offset, level in pairs(lv or {}) do
     moved[from + offset] = level
   end
-  levels = moved
+  levels_of[buf] = moved
   local wins = vim.tbl_filter(function(w)
     return vim.w[w].relay_folds == true
   end, vim.fn.win_findbuf(buf))
@@ -1066,7 +1550,7 @@ local function write(buf, from, to, lines, lv)
   for _, w in ipairs(wins) do
     build_folds(w, from, from + #lines)
   end
-  if drafting then
+  if drafting() then
     make_room(buf)
   end
 end
@@ -1092,11 +1576,10 @@ end
 -- with any key that starts typing there (`M.resume`), as does going to
 -- another window; `<C-c>` or `:q` drops it, back to `opts.origin`.
 --
--- `opts` is `{ label, origin, submit, newline, normal, hide, close,
--- items, paste, again, unqueue, cycle, mode_key }`: `normal` the
--- insert-mode key out of typing, there `hide` and `close` the answers'
--- own; `items(line)` the menu for the first
--- line as typed (the agent's slash commands), and the column it
+-- `opts` is `{ label, origin, submit, newline, normal, items, paste,
+-- again, unqueue, cycle, mode_key }`: `normal` the insert-mode key
+-- back to the answers; `items(line)` the menu for the first line as
+-- typed (the agent's slash commands), and the column it
 -- replaces from; `paste` as `common.paste` takes it, a long paste
 -- collapsed; `unqueue()` the last message queued, taken back, or nil;
 -- `cycle()` on `mode_key`, the conversation's next mode.
@@ -1104,10 +1587,11 @@ function M.draft(opts, on_text)
   -- What a question left unsent held, carried into this one rather
   -- than lost.
   local carried
-  if drafting and drafting.take then
-    carried = drafting.take()
+  local tab = vim.api.nvim_get_current_tabpage()
+  if drafts[tab] and drafts[tab].take then
+    carried = drafts[tab].take()
   end
-  local answers = buffer()
+  local answers = current(true)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "hide"
   vim.b[buf].relay_draft = true
@@ -1115,7 +1599,7 @@ function M.draft(opts, on_text)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, carried.lines)
   end
   local me = { buf = buf }
-  drafting = me
+  drafts[tab] = me
   local win
   local done = false
   local group = vim.api.nvim_create_augroup("relay.answer.draft", { clear = true })
@@ -1165,6 +1649,13 @@ function M.draft(opts, on_text)
 
   -- The rows it takes: its lines as wrapped and the one under them, up
   -- to half the pane.
+  -- The rows it covers of `pane`, 0 where it is not over it.
+  me.over = function(pane)
+    if not (win and vim.api.nvim_win_is_valid(win)) then
+      return 0
+    end
+    return vim.api.nvim_win_get_config(win).win == pane and vim.api.nvim_win_get_height(win) or 0
+  end
   me.height = function()
     if not (win and vim.api.nvim_win_is_valid(win)) then
       return 0
@@ -1176,13 +1667,30 @@ function M.draft(opts, on_text)
     return math.max(2, math.min(rows, math.floor(vim.api.nvim_win_get_height(pane) / 2)))
   end
 
-  -- Across the bottom of the answers pane, where it is shown; hidden
-  -- (what was typed kept) where it is not.
+  -- The answers' window in its tab, or -1: the conversation it shows
+  -- the one it is over, the room under the last one's taken away.
+  local function own_pane()
+    if not vim.api.nvim_tabpage_is_valid(tab) then
+      return -1
+    end
+    local pane = M.pane(tab)
+    local shown = pane ~= -1 and vim.api.nvim_win_get_buf(pane)
+    if shown and shown ~= answers then
+      if vim.api.nvim_buf_is_valid(answers) then
+        vim.api.nvim_buf_clear_namespace(answers, room_ns, 0, -1)
+      end
+      answers = shown
+    end
+    return pane
+  end
+
+  -- Across the bottom of the answers pane in its tab, where it is
+  -- shown; hidden (what was typed kept) where it is not.
   local function place()
     if done then
       return
     end
-    local pane = vim.fn.bufwinid(answers)
+    local pane = own_pane()
     if pane == -1 then
       if win and vim.api.nvim_win_is_valid(win) then
         me.hiding = true
@@ -1206,7 +1714,13 @@ function M.draft(opts, on_text)
       win = vim.api.nvim_open_win(
         buf,
         false,
-        vim.tbl_extend("force", cfg, { style = "minimal", border = "none", zindex = 40 })
+        -- Out of reach of the window commands and the mouse: it is
+        -- typed in, gone into with the keys that start typing.
+        vim.tbl_extend(
+          "force",
+          cfg,
+          { style = "minimal", border = "none", zindex = 40, focusable = false }
+        )
       )
       local wo = vim.wo[win]
       wo.wrap, wo.linebreak = true, true
@@ -1269,8 +1783,8 @@ function M.draft(opts, on_text)
       return {}, {}
     end
     done = true
-    if drafting == me then
-      drafting = nil
+    if drafts[tab] == me then
+      drafts[tab] = nil
     end
     vim.api.nvim_clear_autocmds({ group = group })
     local lines = vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -1305,7 +1819,7 @@ function M.draft(opts, on_text)
   -- Left for the window it was opened from, what was typed kept.
   local function leave()
     vim.cmd("stopinsert")
-    local back = vim.fn.bufwinid(answers)
+    local back = own_pane()
     if back == -1 and opts.origin and vim.api.nvim_win_is_valid(opts.origin) then
       back = opts.origin
     end
@@ -1319,6 +1833,12 @@ function M.draft(opts, on_text)
   local function enter()
     if done or not vim.api.nvim_buf_is_valid(buf) then
       return
+    end
+    if vim.api.nvim_get_current_tabpage() ~= tab then
+      return
+    end
+    if not vim.api.nvim_buf_is_valid(answers) then
+      answers = current(true)
     end
     show(answers)
     place()
@@ -1382,7 +1902,7 @@ function M.draft(opts, on_text)
       -- Back in it, unless what was sent opened something to answer
       -- (a list to pick from, a question), which is not typed in.
       local here = vim.api.nvim_get_current_win()
-      if here == back or here == win or here == vim.fn.bufwinid(answers) then
+      if here == back or here == win or here == own_pane() then
         enter()
       else
         vim.cmd("stopinsert")
@@ -1500,18 +2020,8 @@ function M.draft(opts, on_text)
     map(mode, "<Up>", up)
     map(mode, "<Down>", down)
   end
-  -- Back to the answers, as `<Esc>`, what was typed kept. In normal
-  -- mode in it, the answers' own keys: the pane closed, what was typed
-  -- kept, or every conversation ended.
+  -- Back to the answers, as `<Esc>`, what was typed kept.
   map("i", opts.normal, leave)
-  map("n", opts.hide, function()
-    leave()
-    M.hide()
-  end)
-  map("n", opts.close, function()
-    leave()
-    M.close()
-  end)
 
   -- The menu for the first line, as the docked prompt has it: the
   -- agent's slash commands under `/`.
@@ -1579,6 +2089,17 @@ function M.draft(opts, on_text)
       vim.cmd("stopinsert")
     end,
   })
+  -- Never in it out of typing: insert mode left however it was (a
+  -- key of the user's, `<C-\><C-n>`), back to the answers.
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = group,
+    pattern = "*:n",
+    callback = function()
+      if not me.sending and win and vim.api.nvim_get_current_win() == win then
+        leave()
+      end
+    end,
+  })
   -- Its window closed with `:q` drops it; the pane closed hides it,
   -- back when the answers are.
   vim.api.nvim_create_autocmd("WinClosed", {
@@ -1588,16 +2109,20 @@ function M.draft(opts, on_text)
       if closed == win and not me.hiding then
         win = nil
         vim.schedule(drop)
-      elseif closed == vim.fn.bufwinid(answers) then
+      elseif closed == own_pane() then
         vim.schedule(place)
       end
     end,
   })
+  -- The answers shown, made again too where they were wiped and
+  -- started over (a new conversation, another backend).
   vim.api.nvim_create_autocmd("BufWinEnter", {
     group = group,
-    buffer = answers,
-    callback = function()
-      vim.schedule(place)
+    callback = function(args)
+      if is_answers(args.buf) then
+        answers = args.buf
+        vim.schedule(place)
+      end
     end,
   })
   vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
@@ -1617,8 +2142,9 @@ end
 -- Back into the question left unsent, if there is one: true where
 -- there was.
 function M.resume()
-  if drafting and drafting.alive() then
-    drafting.resume()
+  local draft = drafting()
+  if draft and draft.alive() then
+    draft.resume()
     return true
   end
   return false
@@ -1638,7 +2164,7 @@ end
 -- (the end of the buffer otherwise), and whether it is a side question
 -- (`/btw`), set apart by its background.
 function M.start(question, about)
-  local buf = buffer()
+  local buf = conversation_of(about.thread)
   local start = insertion(buf, about.after)
   local head = vim.tbl_map(function(line)
     return "> " .. line
@@ -1703,7 +2229,8 @@ function M.start(question, about)
       priority = 200,
     })
     if about.file and about.file ~= "" then
-      refs[ref] = { file = about.file, line = about.line or 1, origin = about.origin }
+      refs[mark_key(buf, ref)] =
+        { file = about.file, line = about.line or 1, origin = about.origin }
     end
   end
 
@@ -2215,9 +2742,12 @@ function M.start(question, about)
   end
   render(true)
 
-  local win = show(buf)
-  vim.api.nvim_win_set_cursor(win, { first + 1, 0 })
-  placed = first + 1
+  -- Shown, unless put back from before (`M.replay` shows it once).
+  if not about.restored then
+    local win = show(buf)
+    vim.api.nvim_win_set_cursor(win, { first + 1, 0 })
+    placed = first + 1
+  end
 
   -- The seconds count up, so a slow reply is seen to be waited on.
   local timer = vim.uv.new_timer()
@@ -2248,15 +2778,19 @@ function M.start(question, about)
 
   local section = {
     buf = buf,
+    question = question,
     thread = about.thread,
     label = about.label,
     file = about.file,
     line = about.line,
+    -- The tab it was asked in, where its questions about tools come
+    -- up (`relay.permission`).
+    tab = about.origin
+        and vim.api.nvim_win_is_valid(about.origin)
+        and vim.api.nvim_win_get_tabpage(about.origin)
+      or vim.api.nvim_get_current_tabpage(),
   }
-  sections[quote] = section
-  if about.thread then
-    latest = section
-  end
+  sections[mark_key(buf, quote)] = section
 
   local function live()
     return timer ~= nil and vim.api.nvim_buf_is_valid(buf)
@@ -2555,7 +3089,7 @@ function M.start(question, about)
   -- them (after them, for the first): what was said before a `/clear`.
   function section.remove()
     stop()
-    sections[quote] = nil
+    sections[mark_key(buf, quote)] = nil
     if not vim.api.nvim_buf_is_valid(buf) then
       return
     end

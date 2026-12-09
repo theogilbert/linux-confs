@@ -101,6 +101,11 @@ return {
         resume = function(id)
           return { "--resume", id }
         end,
+        -- The flags that pick one up as a fork of it: a conversation
+        -- of its own from there, the first left as it was.
+        fork = function(id)
+          return { "--resume", id, "--fork-session" }
+        end,
         -- Set in its environment: claude.ai's connectors (Gmail,
         -- Calendar, Drive...) left out -- MCP servers of the user's
         -- own configuration are still there.
@@ -184,6 +189,9 @@ return {
         },
         resume = function(id)
           return { "--resume", id }
+        end,
+        fork = function(id)
+          return { "--resume", id, "--fork-session" }
         end,
         builtin = nil,
         tools = claude_tools,
@@ -292,6 +300,12 @@ return {
     -- tmux flags the window `!`; it needs `focus-events on` to tell
     -- nvim of focus.
     bell = true,
+    -- A question about a tool (or an edit to review) from a
+    -- conversation asked in another tab waits there rather than taking
+    -- the cursor, the tab marked `!`: with nvim's own tab line, relay
+    -- draws one like it with the mark while one waits. false to leave
+    -- the tab line alone (`t:relay_pending` still says how many).
+    tabline = true,
   },
 
   review = {
@@ -313,6 +327,17 @@ return {
     -- Normal mode: back into the prompt over the answers, typing; a
     -- new one, as `chat`, where none is open.
     prompt = "<leader>ri",
+    -- Normal mode: a new conversation, typed in over the answers; the
+    -- conversations listed, to show one.
+    new = "<leader>rn",
+    conversations = "<leader>rl",
+    -- In the answers buffer: the next and previous conversation, the
+    -- list of them, a new one, and a fork of the one shown.
+    next_conversation = "]a",
+    prev_conversation = "[a",
+    list_conversations = "gl",
+    new_conversation = "gn",
+    fork_conversation = "gb",
     -- In the answers, and the prompt over them: the conversation's
     -- next mode.
     mode = "<S-Tab>",

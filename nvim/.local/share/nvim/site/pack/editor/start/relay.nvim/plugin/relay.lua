@@ -48,6 +48,26 @@ vim.api.nvim_create_user_command("RelayAnswers", function()
   require("relay.answer").toggle()
 end, { desc = "relay: show or close the answers" })
 
+-- A new conversation, apart from the others, typed in over the answers.
+vim.api.nvim_create_user_command("RelayNew", function(o)
+  require("relay").new(o.args)
+end, { nargs = "*", desc = "relay: start a new conversation" })
+
+-- A fork of the conversation shown, to go on with apart from it.
+vim.api.nvim_create_user_command("RelayFork", function(o)
+  require("relay").fork(o.args)
+end, { nargs = "*", desc = "relay: fork the conversation shown" })
+
+-- The conversation shown ended and forgotten, another shown instead.
+vim.api.nvim_create_user_command("RelayClose", function()
+  require("relay.answer").close({ ask = false })
+end, { desc = "relay: end the conversation shown" })
+
+-- The conversations, one to show picked from them.
+vim.api.nvim_create_user_command("RelayConversations", function()
+  require("relay.answer").pick()
+end, { desc = "relay: list the conversations" })
+
 -- Back into the prompt over the answers, else a new one.
 vim.api.nvim_create_user_command("RelayPrompt", function()
   require("relay").prompt()

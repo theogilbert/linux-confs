@@ -440,6 +440,8 @@ function Session:list(cb)
             id = s.sessionId,
             time = M.time(s.updatedAt),
             first = s.title or s.sessionId,
+            -- Relay's, a summary, before the agent's own.
+            title = require("relay.title").get(s.sessionId),
           })
         end
       end
@@ -848,6 +850,25 @@ function M.start(cmd, opts)
     -- agent has it and what was said is not wanted, by `session/load`
     -- otherwise, what it replays kept in `history` -- `{ question,
     -- answer }` each -- for `opts.history`, dropped if not.
+    -- A fork of it: a conversation of its own from there, where the
+    -- agent can (`session/fork`).
+    if opts.resume and opts.fork then
+      if scaps.fork == nil then
+        return self:ready(self.name .. " cannot fork a conversation")
+      end
+      return self:request(
+        "session/fork",
+        { sessionId = opts.resume, cwd = vim.fn.getcwd(), mcpServers = {} },
+        function(err2, result)
+          if err2 or not (result or {}).sessionId then
+            return self:ready("session/fork: " .. (err2 or "no session id"))
+          end
+          self.id = result.sessionId
+          self.info.session_id = result.sessionId
+          self:opened(result)
+        end
+      )
+    end
     if opts.resume then
       local method = (scaps.resume ~= nil and not opts.history) and "session/resume"
         or caps.loadSession and "session/load"

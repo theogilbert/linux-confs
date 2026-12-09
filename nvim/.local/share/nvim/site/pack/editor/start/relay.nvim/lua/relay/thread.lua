@@ -71,6 +71,8 @@ function M.load(t)
     entries = t.entries,
     sections = {},
     session_id = t.session_id,
+    fork_of = t.fork_of,
+    forked = t.forked,
     chat = t.chat,
     mode = t.mode or require("relay.permission").mode(),
     -- From before nvim restarted: picked up only when the user says so.
@@ -83,6 +85,25 @@ function M.load(t)
     end
   end
   return th
+end
+
+-- A copy of `th` to go on with apart from it: what was said in it, no
+-- agent. Its first message picks the agent's conversation up as a fork
+-- of it (`fork_of`) where the agent can, and resends it otherwise.
+function M.fork(th)
+  local copy = setmetatable({
+    ctx = th.ctx,
+    turns = vim.deepcopy(th.turns),
+    entries = vim.deepcopy(th.entries),
+    sections = {},
+    fork_of = th.session_id,
+    forked = true,
+    chat = th.chat,
+    mode = th.mode,
+  }, Thread)
+  require("relay.history").add(copy)
+  require("relay.history").save()
+  return copy
 end
 
 function Thread:alive()
@@ -129,14 +150,28 @@ end
 -- Whether its conversation can be picked up by its id: not one the
 -- agent has already failed to pick up.
 function Thread:resumable()
-  return self.session_id ~= nil
-    and self.session_id ~= self.unresumable
-    and session.can_resume(self.session_id)
+  local id = self.session_id or self.fork_of
+  if id == nil or id == self.unresumable then
+    return false
+  end
+  if self.session_id then
+    return session.can_resume(id)
+  end
+  return session.can_fork(id)
+end
+
+-- The id the next agent picks the conversation up by, and whether as a
+-- fork of it; nil where it is resent instead or has an agent.
+function Thread:pickup()
+  if self:alive() or not self:resumable() then
+    return nil
+  end
+  return self.session_id or self.fork_of, self.session_id == nil
 end
 
 -- Whether the next message picks the conversation up by its id.
 function Thread:resumes()
-  return not self:alive() and self:resumable()
+  return self:pickup() ~= nil
 end
 
 function Thread:idle()
@@ -212,6 +247,7 @@ end
 function Thread:forget(section)
   self.turns, self.entries, self.switched, self.seen = {}, {}, nil, nil
   self.session_id = self:alive() and self.agent.info.session_id or nil
+  self.fork_of = nil
   require("relay.history").save()
   for _, s in ipairs(self.sections) do
     if s ~= section and s.remove then
@@ -316,8 +352,8 @@ function Thread:model(name, section)
     pick()
     return true
   end
-  local resume = self:resumable() and self.session_id
-  local agent, err = session.open(self.mode, { resume = resume or nil })
+  local resume, fork = self:pickup()
+  local agent, err = session.open(self.mode, { resume = resume, fork = fork })
   if not agent then
     return false, err
   end
@@ -379,7 +415,7 @@ end
 -- `:RelayEdit` asked for, its edits reviewed whatever the mode.
 function Thread:ask(question, section, attach, display, opts)
   -- Spoken to again: the conversation going, whatever it was.
-  self.restored, self.declined = nil, nil
+  self.restored = nil
   if vim.trim(question) == "/clear" then
     return self:clear(section)
   end
@@ -409,7 +445,7 @@ function Thread:ask(question, section, attach, display, opts)
   end
   -- Picked up by its id where the agent can, rather than resent: the
   -- agent has what was said, tools and all.
-  local resume = self:resumes() and self.session_id or nil
+  local resume, fork = self:pickup()
   local message
   local tools = session.tools_named()
   if command then
@@ -442,7 +478,7 @@ function Thread:ask(question, section, attach, display, opts)
   -- is only asked once started.
   local unresumed
   if not self:alive() then
-    local agent, err = session.open(self.mode, { resume = resume })
+    local agent, err = session.open(self.mode, { resume = resume, fork = fork })
     if not agent then
       self.seen = nil
       return false, err
@@ -470,7 +506,9 @@ function Thread:ask(question, section, attach, display, opts)
       section.tool(call)
     end,
     on_held = function(yes)
+      self.held = yes
       section.held(yes)
+      session.changed()
       if yes then
         bell.ring("held")
       end
@@ -482,6 +520,9 @@ function Thread:ask(question, section, attach, display, opts)
       M.refresh()
     end,
     on_done = function(err, text, meta)
+      self.held = nil
+      -- No longer working, in the answers' header.
+      session.changed()
       -- Not picked up: asked again, the conversation resent instead.
       if err and unresumed then
         self.unresumable = resume
@@ -494,16 +535,22 @@ function Thread:ask(question, section, attach, display, opts)
         end
         return
       end
-      local before = self.session_id
+      local before = self.session_id or self.fork_of
       self.session_id = self.agent and self.agent.info.session_id or self.session_id
-      -- Named once: from the first question, or as it was before the
-      -- conversation was resent to a new session. An ACP agent names
-      -- its conversations itself.
+      -- Named once: from the first question and its answer, or as it
+      -- was before the conversation was resent to a new session.
       local title = require("relay.title")
       title.carry(before, self.session_id)
-      local spec = session.spec()
-      if not err and not command and #self.entries == 0 and spec and spec.kind ~= "acp" then
-        title.ask(self.session_id, shown)
+      if not err and not command and #self.entries == 0 then
+        local about = section.label and section.label ~= "" and section.label
+        title.ask(
+          self.session_id,
+          (about and ("About " .. about .. ":\n\n") or "") .. question,
+          text,
+          function()
+            session.changed()
+          end
+        )
       end
       if err then
         section.fail(err)
@@ -547,6 +594,8 @@ function Thread:ask(question, section, attach, display, opts)
       end)
     end,
   })
+  -- Working, in the answers' header.
+  session.changed()
   self.last = section
   return true
 end

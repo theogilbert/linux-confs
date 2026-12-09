@@ -1,7 +1,8 @@
 -- A few words for each conversation, what `/resume` lists it by: asked
--- of the backend's CLI once its first question is answered, since
--- Claude Code titles only the sessions it runs itself, not those of
--- `claude -p`.
+-- of the backend's CLI once its first question is answered, a summary
+-- of the question, the code sent with it and the answer, since Claude
+-- Code titles only the sessions it runs itself, not those of `claude
+-- -p`, and an ACP agent's are its first message.
 local config = require("relay.config")
 
 local M = {}
@@ -26,8 +27,10 @@ function M.set(id, title)
   require("common.store").write(path(), all)
 end
 
-local ASK = "Write a title of 3 to 6 words for a conversation that starts with the message "
-  .. "below. Reply with the title only: no quotes, no full stop.\n\nThe message:\n\n"
+local ASK = "Sum up in a title of 4 to 8 words what the conversation below is about, for "
+  .. "a list of conversations to pick from: name its subject (the file, function, feature or "
+  .. "error), not the kind of question asked. Reply with the title only: no quotes, no full "
+  .. "stop."
 
 --- A reply as a title: its first line, without quotes or markdown
 --- around it; nil for none.
@@ -37,13 +40,24 @@ function M.clean(text)
   return line ~= "" and vim.fn.strcharpart(line, 0, 80) or nil
 end
 
---- Asks for a title for conversation `id` from its first `question`,
---- unless it has one or `answer.titles` is off. `cb(title)` once kept.
-function M.ask(id, question, cb)
+--- What the backend is asked for a title: the first message as it was
+--- sent, with the code that went along, and the start of the answer.
+function M.request(question, answer)
+  local out = ASK .. "\n\nThe first message:\n\n" .. question:sub(1, 4000)
+  if answer and vim.trim(answer) ~= "" then
+    out = out .. "\n\nThe start of the answer:\n\n" .. answer:sub(1, 1500)
+  end
+  return out
+end
+
+--- Asks for a title for conversation `id` from its first `question`
+--- and its `answer`, unless it has one or `answer.titles` is off.
+--- `cb(title)` once kept.
+function M.ask(id, question, answer, cb)
   if not config.answer.titles or not id or M.get(id) then
     return
   end
-  require("relay.backend").run(ASK .. question:sub(1, 4000), function(err, text)
+  require("relay.backend").run(M.request(question, answer), function(err, text)
     local title = not err and M.clean(text or "") or nil
     if title then
       M.set(id, title)

@@ -89,6 +89,7 @@ end
 -- what to change.
 function M.open(buf, proposal, line, opts)
   opts = opts or {}
+  require("relay.permission").stop_typing()
   local state = {
     buf = buf,
     tick = vim.api.nvim_buf_get_changedtick(buf),

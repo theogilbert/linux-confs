@@ -68,9 +68,10 @@ local function command_items(line)
     return {}
   end
   local found = {}
-  -- `/btw` is relay's own where the agent has none, `/resume` always.
+  -- `/btw` is relay's own where the agent has none, `/resume`, `/new`
+  -- and `/close` always.
   local commands = vim.deepcopy(require("relay.session").commands())
-  for _, own in ipairs({ "btw", "resume" }) do
+  for _, own in ipairs({ "btw", "resume", "new", "close", "fork" }) do
     if not vim.tbl_contains(commands, own) then
       table.insert(commands, own)
     end
@@ -87,13 +88,42 @@ end
 -- a one-shot edit asked for and reviewed.
 local ongoing, post, propose
 
+-- Relay's own slash commands, as its commands are, wherever typed:
+-- `/resume [id]` (`:RelayResume`), `/new [message]` (`:RelayNew`) and
+-- `/close` (`:RelayClose`), `/fork [message]` (`:RelayFork`). What runs
+-- the one typed, or nil.
+local function own_command(typed)
+  local id = typed:match("^%s*/resume%s*(%S*)%s*$")
+  if id then
+    return function()
+      M.resume(id)
+    end
+  end
+  local first = typed:match("^%s*/new%s+(.-)%s*$") or typed:match("^%s*/new%s*$") and ""
+  if first then
+    return function()
+      M.new(first)
+    end
+  end
+  local said = typed:match("^%s*/fork%s+(.-)%s*$") or typed:match("^%s*/fork%s*$") and ""
+  if said then
+    return function()
+      M.fork(said)
+    end
+  end
+  if typed:match("^%s*/close%s*$") then
+    return function()
+      require("relay.answer").close({ ask = false })
+    end
+  end
+end
+
 local function with_input(text, label, fn, draft)
-  -- `/resume [id]` is relay's, as `:RelayResume` is, wherever typed.
   local given = fn
   fn = function(typed, shown)
-    local id = typed:match("^%s*/resume%s*(%S*)%s*$")
-    if id then
-      return M.resume(id)
+    local own = own_command(typed)
+    if own then
+      return own()
     end
     return given(typed, shown)
   end
@@ -103,14 +133,14 @@ local function with_input(text, label, fn, draft)
   -- `draft.pane`: typed in the answers whatever the style, as a chat is;
   -- and from the answers themselves, where a docked box would hide the
   -- end of them.
-  local in_pane = vim.api.nvim_buf_get_name(0) == "relay://answers"
+  local in_pane = vim.b.relay_answers == true
   if draft and (config.prompt.style == "answers" or draft.pane or in_pane) then
     local origin = vim.api.nvim_get_current_win()
     return require("relay.answer").draft({
       -- The prompt stays up once sent: what is typed next goes on in
       -- the conversation the first message went to.
       again = function(typed, shown)
-        if typed:match("^%s*/resume%s*%S*%s*$") then
+        if own_command(typed) then
           return fn(typed, shown)
         end
         local th = ongoing()
@@ -139,8 +169,6 @@ local function with_input(text, label, fn, draft)
       submit = config.keys.submit,
       newline = config.keys.newline,
       normal = config.keys.normal,
-      hide = config.keys.hide,
-      close = config.keys.close,
       items = command_items,
       paste = paste_options(),
     }, fn)
@@ -244,12 +272,15 @@ local function settle(th, go, fresh)
   -- Asked as it was sent from the prompt, the user typing there: back
   -- to it once answered, as the question took the cursor.
   local typing = vim.fn.mode() == "i"
+  require("relay.permission").stop_typing()
   require("common.confirm").ask("Resume the last conversation?", function(choice)
     if choice == 2 then
       th.restored = nil
       go()
     elseif choice == 1 then
-      th.declined = true
+      -- A conversation of its own, shown in place of the restored one,
+      -- which is kept to go back to.
+      require("relay.answer").new();
       (fresh or go)()
     end
     if typing then
@@ -285,7 +316,7 @@ function ongoing()
     return nil
   end
   local th = require("relay.answer").latest_thread()
-  return th and not th.declined and th or nil
+  return th
 end
 
 -- Rewrites lines `first`-`last` of the current buffer as `instruction`
@@ -513,13 +544,9 @@ function M.chat(first, last, message)
   local sel = selection(first, last)
   local project = vim.fn.fnamemodify(vim.fn.getcwd(), ":t")
   local function go(text, shown)
-    -- The chat shown in the answers goes on, one from before a
-    -- restart once the user says so; a slash command (`/clear`,
-    -- `/compact`) goes to whatever conversation is going.
+    -- The conversation shown goes on, whatever began it, one from
+    -- before a restart once the user says so.
     local going = ongoing()
-    if going and not (going.chat or text:match("^/%S")) then
-      going = nil
-    end
     -- Neither `/clear` nor `/btw` picks the conversation up.
     local idle = vim.trim(text) == "/clear" or text:match("^%s*/btw%s")
     if going and going.restored and not idle then
@@ -581,6 +608,34 @@ function M.after_refusal(asked)
       post(th, text, shown, {})
     end, { after = th.last, pane = true })
   end
+end
+
+-- A new conversation, apart from the others, shown in the pane in
+-- place of the one it showed: `message` its first, else typed there.
+function M.new(message)
+  local answer = require("relay.answer")
+  answer.new()
+  if not require("relay.session").spec() then
+    return
+  end
+  -- The prompt open over the pane goes over the new one.
+  if (not message or message == "") and answer.resume() then
+    return
+  end
+  M.chat(nil, nil, message)
+end
+
+-- A fork of the conversation shown, to go on with apart from it, shown
+-- in its place: `message` its next, else typed there.
+function M.fork(message)
+  local answer = require("relay.answer")
+  if not answer.fork() then
+    return
+  end
+  if (not message or message == "") and answer.resume() then
+    return
+  end
+  M.chat(nil, nil, message)
 end
 
 -- Back into the prompt over the answers, typing, what was typed kept;

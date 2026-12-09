@@ -144,9 +144,24 @@ function M.can_resume(id)
   return spec.resume ~= nil and require("relay.transcript").find(id) ~= nil
 end
 
+-- Whether a session of the configured backend can pick up conversation
+-- `id` as a fork of it: claude's with its `fork` flags, an ACP agent's
+-- by asking it (`session/fork`).
+function M.can_fork(id)
+  local spec = M.spec()
+  if not spec or not id then
+    return false
+  end
+  if spec.kind == "acp" then
+    return true
+  end
+  return spec.fork ~= nil and require("relay.transcript").find(id) ~= nil
+end
+
 -- A new session for the configured backend, in `mode`
 -- (`ask.permissions` by default), or nil and why. `opts.resume` is the
--- id of a conversation to pick up rather than start one; an ACP agent
+-- id of a conversation to pick up rather than start one, as a fork of
+-- it with `opts.fork`; an ACP agent
 -- keeps what it replays of it in `history` with `opts.history`, and
 -- with `opts.listing` opens no conversation, there to `list` them.
 function M.open(mode, opts)
@@ -171,7 +186,9 @@ function M.open(mode, opts)
   if backend.model and model_flag then
     vim.list_extend(cmd, { model_flag, backend.model })
   end
-  if opts.resume and spec.resume then
+  if opts.resume and opts.fork and spec.fork then
+    vim.list_extend(cmd, spec.fork(opts.resume))
+  elseif opts.resume and spec.resume then
     vim.list_extend(cmd, spec.resume(opts.resume))
   end
   if vim.fn.executable(cmd[1]) == 0 then
@@ -186,6 +203,7 @@ function M.open(mode, opts)
     agent = require("relay.backend").current(),
     model = backend.model,
     resume = opts.resume,
+    fork = opts.fork,
     history = opts.history,
     listing = opts.listing,
     env = env,

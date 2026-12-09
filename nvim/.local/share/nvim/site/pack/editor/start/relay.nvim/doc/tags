@@ -4,8 +4,12 @@
 :RelayBackend	relay.txt	/*:RelayBackend*
 :RelayCancel	relay.txt	/*:RelayCancel*
 :RelayChat	relay.txt	/*:RelayChat*
+:RelayClose	relay.txt	/*:RelayClose*
+:RelayConversations	relay.txt	/*:RelayConversations*
 :RelayEdit	relay.txt	/*:RelayEdit*
+:RelayFork	relay.txt	/*:RelayFork*
 :RelayMode	relay.txt	/*:RelayMode*
+:RelayNew	relay.txt	/*:RelayNew*
 :RelayPrompt	relay.txt	/*:RelayPrompt*
 :RelayReject	relay.txt	/*:RelayReject*
 :RelayResume	relay.txt	/*:RelayResume*
@@ -15,6 +19,7 @@ relay-bell	relay.txt	/*relay-bell*
 relay-changes	relay.txt	/*relay-changes*
 relay-commands	relay.txt	/*relay-commands*
 relay-contents	relay.txt	/*relay-contents*
+relay-conversations	relay.txt	/*relay-conversations*
 relay-intro	relay.txt	/*relay-intro*
 relay-keys.approvals	relay.txt	/*relay-keys.approvals*
 relay-keys.normal	relay.txt	/*relay-keys.normal*
@@ -27,6 +32,7 @@ relay-review	relay.txt	/*relay-review*
 relay-send	relay.txt	/*relay-send*
 relay-setup	relay.txt	/*relay-setup*
 relay-slash	relay.txt	/*relay-slash*
+relay-tabline	relay.txt	/*relay-tabline*
 relay-usage	relay.txt	/*relay-usage*
 relay-vllm	relay.txt	/*relay-vllm*
 relay.txt	relay.txt	/*relay.txt*

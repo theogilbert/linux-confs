@@ -254,12 +254,63 @@ end
 
 local queue, current = {}, nil
 
-local function advance()
-  if current or #queue == 0 then
-    return
+-- Whether `item` is asked here: its conversation's tab is this one, or
+-- gone, or not known.
+local function here(item)
+  return not item.tab
+    or not vim.api.nvim_tabpage_is_valid(item.tab)
+    or item.tab == vim.api.nvim_get_current_tabpage()
+end
+
+-- The tabs marked with the questions waiting in them, the bell rung
+-- for each newly put off.
+local function mark()
+  local counts = {}
+  -- Those of the tab the question up came from come after it there
+  -- (an edit reviewed in a tab of its own).
+  local busy = current and current.tab
+  for _, item in ipairs(queue) do
+    if not here(item) and item.tab ~= busy then
+      counts[item.tab] = (counts[item.tab] or 0) + 1
+      if not item.rung then
+        item.rung = true
+        require("relay.bell").ring("elsewhere")
+      end
+    end
   end
-  current = table.remove(queue, 1)
-  current.run()
+  require("relay.tabline").set(counts)
+end
+
+-- The next question asked, the first of those that belong in this tab:
+-- one from a conversation in another waits for the user to go there.
+local function advance()
+  if not current then
+    for i, item in ipairs(queue) do
+      if here(item) then
+        current = table.remove(queue, i)
+        break
+      end
+    end
+  end
+  mark()
+  if current and not current.started then
+    current.started = true
+    current.run()
+  end
+end
+
+vim.api.nvim_create_autocmd("TabEnter", {
+  group = vim.api.nvim_create_augroup("relay.permission", { clear = true }),
+  callback = function()
+    vim.schedule(advance)
+  end,
+})
+
+-- The tab of the conversation `req` comes from: where its last
+-- question was asked.
+local function tab_of(req)
+  local th = req.session and require("relay.history").holding(req.session)
+  return th and th.last and th.last.tab or nil
 end
 
 local function done(item)
@@ -300,6 +351,14 @@ local function typing_at()
       pcall(vim.api.nvim_win_set_cursor, win, pos)
       vim.cmd(at_end and "startinsert!" or "startinsert")
     end)
+  end
+end
+
+-- Out of insert mode, for a question or a review about to take the
+-- cursor: it is answered with keys, not typed in.
+function M.stop_typing()
+  if vim.fn.mode():find("^[iR]") then
+    vim.cmd("stopinsert")
   end
 end
 
@@ -421,6 +480,7 @@ local function confirm(req, granted, item, answer)
   local c = require("common.confirm")
   local typing = vim.fn.mode() == "i"
   local back = typing_at()
+  M.stop_typing()
   c.ask(question, function(choice)
     if choice == 3 then
       granted[key] = true
@@ -473,6 +533,7 @@ local function offer_ask(req, item, answer, yes)
   local c = require("common.confirm")
   local typing = vim.fn.mode() == "i"
   local back = typing_at()
+  M.stop_typing()
   c.ask(
     "The conversation is read-only. Switch to ask mode, and be asked about this?",
     function(choice)
@@ -525,7 +586,7 @@ function M.decide(req, granted, reply)
     return function() end
   end
 
-  local item = {}
+  local item = { tab = tab_of(req) }
   local answered = false
   local function answer(ok, arg)
     if answered then
@@ -574,6 +635,7 @@ function M.decide(req, granted, reply)
         table.remove(queue, i)
       end
     end
+    mark()
     if item.dismiss then
       item.dismiss()
     end

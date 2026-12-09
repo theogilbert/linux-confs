@@ -34,8 +34,8 @@ instructions and questions.
                         review (|relay-review|). Without a range, the
                         current line; without an instruction, prompts for
                         one. With a backend that has a session, the
-                        instruction goes to the latest conversation in
-                        the answers (a new one if there is none), marked
+                        instruction goes to the conversation shown in
+                        the answers (|relay-conversations|), marked
                         `✎`; the agent makes the edit with its own tool
                         and it is reviewed as any of its edits is, even
                         in read-only mode. The file is saved first, as
@@ -68,9 +68,27 @@ A warning the agent gives as text before its answer (copilot's
 The answers buffer is read-only: `i`, `a`, `o` (and capitals) start a
 reply, `<C-c>` stops the answer being written, `]p` and `[p` go to the
 next and previous prompt, `q` closes the window (the conversations
-stay, back with |:RelayAnswers|), `Q` ends the conversations and
-forgets them after asking (|vim.ui.select()|), and `g?` lists the
+stay, back with |:RelayAnswers|), `Q` ends the conversation shown and
+forgets it after asking (|vim.ui.select()|; |:RelayClose| and `/close`
+without asking), the pane going on with another, and `g?` lists the
 keys.
+
+                                                       *relay-conversations*
+Each conversation is a buffer of its own (`relay://answers`, then
+`relay://answers/2` and on), with its own agent, and the pane shows
+one of them, a tab each. Everything asked goes on in the conversation
+the pane shows: |:RelayAsk|, |:RelayEdit|, |:RelayChat| and replies
+alike. A new one (|:RelayNew|, `/new`, `gn` in the answers) is started
+apart from the others and shown in their place, a fork of the one shown
+(|:RelayFork|, `/fork`, `gb`) goes on from what was said in it, and
+several can work at once. `]a` and `[a` in the answers show the next and previous one, `gl`
+(|:RelayConversations|) lists them by name, their title or else what
+was asked first, `!` before one waiting on you and `…` before one
+working. The pane's header (its window bar) names them too, each by its
+number, the one shown highlighted, `…` after one working and `!` after
+one waiting on you; where the names do not fit, the others go by their
+numbers alone. Colours: `RelayHeader`, `RelayHeaderCurrent`,
+`RelayHeaderOther`, `RelayHeaderWorking`, `RelayHeaderWaiting`.
 
 An answer stopped (`<C-c>`, |:RelayCancel|) keeps what it had said,
 under `relay: cancelled`, the question and all of it in a grey with
@@ -141,7 +159,7 @@ and weekly windows: `RelayUsage`, `RelayUsageWarn` past 90%,
 the context and what it cost: its AI credits (`58.46 AIC`), from its
 `/usage` asked out of sight after each answer (none for an account
 billed by premium request). Where the status line is global
-(`laststatus=3`) this is the window bar. Colours: `RelayStatus`,
+(`laststatus=3`) this is at the right of the header. Colours: `RelayStatus`,
 `RelayStatusAgent`, `RelayStatusMode`, and each mode in its colour as
 Claude Code shows it: `RelayStatusModeRead` (dim), `RelayStatusModeAsk`,
 `RelayStatusModeAcceptEdits` (purple), `RelayStatusModePlan` (teal),
@@ -154,12 +172,45 @@ thread: the CLI is kept running, the answer streams in, and `r` on the
 thread asks a follow-up of the same process, which remembers the code
 and what was said. The answer lands under the thread's last one.
 |:RelayCancel| stops an answer and keeps the thread. The process is
-closed after `answer.idle`, when the answers buffer is wiped and when
-Neovim exits; a reply after that resends the thread to a new one.
+closed after `answer.idle`, when its conversation's buffer is wiped and
+when Neovim exits; a reply after that resends the thread to a new one.
 
                                                                 *:RelayAnswers*
 :RelayAnswers           Toggles the answers pane: shows it, or closes
                         the one in this tab. Key: `<leader>rp`.
+
+                                                                  *:RelayNew*
+:RelayNew [message]     Starts a new conversation, apart from the
+                        others, shown in the pane in their place: the
+                        message its first, else typed over the answers.
+                        `/new [message]` in a prompt does the same.
+                        Key: `<leader>rn`.
+
+                                                        *:RelayConversations*
+:RelayConversations     Lists the conversations, by name and what each
+                        is doing, to show one in the pane. Key:
+                        `<leader>rl`; `gl` in the answers.
+
+                                                                 *:RelayFork*
+:RelayFork [message]    Forks the conversation shown: a copy of it,
+                        shown in its place in a buffer of its own, to
+                        go on with apart from it, the first left as it
+                        was (back to it with `[a`). Its first message
+                        picks the agent's conversation up as a fork of
+                        it (claude `--resume <id> --fork-session`, an
+                        ACP agent's `session/fork`), so the agent has
+                        all it had; where the agent cannot, what was
+                        said is resent. `message` is that first
+                        message, else it is typed over the answers.
+                        `/fork [message]` in a prompt and `gb` in the
+                        answers do the same; its name begins `⑂ `.
+
+                                                                *:RelayClose*
+:RelayClose             Ends the conversation shown and forgets it,
+                        without asking, as `Q` in the answers does after
+                        asking: its agent stopped, the one before it
+                        shown, or the pane closed where there is none.
+                        `/close` in a prompt does the same.
 
                                                                 *:RelayPrompt*
 :RelayPrompt            Goes back into the prompt over the answers, in
@@ -181,15 +232,17 @@ The conversations of a project are kept between sessions, in
 `stdpath("state")/relay` (one file per working directory and backend,
 the latest 20), so one backend's answers never come back under another.
 The first time the answers are opened after a restart they are
-back as they were, thinking, tool calls and stopped answers included.
+back as they were, each conversation in a buffer of its own and the
+latest shown, thinking, tool calls and stopped answers included.
 A reply to one picks it up by its id where the agent
 still has it (claude keeps its conversations, relay's too, under
 `~/.claude/projects`), and resends it to a new agent otherwise.
 Nothing is sent until then: the first reply, |:RelayAsk|,
 |:RelayEdit|, |:RelaySend| or slash command that would continue one
 asks whether to resume it, which may cost, or start a new
-conversation. Wiping the answers
-buffer forgets them; `answer.persist = false` keeps nothing.
+conversation, shown in place of the restored one, which is kept to go
+back to. Wiping a conversation's buffer forgets it;
+`answer.persist = false` keeps nothing.
 
                                                                 *:RelayResume*
 :RelayResume [id]       Picks up a conversation by its id, wherever it
@@ -256,10 +309,9 @@ session, and it is taken out of the answers, leaving a
                         and the first message is typed there, whatever
                         `prompt.style`. It is not closed when idle, and
                         is replied to like any thread (|relay-reply|).
-                        While the latest conversation in the answers is
-                        a chat, it goes on in that one; one from before
-                        nvim restarted after asking whether to resume
-                        it. `/clear` starts afresh. A slash command
+                        It goes on in the conversation shown, whatever
+                        began it; one from before nvim restarted after
+                        asking whether to resume it. `/clear` starts afresh. A slash command
                         goes to the conversation already going, where
                         there is one.
                         Needs a backend with a `session`. Key:
@@ -267,7 +319,7 @@ session, and it is taken out of the answers, leaving a
 
                                                                   *:RelaySend*
 :[range]RelaySend       While the answers split is shown in this tab,
-                        adds the lines to its latest conversation: a
+                        adds the lines to the conversation shown: a
                         reply is drafted and the code goes along with
                         it. Otherwise types `@path#L10-20 ` into a
                         running agent's prompt (|relay-send|), or
@@ -392,7 +444,9 @@ backends.{name}         A backend:
                                          `resume(id)`
                                          the flags that pick up a
                                          conversation by its id
-                                         (|:RelayResume|);
+                                         (|:RelayResume|); `fork(id)`
+                                         those that pick it up as a
+                                         fork of it (|:RelayFork|);
                                          `model_flag` in place of the
                                          backend's, false for none.
                                          `false` asks
@@ -553,13 +607,14 @@ prompt.style            How an instruction, a question or a reply is
                         typed kept, as going to another window does:
                         `i` (or any key that starts typing) there goes
                         back to it, `q` closes the pane. `<C-S-n>`
-                        (|relay-keys.normal|) does the same as `<Esc>`.
-                        In normal mode in the prompt, `q` and `Q` close
-                        the pane (what was typed kept) or end the
-                        conversations, as in the answers. `<C-c>` in it
+                        (|relay-keys.normal|) does the same as `<Esc>`,
+                        and so does leaving insert mode any other way:
+                        the prompt is only ever typed in, and the
+                        window commands (`<C-w>j`) pass it by. `<C-c>` in it
                         stops the answer being written, what was typed
                         kept; with none, `<C-c>` or `:q` drops it, and
-                        a question asked meanwhile takes over its text. `<Up>` on its
+                        a question asked meanwhile in the same tab takes
+                        over its text; each tab has its own prompt. `<Up>` on its
                         first line takes back the last message queued
                         for the conversation, to change or drop (not a
                         queued edit, nor one with code sent along);
@@ -599,8 +654,11 @@ answer.persist          Keep the conversations between sessions
                         (|relay-resume|). Default true.
 answer.titles           Ask the backend's CLI for a title of a few
                         words once a conversation's first question is
-                        answered, which |:RelayResume| lists it by. An
-                        ACP agent names its own. Default true.
+                        answered, which |:RelayResume| lists it by: a
+                        summary of what it is about, from the first
+                        message, the code sent with it and the start
+                        of the answer. Listed before an ACP agent's
+                        own, which is its first message. Default true.
 answer.icons            Put before a prompt in the answers, by the action
                         that sent it. Default `{ ask = "?", edit = "✎" }`.
 answer.changes          List the files a turn changed under its answer,
@@ -615,6 +673,19 @@ answer.bell                                               *relay-bell*
                         flags the window `!`, and tells nvim of focus
                         only with `set -g focus-events on`. Default
                         true.
+answer.tabline                                         *relay-tabline*
+                        A question about a tool, or an edit to review,
+                        from a conversation asked in another tab waits
+                        there rather than taking the cursor, the tab
+                        marked `!` (and the bell rung), and comes up
+                        when that tab is entered. With nvim's own tab
+                        line, relay draws one like it with the mark
+                        while a question waits (`RelayTabPending`);
+                        false leaves the tab line alone. A tab line of
+                        your own can read `t:relay_pending`, how many
+                        wait in the tab, or call
+                        `require("relay.tabline").mark(tab)`. Default
+                        true.
 review.uatis            Draw an edit with uatis (|relay-review|) when it
                         is installed. Default true.
 
@@ -627,6 +698,16 @@ keys.answers            Global key, normal mode: toggles the answers
                         Default `<leader>rp`.
 keys.prompt             Global key, normal mode: |:RelayPrompt|.
                         Default `<leader>ri`.
+keys.new, keys.conversations
+                        Global keys, normal mode: |:RelayNew| and
+                        |:RelayConversations|. Defaults `<leader>rn` and
+                        `<leader>rl`.
+keys.next_conversation, keys.prev_conversation, keys.list_conversations,
+keys.new_conversation, keys.fork_conversation
+                        In the answers buffer: show the next and
+                        previous conversation, list them, start a new
+                        one, fork the one shown (|relay-conversations|).
+                        Defaults `]a`, `[a`, `gl`, `gn` and `gb`.
 keys.accept, keys.reject
                         In the review. Defaults `<CR>` and `q`.
 keys.copy               In the answers buffer: copy the code block under
@@ -645,8 +726,8 @@ keys.mode               In the answers buffer, and in the prompt over it
                         conversation's next mode (|:RelayMode|).
                         Default `<S-Tab>`.
 keys.hide, keys.close   In the answers buffer: close the window, the
-                        conversations kept; end them all and forget
-                        them, after asking through `vim.ui.select`.
+                        conversations kept; end the one shown and forget
+                        it, after asking through `vim.ui.select`.
                         Defaults `q` and `Q`.
 keys.revert                                        *relay-keys.revert*
                         In the answers buffer, on the files a turn
@@ -661,7 +742,10 @@ keys.approvals                                  *relay-keys.approvals*
                         ask again" answers, which relay's modes do not
                         hold), in a float, by folder and kind, each MCP
                         server's tools folded under it: `<Tab>` shows or
-                        hides them, `o` opens copilot's file, `R` clears
+                        hides them, `d` forgets the one under the
+                        cursor (a command, a tool, or a whole line on
+                        its kind or server) in copilot's file, `o`
+                        opens copilot's file, `R` clears
                         them with its `/reset-allowed-tools`, after
                         asking. Colours: `RelayApprovalsNote`,
                         `RelayApprovalsKey`, `RelayApprovalsLocation`,

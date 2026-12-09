@@ -18,11 +18,17 @@ local actions = {
 local plain = {
   answers = "RelayAnswers",
   prompt = "RelayPrompt",
+  new = "RelayNew",
+  conversations = "RelayConversations",
 }
 
 -- What `:map` and which-key say of a key, where its name says too
 -- little.
-local DESC = { answers = "toggle the answers pane" }
+local DESC = {
+  answers = "toggle the answers pane",
+  new = "new conversation",
+  conversations = "list the conversations",
+}
 
 local function each(keys, fn)
   for _, list in ipairs({ actions, plain }) do

@@ -95,7 +95,7 @@ function M.list(cwd)
   if not stat then
     return {}
   end
-  local mtime = stat.mtime.sec .. "." .. stat.mtime.nsec
+  local mtime = stat.mtime.sec .. "." .. stat.mtime.nsec .. ":" .. stat.size
   if cache.mtime == mtime and cache.cwd == cwd then
     return cache.list
   end
@@ -181,7 +181,8 @@ hl.define({
   -- allows, and an MCP server.
   RelayApprovalsLocation = { link = "Directory" },
   RelayApprovalsKind = { link = "Label" },
-  RelayApprovalsItem = { link = "Normal" },
+  -- The float's own colours: `Normal` would bring its background.
+  RelayApprovalsItem = { link = "NormalFloat" },
   RelayApprovalsServer = { link = "Function" },
   -- An approval for all of its kind, the broadest there is.
   RelayApprovalsAll = { link = "DiagnosticWarn" },
@@ -248,10 +249,17 @@ local function render(list)
       table.insert(lines, {})
       table.insert(lines, { { vim.fn.fnamemodify(at, ":~"), "RelayApprovalsLocation" } })
     end
+    -- What `d` forgets on each line: the whole row, or one thing it
+    -- allows under the cursor.
+    local whole = { location = row.location, kind = row.kind, server = row.server }
+    local function one(item)
+      return { location = row.location, kind = row.kind, server = row.server, item = item }
+    end
     if row.server then
       local n = #row.items
       local count = row.all and "all tools" or ("%d tool%s"):format(n, n == 1 and "" or "s")
       table.insert(lines, {
+        row = whole,
         { "  MCP ", "RelayApprovalsKind" },
         { row.server, "RelayApprovalsServer" },
         { "  " .. count, row.all and "RelayApprovalsAll" or note },
@@ -259,12 +267,12 @@ local function render(list)
       if n > 0 then
         local first = #lines
         for _, tool in ipairs(row.items) do
-          table.insert(lines, { { "    " .. tool, "RelayApprovalsItem" } })
+          table.insert(lines, { row = one(tool), { "    " .. tool, "RelayApprovalsItem" } })
         end
         table.insert(folds, { first, #lines })
       end
     else
-      local line = { { "  " .. row.kind, "RelayApprovalsKind" } }
+      local line = { row = whole, { "  " .. row.kind, "RelayApprovalsKind" } }
       table.insert(line, { (" "):rep(width - vim.fn.strdisplaywidth(row.kind) + 2), nil })
       if row.all then
         table.insert(line, { "all", "RelayApprovalsAll" })
@@ -273,13 +281,17 @@ local function render(list)
           if i > 1 then
             table.insert(line, { ", ", note })
           end
-          table.insert(line, { item, "RelayApprovalsItem" })
+          table.insert(line, { item, "RelayApprovalsItem", one(item) })
         end
       end
       table.insert(lines, line)
     end
   end
-  local keys = { { "o", "open that file" }, { "R", "clear them (/reset-allowed-tools)" } }
+  local keys = {
+    { "d", "forget the one under the cursor" },
+    { "o", "open that file" },
+    { "R", "clear them all (/reset-allowed-tools)" },
+  }
   if #folds > 0 then
     table.insert(keys, { "<Tab>", "tools" })
   end
@@ -321,6 +333,66 @@ local function fit(win)
   })
 end
 
+--- Forgets an approval in copilot's file: `target` is `{ location,
+--- kind, server, item }` as the float shows it, `item` one thing it
+--- allows (all of the row's without). Its other contents are written
+--- back as they were read. Returns an error, or nil.
+function M.forget(target)
+  local ok, data = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(M.path()), "\n"))
+  end)
+  if not ok or type(data) ~= "table" or type(data.locations) ~= "table" then
+    return "could not read " .. M.path()
+  end
+  local removed = false
+  for location, entry in pairs(data.locations) do
+    local loc = tostring(location):gsub("/+$", "")
+    local list = type(entry) == "table" and entry.tool_approvals
+    if loc == target.location and type(list) == "table" then
+      local kept = {}
+      for _, a in ipairs(list) do
+        local d = describe(a)
+        local keep = true
+        if d and d.kind == target.kind and d.server == target.server then
+          if not target.item then
+            keep = false
+          elseif vim.tbl_contains(d.items, target.item) then
+            -- The item out of every list it is in; an approval left
+            -- with nothing would allow all of its kind, so it goes.
+            for key, v in pairs(a) do
+              if key ~= "kind" and key ~= "serverName" then
+                if v == target.item then
+                  keep = false
+                elseif type(v) == "table" then
+                  a[key] = vim.tbl_filter(function(x)
+                    return x ~= target.item
+                  end, v)
+                  if #a[key] == 0 and #v > 0 then
+                    keep = false
+                  end
+                end
+              end
+            end
+          end
+          removed = removed or not keep or target.item ~= nil
+        end
+        if keep then
+          table.insert(kept, a)
+        end
+      end
+      entry.tool_approvals = kept
+    end
+  end
+  if not removed then
+    return "no such approval"
+  end
+  -- Read again next time, even where the clock has not moved on.
+  cache = {}
+  if vim.fn.writefile({ vim.json.encode(data) }, M.path()) ~= 0 then
+    return "could not write " .. M.path()
+  end
+end
+
 --- A float listing them by folder and kind, each MCP server's tools
 --- folded under it, with keys to open copilot's file and to clear
 --- them.
@@ -346,9 +418,15 @@ function M.show()
   end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  -- By line, what `d` forgets: the row, and the spans of what it allows.
+  local targets = {}
   for i, segs in ipairs(segments) do
     local col = 0
+    targets[i] = { row = segs.row, spans = {} }
     for _, seg in ipairs(segs) do
+      if seg[3] then
+        table.insert(targets[i].spans, { col, col + #seg[1], seg[3] })
+      end
       if seg[2] and #seg[1] > 0 then
         vim.api.nvim_buf_set_extmark(buf, ns, i - 1, col, {
           end_col = col + #seg[1],
@@ -400,6 +478,33 @@ function M.show()
   map("o", function()
     close()
     vim.cmd.tabedit(vim.fn.fnameescape(M.path()))
+  end)
+  -- The approval under the cursor forgotten, the float drawn again; an
+  -- agent running keeps what it was told until it starts again.
+  map("d", function()
+    local pos = vim.api.nvim_win_get_cursor(win)
+    local at = targets[pos[1]]
+    if not (at and at.row) then
+      return
+    end
+    local target = at.row
+    for _, span in ipairs(at.spans) do
+      if pos[2] >= span[1] and pos[2] < span[2] then
+        target = span[3]
+      end
+    end
+    local err = M.forget(target)
+    local notify = require("common.notify").new("relay")
+    if err then
+      return notify.error("could not forget that approval: " .. err)
+    end
+    close()
+    require("relay.session").changed()
+    if #M.list() == 0 then
+      return notify.info("copilot has no approvals left for this project")
+    end
+    local again = M.show()
+    pcall(vim.api.nvim_win_set_cursor, again, { pos[1], 0 })
   end)
   map("R", function()
     close()

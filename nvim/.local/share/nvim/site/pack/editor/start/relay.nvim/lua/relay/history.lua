@@ -99,6 +99,8 @@ function M.save()
         chat = th.chat,
         mode = th.mode,
         session_id = th.session_id,
+        fork_of = not th.session_id and th.fork_of or nil,
+        forked = th.forked,
         entries = th.entries,
       })
     end
@@ -131,6 +133,22 @@ function M.restore()
     table.insert(threads, 1, back[i])
   end
   return out
+end
+
+--- Forgets thread `th`, here and on disk: its conversation was ended.
+function M.forget(th)
+  for i = #threads, 1, -1 do
+    if threads[i] == th then
+      table.remove(threads, i)
+    end
+  end
+  local left = vim.tbl_filter(function(t)
+    return #t.entries > 0
+  end, threads)
+  if #left == 0 then
+    return M.clear()
+  end
+  M.save()
 end
 
 --- Lets go of this session's threads, what is on disk kept: the

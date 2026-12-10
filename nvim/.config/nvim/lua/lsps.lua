@@ -262,7 +262,11 @@ local function yaml_schema_content(_, params)
     return content
 end
 
+-- yamlls and ts_ls: nvim-lspconfig prefers <root>/node_modules/.bin/<server>
+-- when it exists, so merely opening a file of a cloned repo would run a
+-- binary that repo ships. Always use the globally installed server.
 vim.lsp.config("yamlls", {
+    cmd = { "yaml-language-server", "--stdio" },
     filetypes = { "yaml", "yml" },
     flags = { debounce_text_changes = 150 },
     settings = {
@@ -290,6 +294,7 @@ vim.lsp.config("yamlls", {
 })
 vim.lsp.enable("yamlls")
 
+vim.lsp.config("ts_ls", { cmd = { "typescript-language-server", "--stdio" } })
 vim.lsp.enable("ts_ls")
 
 M.sort_imports = function()

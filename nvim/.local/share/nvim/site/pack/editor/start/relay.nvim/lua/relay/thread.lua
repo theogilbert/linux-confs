@@ -429,6 +429,24 @@ function Thread:ask(question, section, attach, display, opts)
   if aside then
     return self:aside(aside, section)
   end
+  -- Typed while the agent waits on the user to allow a tool or an
+  -- edit: the answer to it, a refusal with the message as why, which
+  -- the agent reads in the turn and goes on from (an ACP agent told
+  -- with the prompt that follows the refusal).
+  local plain = not question:match("^/%S")
+    and not (attach and attach ~= "")
+    and not (opts and opts.edits)
+  if
+    plain
+    and self.held
+    and self:busy()
+    and require("relay.permission").refuse(self.agent, question)
+  then
+    table.insert(self.sections, section)
+    section.done("sent to the agent with the refusal", { quiet = true })
+    self.last = section
+    return true
+  end
   -- Typed while it is still answering: sent once the answer is done.
   if self:busy() then
     self.queued = self.queued or {}

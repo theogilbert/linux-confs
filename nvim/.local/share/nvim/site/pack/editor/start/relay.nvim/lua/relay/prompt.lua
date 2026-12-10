@@ -1,6 +1,13 @@
 -- The text sent to the model, and the reply read back out of it.
 local M = {}
 
+-- How an answer is written. The language named on every fence, so the
+-- answers can colour the code: an answer's code is rarely in the
+-- language of the file asked about. `relay.transcript` finds a
+-- question's end by the first sentence.
+local MARKDOWN = "Answer in markdown, briefly. "
+  .. "Name the language after the opening backticks of every code fence (```lua)."
+
 -- The code that is sent, numbered, the selected lines marked with `>`
 -- so the model can tell what it is asked about from what is only there
 -- to read.
@@ -136,7 +143,7 @@ function M.ask(ctx, question, tools, mode)
     "",
     reach(ctx, tools, mode),
     "",
-    "Answer in markdown, briefly. Refer to code by line number where it helps.",
+    MARKDOWN .. " Refer to code by line number where it helps.",
   })
   return table.concat(parts, "\n")
 end
@@ -255,7 +262,7 @@ function M.chat(message, tools, mode)
     "",
     reach(nil, tools, mode),
     "",
-    "Answer in markdown, briefly.",
+    MARKDOWN,
   }, "\n")
 end
 
@@ -289,7 +296,7 @@ end
 -- what was said, and the question, answered from that alone.
 function M.btw(ctx, turns, question)
   if #turns == 0 then
-    return question .. "\n\nAnswer in markdown, briefly."
+    return question .. "\n\n" .. MARKDOWN
   end
   local first = ctx and M.about(ctx) .. "\n\n" .. turns[1].question or turns[1].question
   local parts = {
@@ -306,7 +313,8 @@ function M.btw(ctx, turns, question)
   vim.list_extend(parts, {
     "",
     "The user now asks a side question about it, apart from the conversation: "
-      .. "answer it from what is above, in markdown, briefly.",
+      .. "answer it from what is above, in markdown, briefly, naming the language "
+      .. "after the opening backticks of every code fence (```lua).",
     "",
     question,
   })

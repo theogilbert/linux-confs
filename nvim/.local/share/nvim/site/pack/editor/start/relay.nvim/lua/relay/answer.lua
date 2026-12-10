@@ -154,6 +154,18 @@ hl.watch("relay.cancelled", function()
   })
 end)
 
+-- A code block, its fences with it: a ground a little off the
+-- background, so the code stands apart from the prose round it.
+-- `ColorColumn` where there is no background to work from.
+hl.watch("relay.code", function()
+  local bg, fg = hl.get("Normal", "bg"), hl.get("Normal", "fg")
+  if bg and fg then
+    vim.api.nvim_set_hl(0, "RelayCodeBlock", { default = true, bg = hl.mix(bg, fg, 0.07) })
+  else
+    vim.api.nvim_set_hl(0, "RelayCodeBlock", { default = true, link = "ColorColumn" })
+  end
+end)
+
 -- Where each reference under a question points, by its mark's id.
 local refs = {}
 -- Each question's section, by the id of the mark over the question.
@@ -689,6 +701,12 @@ local function pane_options()
     -- rather than under the `> ` or the bullet ('formatlistpat').
     breakindent = true,
     breakindentopt = "list:-1",
+    -- Set again on each conversation shown in the pane: a buffer new
+    -- to a window takes the global values, line numbers and all.
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    foldcolumn = "0",
     statuscolumn = "",
     statusline = STATUS,
     winbar = HEADER,
@@ -712,6 +730,15 @@ local function remember(buf)
   last_used = buf
 end
 
+-- The cursor on the last line of `buf` in `win`, scrolled so that what
+-- is drawn under it (the last answer's footer) is seen too.
+local function to_end(win, buf)
+  vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+  vim.api.nvim_win_call(win, function()
+    vim.cmd("normal! zb")
+  end)
+end
+
 -- Shows conversation `buf` in this tab's pane, in place of the one it
 -- shows, or in a new pane: at its end where it was left there.
 local function show(buf)
@@ -727,7 +754,7 @@ local function show(buf)
       end)
       build_folds(win, 0, vim.api.nvim_buf_line_count(buf))
       if vim.b[buf].relay_at_end ~= false then
-        vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+        to_end(win, buf)
       end
       redraw()
     end
@@ -741,7 +768,6 @@ local function show(buf)
     vim.cmd("tab split")
     win = vim.api.nvim_get_current_win()
     vim.api.nvim_win_set_buf(win, buf)
-    wo.number, wo.relativenumber, wo.signcolumn, wo.foldcolumn = false, false, "no", "0"
     for name, value in pairs(wo) do
       vim.wo[win][name] = value
     end
@@ -759,7 +785,7 @@ local function show(buf)
   end
   build_folds(win, 0, vim.api.nvim_buf_line_count(buf))
   if vim.b[buf].relay_at_end then
-    vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(buf), 0 })
+    to_end(win, buf)
   end
   return win
 end
@@ -2226,7 +2252,11 @@ function M.start(question, about)
   local held = false
   local function waiting()
     if held then
-      return "waiting for you · <C-c> to stop"
+      -- Put off while the user types (`relay.permission`): asked once
+      -- they leave insert mode or the command line.
+      local later = require("relay.permission").deferred() and " · asked once you stop typing"
+        or ""
+      return "waiting for you" .. later .. " · <C-c> to stop"
     end
     local secs = math.floor((vim.uv.now() - began) / 1000)
     return ("%s · %ds · <C-c> to stop"):format(activity or about.waiting or "waiting", secs)
@@ -2436,6 +2466,9 @@ function M.start(question, about)
           for _, b in ipairs(fenced(vim.list_slice(lines, base + 1))) do
             b.from, b.to, b.what = base + b.from, base + b.to, "the code block"
             table.insert(row_code, b)
+            for r = b.from, b.to do
+              table.insert(hls, { row = r, line = "RelayCodeBlock" })
+            end
             if hint then
               table.insert(hls, { row = b.from, virt = { { hint, "RelayCopyHint" } } })
             end
@@ -2634,10 +2667,18 @@ function M.start(question, about)
     return lines, hls, folds
   end
 
-  -- While it streams, the window follows the end of it -- until the
-  -- cursor is moved in it, which says it is being read.
+  -- While it streams, the window follows the end of it -- unless the
+  -- cursor is moved off it, which says it is being read, and again
+  -- once the cursor is back on its last line (`G`).
   local follow, placed = true, nil
   local folds = {}
+  -- The window it is shown in: this tab's pane, else one in another
+  -- tab, followed there too, so that it is at its end when the user
+  -- goes back. -1 where it is not shown.
+  local function window()
+    local w = vim.fn.bufwinid(buf)
+    return w ~= -1 and w or (vim.fn.win_findbuf(buf)[1] or -1)
+  end
 
   -- A side question's background, from the question to the end of
   -- its answer as it stands.
@@ -2673,9 +2714,10 @@ function M.start(question, about)
     if still then
       table.insert(lines, waiting())
     end
-    local win = vim.fn.bufwinid(buf)
-    if follow and placed and win ~= -1 and vim.api.nvim_win_get_cursor(win)[1] ~= placed then
-      follow = false
+    local win = window()
+    if placed and win ~= -1 then
+      local cursor = vim.api.nvim_win_get_cursor(win)[1]
+      follow = cursor == placed or cursor >= row + count
     end
     -- Which folds are open, to open them again once rewritten.
     if win ~= -1 then
@@ -3027,7 +3069,7 @@ function M.start(question, about)
     if row and foot then
       -- Followed to its end: scrolled so the footer under the last line
       -- is seen too, which keeping the cursor's line in view does not.
-      local pane = vim.fn.bufwinid(buf)
+      local pane = window()
       if
         follow
         and pane ~= -1

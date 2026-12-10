@@ -281,8 +281,17 @@ local function mark()
   require("relay.tabline").set(counts)
 end
 
+-- Whether the user is typing, in insert mode or on the command line: a
+-- question waits until they stop, rather than take the cursor from
+-- under their keys.
+local function typing()
+  return vim.fn.mode():find("^[iRc]") ~= nil
+end
+
 -- The next question asked, the first of those that belong in this tab:
--- one from a conversation in another waits for the user to go there.
+-- one from a conversation in another waits for the user to go there,
+-- and any waits while the user types, until they stop.
+local deferred = false
 local function advance()
   if not current then
     for i, item in ipairs(queue) do
@@ -294,9 +303,39 @@ local function advance()
   end
   mark()
   if current and not current.started then
+    if typing() then
+      if not deferred then
+        deferred = true
+        -- Said where the answers, which say it too, are not in sight:
+        -- a message, not taking the cursor.
+        if not require("relay.answer").shown_here() then
+          require("common.notify")
+            .new("relay")
+            .info(("%s waits for you: asked once you stop typing"):format(current.agent or "the agent"))
+        end
+        -- Insert mode to the command line (`<C-o>:`) is typing still.
+        vim.api.nvim_create_autocmd("ModeChanged", {
+          group = vim.api.nvim_create_augroup("relay.permission.typing", { clear = true }),
+          callback = function()
+            if typing() then
+              return
+            end
+            deferred = false
+            vim.schedule(advance)
+            return true
+          end,
+        })
+      end
+      return
+    end
     current.started = true
     current.run()
   end
+end
+
+--- Whether a question waits for the user to stop typing.
+function M.deferred()
+  return deferred and current ~= nil and not current.started
 end
 
 vim.api.nvim_create_autocmd("TabEnter", {
@@ -328,31 +367,10 @@ local function said_no(asked)
   end)
 end
 
--- Where the user was typing, if they were, when a question took the
--- cursor: the returned function puts them back there, typing, once it
--- is answered.
 -- How long a question that comes up while the user types ignores its
--- keys, in milliseconds.
+-- keys, in milliseconds: for those asked as the user sends a message
+-- (`relay.settle`). A tool's question waits for them to stop instead.
 M.GUARD = 500
-local GUARD = M.GUARD
-
-local function typing_at()
-  if vim.fn.mode() ~= "i" then
-    return function() end
-  end
-  local win = vim.api.nvim_get_current_win()
-  local pos = vim.api.nvim_win_get_cursor(win)
-  local at_end = pos[2] >= #vim.api.nvim_get_current_line()
-  return function()
-    vim.schedule(function()
-      if vim.api.nvim_get_current_win() ~= win or vim.fn.mode() == "i" then
-        return
-      end
-      pcall(vim.api.nvim_win_set_cursor, win, pos)
-      vim.cmd(at_end and "startinsert!" or "startinsert")
-    end)
-  end
-end
 
 -- Out of insert mode, for a question or a review about to take the
 -- cursor: it is answered with keys, not typed in.
@@ -478,9 +496,6 @@ local function confirm(req, granted, item, answer)
     or "May it run this?"
   local key, what = grant(req)
   local c = require("common.confirm")
-  local typing = vim.fn.mode() == "i"
-  local back = typing_at()
-  M.stop_typing()
   c.ask(question, function(choice)
     if choice == 3 then
       granted[key] = true
@@ -493,15 +508,11 @@ local function confirm(req, granted, item, answer)
         return said_no()
       end
     end
-    back()
   end, {
     title = (" %s wants to run "):format(req.agent or "the agent"),
     detail = { detail },
     wrap = true,
     choices = { "&Deny", "Allow &once", ("&Always allow %s here"):format(what) },
-    -- Up while the user types: the next letters are words, not "a"
-    -- for always.
-    guard = typing and GUARD or nil,
   })
   item.dismiss = function()
     if c.win then
@@ -531,9 +542,6 @@ end
 local function offer_ask(req, item, answer, yes)
   local t = require("relay.tools").describe(req, { whole = true })
   local c = require("common.confirm")
-  local typing = vim.fn.mode() == "i"
-  local back = typing_at()
-  M.stop_typing()
   c.ask(
     "The conversation is read-only. Switch to ask mode, and be asked about this?",
     function(choice)
@@ -542,14 +550,12 @@ local function offer_ask(req, item, answer, yes)
         return yes()
       end
       answer(false, REFUSED_READ_ONLY)
-      back()
     end,
     {
       title = (" %s wants to run "):format(req.agent or "the agent"),
       detail = { { { t.call, "RelayToolCall" } } },
       wrap = true,
       choices = { "&Keep read-only", "&Switch to ask mode" },
-      guard = typing and GUARD or nil,
     }
   )
   item.dismiss = function()
@@ -586,7 +592,7 @@ function M.decide(req, granted, reply)
     return function() end
   end
 
-  local item = { tab = tab_of(req) }
+  local item = { tab = tab_of(req), session = req.session, agent = req.agent }
   local answered = false
   local function answer(ok, arg)
     if answered then
@@ -624,9 +630,9 @@ function M.decide(req, granted, reply)
     end
     go()
   end
-  table.insert(queue, item)
-  advance()
-  return function()
+  -- Taken back, refused for `why`: answered first, so that what the
+  -- dismissed question says as it closes is not taken for the answer.
+  item.withdraw = function(why)
     if answered then
       return
     end
@@ -635,12 +641,34 @@ function M.decide(req, granted, reply)
         table.remove(queue, i)
       end
     end
+    answer(false, why)
     mark()
     if item.dismiss then
       item.dismiss()
     end
-    answer(false, "The turn was stopped.")
   end
+  table.insert(queue, item)
+  advance()
+  return function()
+    item.withdraw("The turn was stopped.")
+  end
+end
+
+--- Refuses what `session` is waiting on the user for, telling it
+--- `message` the user typed meanwhile as why: the agent reads it in
+--- the turn, as Claude Code's "tell it what to do instead". Whether
+--- anything was waiting.
+function M.refuse(session, message)
+  local items = {}
+  for _, item in ipairs(vim.list_extend(current and { current } or {}, queue)) do
+    if item.session == session then
+      table.insert(items, item)
+    end
+  end
+  for _, item in ipairs(items) do
+    item.withdraw("The user refused this, and says: " .. message)
+  end
+  return #items > 0
 end
 
 return M

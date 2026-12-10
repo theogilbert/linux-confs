@@ -65,6 +65,10 @@ A warning the agent gives as text before its answer (copilot's
 "Warning: ...") is on a line of its own above it, `⚠ ` in
 `RelayWarning`, and not part of the answer.
 
+A code block, its fences with it, is on a background a little off the
+pane's (`RelayCodeBlock`, worked out from `Normal`). The agent is asked
+to name the language on every fence, so that its code is in colour.
+
 The answers buffer is read-only: `i`, `a`, `o` (and capitals) start a
 reply, `<C-c>` stops the answer being written, `]p` and `[p` go to the
 next and previous prompt, `q` closes the window (the conversations
@@ -141,7 +145,7 @@ the history. Colours: `RelayChanges`, `RelayChangeAdded`,
 `RelayChangeModified`, `RelayChangeDeleted`, `RelayChangeReverted`.
 
 While an answer streams, the window follows it down until the cursor is
-moved in it. Under a finished answer, a dim line says what it took:
+moved off its last line, and again once it is back on it (`G`). Under a finished answer, a dim line says what it took:
 `✻ 12s · 2 tools · 340 tokens` (`RelayFooter`).
 
                                                                *relay-usage*
@@ -294,6 +298,12 @@ A message sent to a conversation while it is still answering (a reply,
 answer as `queued`, and goes once the answer is done or stopped, in
 the order sent. Each one sends the
 conversation again, so it costs.
+
+A reply typed while the agent waits for you to allow a tool or an edit
+answers that question instead: the tool is refused, with the reply as
+why, and the agent reads it in the same turn and goes on from it. It
+shows as `sent to the agent with the refusal`. A slash command, a
+message with code sent along, or an edit is queued as usual.
 
 `/clear` goes to claude, which clears on it; an ACP agent (copilot) is
 asked for a new conversation (`session/new`), its model and mode kept,
@@ -537,10 +547,12 @@ ask.permissions         The mode a conversation starts in: what else the
                         typing in the prompt over the answers, to say
                         what to do instead (`q` on an edit only refuses
                         it; a tool refused in a tab where the answers
-                        are not shown leaves that tab as it is);
-                        allowing one, typing where you were. A question
-                        up while you type ignores its keys for half a
-                        second: the next letters typed are not answers.
+                        are not shown leaves that tab as it is). A
+                        question or an edit up while you are in insert
+                        mode or on the command line waits until you
+                        leave it: the answer's waiting line says `asked
+                        once you stop typing`, and a message does where
+                        the answers are not in sight.
                         Before an edit to a file with
                         unsaved changes, |vim.ui.select| asks whether to
                         refuse it, save them and have the agent read

@@ -291,7 +291,6 @@ vim.lsp.config("yamlls", {
 vim.lsp.enable("yamlls")
 
 vim.lsp.enable("ts_ls")
-local cmd_utils = require("utilities.commands")
 
 M.sort_imports = function()
     vim.lsp.buf.code_action({
@@ -342,12 +341,14 @@ end
 
 M.run_code_actions = function()
     vim.lsp.buf.code_action({filter = function(x)
+        -- List form: no shell, so a crafted file name cannot inject commands
         if x.kind == "source.organizeImports.ruff" then
             local filepath = vim.fn.expand('%:p')
-            return not cmd_utils.run_and_check("ruff check --select I00 " .. filepath)
+            return vim.system({ "ruff", "check", "--select", "I00", "--", filepath }):wait().code ~= 0
         elseif x.kind == "source.fixAll.ruff" then
             local filepath = vim.fn.expand('%:p')
-            local ruff_diff = vim.fn.system("ruff check --diff " .. filepath)
+            local res = vim.system({ "ruff", "check", "--diff", "--", filepath }, { text = true }):wait()
+            local ruff_diff = (res.stdout or "") .. (res.stderr or "")
             return ruff_diff:match("^No errors would be fixed") == nil and ruff_diff ~= ""
         elseif x.kind == "quickfix" and x.title:match("Ignore .+ for this line") ~= nil then
             return false

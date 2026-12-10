@@ -204,8 +204,10 @@ return {
   timeout = 120000,
 
   context = {
-    -- A file up to this many lines is sent whole; a longer one as the
-    -- `around` lines either side of the selection (or the cursor).
+    -- A file up to this many lines is sent whole to a backend without
+    -- a session; a longer one, and any file to an agent with a session
+    -- (it reads the rest itself), as the code around the selection or
+    -- the cursor: below.
     max_file_lines = 500,
     around = 60,
     -- In a longer file, the function, method or class around the
@@ -354,6 +356,10 @@ return {
     -- In the prompt, in insert mode: out of typing; over the answers,
     -- back to them as `<Esc>` goes, what was typed kept.
     normal = "<C-S-n>",
+    -- In the prompt, typing or not: fork mode on and off, in which
+    -- what is sent goes to a fork of the conversation shown
+    -- (`:RelayFork`) rather than to it.
+    fork = "<M-f>",
     -- In the answers buffer: reply to the answer under the cursor, in
     -- its thread (backends with a `session` only). In the review of an
     -- edit: drop it and say what to change instead.

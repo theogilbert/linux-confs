@@ -109,6 +109,14 @@ function M.describe(call, opts)
       code = { from = #"Run  ", lang = "bash" },
     }
   end
+  -- A page it fetches, by its address: copilot's title for asking
+  -- ("Fetch content from this URL.") does not say which.
+  if call.kind == "fetch" and type(input.url) == "string" then
+    return {
+      call = "Fetch  " .. cut(input.url, 70),
+      doing = "fetching " .. short(input.url, 40),
+    }
+  end
   if call.title then
     local loc = type(call.locations) == "table" and call.locations[1] or nil
     local ref = loc and loc.path and { file = loc.path, line = tonumber(loc.line) or 1 } or nil

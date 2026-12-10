@@ -159,7 +159,8 @@ and weekly windows: `RelayUsage`, `RelayUsageWarn` past 90%,
 the context and what it cost: its AI credits (`58.46 AIC`), from its
 `/usage` asked out of sight after each answer (none for an account
 billed by premium request). Where the status line is global
-(`laststatus=3`) this is at the right of the header. Colours: `RelayStatus`,
+(`laststatus=3`) this is at the right of the header, the conversations'
+names giving way to it (`2/3` alone where there is no room for them). Colours: `RelayStatus`,
 `RelayStatusAgent`, `RelayStatusMode`, and each mode in its colour as
 Claude Code shows it: `RelayStatusModeRead` (dim), `RelayStatusModeAsk`,
 `RelayStatusModeAcceptEdits` (purple), `RelayStatusModePlan` (teal),
@@ -203,7 +204,9 @@ when Neovim exits; a reply after that resends the thread to a new one.
                         said is resent. `message` is that first
                         message, else it is typed over the answers.
                         `/fork [message]` in a prompt and `gb` in the
-                        answers do the same; its name begins `⑂ `.
+                        answers do the same, as does `<M-f>` in any
+                        prompt (|relay-keys.fork|) for what is typed
+                        there; its name begins `⑂ `.
 
                                                                 *:RelayClose*
 :RelayClose             Ends the conversation shown and forgets it,
@@ -464,10 +467,11 @@ timeout                 Milliseconds before a request is given up on;
                         nothing for that long, however long it has been
                         working. Default 120000.
 
-context.max_file_lines  A file up to this long is sent whole. Default 500.
-                        With a selection, an agent with a session is
-                        sent only the code around it (as below) whatever
-                        the file's length: it reads the rest itself.
+context.max_file_lines  A file up to this long is sent whole to a
+                        backend without a session. Default 500. An agent
+                        with a session is sent only the code around the
+                        selection or the cursor (as below) whatever the
+                        file's length: it reads the rest itself.
 context.scope           Otherwise, the function, method or class around
                         the selection (treesitter), when there is one no
                         longer than `max_file_lines`. Default true.
@@ -772,6 +776,13 @@ keys.normal                                       *relay-keys.normal*
                         the kitty keyboard protocol sends it as
                         `<C-n>`, so set another key there. Default
                         `<C-S-n>`.
+keys.fork                                           *relay-keys.fork*
+                        In any prompt, typing or not: fork mode on and
+                        off, `⑂ fork` shown in the prompt while it is
+                        on. What is sent then goes to a fork of the
+                        conversation shown (|:RelayFork|), made as it is
+                        sent, the code of `:RelayAsk` or `:RelayEdit`
+                        going along; off again after. Default `<M-f>`.
 
 ==============================================================================
 6. A MODEL ON VLLM                                                *relay-vllm*

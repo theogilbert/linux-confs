@@ -120,10 +120,15 @@ end
 
 local function with_input(text, label, fn, draft)
   local given = fn
-  fn = function(typed, shown)
+  -- `how.fork`: sent in fork mode, to a fork of the conversation shown,
+  -- made first so that it is the one shown it goes on in.
+  fn = function(typed, shown, how)
     local own = own_command(typed)
     if own then
       return own()
+    end
+    if how and how.fork then
+      require("relay.answer").fork()
     end
     return given(typed, shown)
   end
@@ -139,9 +144,9 @@ local function with_input(text, label, fn, draft)
     return require("relay.answer").draft({
       -- The prompt stays up once sent: what is typed next goes on in
       -- the conversation the first message went to.
-      again = function(typed, shown)
-        if own_command(typed) then
-          return fn(typed, shown)
+      again = function(typed, shown, how)
+        if own_command(typed) or (how and how.fork) then
+          return fn(typed, shown, how)
         end
         local th = ongoing()
         if th then
@@ -154,6 +159,7 @@ local function with_input(text, label, fn, draft)
         M.cycle_mode()
       end,
       mode_key = config.keys.mode,
+      fork_key = config.keys.fork,
       -- `<C-c>`: an answer being written stopped, true if there was one.
       stop = function()
         return backend.cancel() + require("relay.session").cancel() > 0
@@ -178,6 +184,7 @@ local function with_input(text, label, fn, draft)
     return notify("needs common.nvim for its prompt", vim.log.levels.ERROR)
   end
   local origin = vim.api.nvim_get_current_win()
+  local forking = false
   prompt_ui.open({
     title = label,
     multiline = true,
@@ -202,8 +209,29 @@ local function with_input(text, label, fn, draft)
     end
     -- What the prompt showed, a long paste collapsed, is what the
     -- answers show; what was typed is what is sent.
-    fn(typed, shown ~= typed and shown or nil)
+    fn(typed, shown ~= typed and shown or nil, forking and { fork = true } or nil)
   end)
+  -- Fork mode, as over the answers: `⑂ fork` at the right while it is
+  -- on.
+  local buf = prompt_ui.buf
+  local key = config.keys.fork
+  if buf and key and key ~= "" then
+    local ns = vim.api.nvim_create_namespace("relay.fork_mode")
+    vim.keymap.set({ "i", "n" }, key, function()
+      if not forking and not require("relay.answer").can_fork() then
+        return notify("nothing to fork yet")
+      end
+      forking = not forking
+      vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+      if forking then
+        vim.api.nvim_buf_set_extmark(buf, ns, 0, 0, {
+          virt_text = { { "⑂ fork", "RelayForkMode" } },
+          virt_text_pos = "right_align",
+          right_gravity = false,
+        })
+      end
+    end, { buffer = buf, nowait = true, silent = true, desc = "relay: fork mode" })
+  end
 end
 
 -- What a question is waiting on, for the line under it: which CLI and

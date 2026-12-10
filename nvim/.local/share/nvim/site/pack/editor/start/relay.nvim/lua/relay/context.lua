@@ -111,8 +111,8 @@ end
 
 -- `range` is `{ first, last }` (1-based, inclusive) or nil for none;
 -- `cursor` is the line to centre on when there is no range.
--- `opts.near`: with a range, only the code around it, whatever the
--- file's length -- for an agent that can read the rest itself.
+-- `opts.near`: only the code around the range or the cursor, whatever
+-- the file's length -- for an agent that can read the rest itself.
 function M.gather(buf, range, cursor, opts)
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local name = vim.api.nvim_buf_get_name(buf)
@@ -128,7 +128,7 @@ function M.gather(buf, range, cursor, opts)
   local focus = range or { cursor or 1, cursor or 1 }
   local first, last = 1, #lines
   local kind
-  if #lines > config.context.max_file_lines or (range and opts and opts.near) then
+  if #lines > config.context.max_file_lines or (opts and opts.near) then
     local scope = config.context.scope
       and scope_of(buf, focus[1], focus[2], config.context.max_file_lines)
     if scope then

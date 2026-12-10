@@ -242,10 +242,12 @@ function Thread:clear(section)
   return true
 end
 
--- What a `/clear` leaves: nothing said, a new conversation's id, and
--- in the answers only the `/clear` itself.
+-- What a `/clear` leaves: nothing said, not even the code the first
+-- question was about, a new conversation's id, and in the answers only
+-- the `/clear` itself.
 function Thread:forget(section)
   self.turns, self.entries, self.switched, self.seen = {}, {}, nil, nil
+  self.ctx = nil
   self.session_id = self:alive() and self.agent.info.session_id or nil
   self.fork_of = nil
   require("relay.history").save()

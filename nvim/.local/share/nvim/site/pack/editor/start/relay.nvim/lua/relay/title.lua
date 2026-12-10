@@ -32,10 +32,11 @@ local ASK = "Sum up in a title of 4 to 8 words what the conversation below is ab
   .. "error), not the kind of question asked. Reply with the title only: no quotes, no full "
   .. "stop."
 
---- A reply as a title: its first line, without quotes or markdown
---- around it; nil for none.
+--- A reply as a title: its last line, without quotes or markdown
+--- around it; nil for none. The last, as what a wrapper round the CLI
+--- prints comes before the reply ("Proxy activated!").
 function M.clean(text)
-  local line = vim.trim(text):match("^[^\n]*") or ""
+  local line = vim.trim(text):match("([^\n]*)$") or ""
   line = line:gsub("^[\"'`*#%s]+", ""):gsub("[\"'`*%.%s]+$", "")
   return line ~= "" and vim.fn.strcharpart(line, 0, 80) or nil
 end

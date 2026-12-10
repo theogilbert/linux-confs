@@ -55,6 +55,8 @@ hl.define({
   RelayHeaderWorking = { link = "DiagnosticInfo" },
   RelayHeaderWaiting = { link = "DiagnosticWarn" },
   RelayQuestionPending = { link = "Comment" },
+  -- The prompt in fork mode: what it sends goes to a fork.
+  RelayForkMode = { link = "DiagnosticWarn" },
   -- The question being typed: its own background, the text as typed.
   RelayDraft = { link = "CursorLine" },
   RelayDraftPrompt = { link = "Comment" },
@@ -907,6 +909,14 @@ function M.name(buf)
   return fork .. "new conversation"
 end
 
+--- Whether the conversation of this tab has anything said in it to
+--- fork.
+function M.can_fork()
+  local here = current(false)
+  local th = here and convs[here].thread
+  return th ~= nil and #th.entries > 0
+end
+
 --- Forks the conversation of this tab: a copy of it to go on with
 --- apart from it (`relay.thread.fork`), what was said in it shown in a
 --- buffer of its own, shown in its place. Its buffer, or nil where
@@ -1162,7 +1172,8 @@ function M.header()
   local status = ""
   if vim.o.laststatus == 3 then
     status = M.statusline()
-    width = width - vim.api.nvim_eval_statusline(status:gsub("%%=", " "), { maxwidth = 1000 }).width
+    local flat = status:gsub("%%=", " ")
+    width = width - vim.api.nvim_eval_statusline(flat, { maxwidth = 1000 }).width
   end
   local list = M.conversations()
   local function part(i, c, named)
@@ -1204,18 +1215,26 @@ function M.header()
       break
     end
   end
+  -- Then the one shown alone, with how many more; then where it is
+  -- of how many, the status (with a global status line) before any
+  -- name.
   if not chosen then
-    chosen = {}
+    local mine, at = {}, 1
     for i, c in ipairs(list) do
       if c.buf == here then
-        chosen = part(i, c, true)
+        mine, at = part(i, c, true), i
       end
     end
     if #list > 1 then
-      table.insert(chosen, { ("+%d "):format(#list - 1), "RelayHeaderOther" })
+      table.insert(mine, { ("+%d "):format(#list - 1), "RelayHeaderOther" })
     end
+    chosen = measure(mine) <= width and mine
+      or #list > 1 and { { (" %d/%d "):format(at, #list), "RelayHeaderCurrent" } }
+      or {}
   end
-  local out = {}
+  -- Cut where the names start, should they still not fit: the status
+  -- is kept whole.
+  local out = { "%<" }
   for _, seg in ipairs(chosen) do
     table.insert(out, "%#" .. seg[2] .. "#" .. seg[1]:gsub("%%", "%%%%"))
   end
@@ -1577,12 +1596,14 @@ end
 -- another window; `<C-c>` or `:q` drops it, back to `opts.origin`.
 --
 -- `opts` is `{ label, origin, submit, newline, normal, items, paste,
--- again, unqueue, cycle, mode_key }`: `normal` the insert-mode key
+-- again, unqueue, cycle, mode_key, fork_key }`: `normal` the insert-mode key
 -- back to the answers; `items(line)` the menu for the first line as
 -- typed (the agent's slash commands), and the column it
 -- replaces from; `paste` as `common.paste` takes it, a long paste
 -- collapsed; `unqueue()` the last message queued, taken back, or nil;
--- `cycle()` on `mode_key`, the conversation's next mode.
+-- `cycle()` on `mode_key`, the conversation's next mode; `fork_key`
+-- turns fork mode on and off, in which what is sent goes to a fork of
+-- the conversation (`on_text(text, shown, { fork = true })`).
 function M.draft(opts, on_text)
   -- What a question left unsent held, carried into this one rather
   -- than lost.
@@ -1639,6 +1660,10 @@ function M.draft(opts, on_text)
       })
     end
     local under = {}
+    if me.forking then
+      table.insert(under, { "⑂ fork", "RelayForkMode" })
+      table.insert(under, { "   ", "RelayDraftHint" })
+    end
     if opts.label then
       table.insert(under, { opts.label, "RelayReference" })
       table.insert(under, { "   ", "RelayDraftHint" })
@@ -1884,6 +1909,8 @@ function M.draft(opts, on_text)
       table.insert(list, text)
     end
     recalled = nil
+    local how = me.forking and { fork = true } or nil
+    me.forking = false
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
     decorate()
     place()
@@ -1898,7 +1925,7 @@ function M.draft(opts, on_text)
         vim.api.nvim_set_current_win(back)
         me.sending = false
       end
-      fn(text, shown ~= text and shown or nil)
+      fn(text, shown ~= text and shown or nil, how)
       -- Back in it, unless what was sent opened something to answer
       -- (a list to pick from, a question), which is not typed in.
       local here = vim.api.nvim_get_current_win()
@@ -2046,6 +2073,18 @@ function M.draft(opts, on_text)
     map("i", "<S-Tab>", function()
       return vim.fn.pumvisible() == 1 and "<C-p>" or "<S-Tab>"
     end, { expr = true })
+  end
+  -- Fork mode, on and off: what is sent goes to a fork of the
+  -- conversation shown, which has to have something said in it.
+  if opts.fork_key and opts.fork_key ~= "" then
+    map({ "i", "n" }, opts.fork_key, function()
+      if not me.forking and not M.can_fork() then
+        return notify.info("nothing to fork yet")
+      end
+      me.forking = not me.forking
+      decorate()
+      place()
+    end)
   end
   -- The conversation's next mode, as in the answers; with the menu up,
   -- its previous item.

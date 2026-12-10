@@ -22,6 +22,7 @@ relay-contents	relay.txt	/*relay-contents*
 relay-conversations	relay.txt	/*relay-conversations*
 relay-intro	relay.txt	/*relay-intro*
 relay-keys.approvals	relay.txt	/*relay-keys.approvals*
+relay-keys.fork	relay.txt	/*relay-keys.fork*
 relay-keys.normal	relay.txt	/*relay-keys.normal*
 relay-keys.revert	relay.txt	/*relay-keys.revert*
 relay-mcp	relay.txt	/*relay-mcp*

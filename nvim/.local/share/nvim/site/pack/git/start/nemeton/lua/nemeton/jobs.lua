@@ -154,23 +154,9 @@ function M.open(back)
         if not job then
           return
         end
-        require("nemeton.edit").confirm(
-          ("Run %s again (%s)"):format(job.name or ("job " .. job.id), job.status or "?"),
-          function(yes)
-            if not yes then
-              return
-            end
-            glab.retry_job(mr.root, job.id, function(data, err)
-              if not data then
-                session.notify("could not retry: " .. tostring(err), vim.log.levels.ERROR)
-                return
-              end
-              session.notify(("%s is running again"):format(job.name or ("job " .. job.id)))
-              load()
-            end)
-          end,
-          "Retry"
-        )
+        M.retry(mr, job, function()
+          load()
+        end)
       end,
       "run the job under the cursor again, after asking",
     },
@@ -192,6 +178,30 @@ function M.open(back)
   vim.bo[M.buf].modifiable = false
   load()
   return M.win
+end
+
+--- Runs `job` again, once asked whether to: everything here that
+--- spends somebody's runner is. `done` gets the new job, which is a job
+--- of its own with a number of its own -- the one retried keeps its log.
+function M.retry(mr, job, done)
+  local name = job.name or ("job " .. job.id)
+  require("nemeton.edit").confirm(
+    ("Run %s again (%s)"):format(name, job.status or "?"),
+    function(yes)
+      if not yes then
+        return
+      end
+      glab.retry_job(mr.root, job.id, function(data, err)
+        if not data then
+          session.notify("could not retry: " .. tostring(err), vim.log.levels.ERROR)
+          return
+        end
+        session.notify(("%s is running again"):format(name))
+        done(data)
+      end)
+    end,
+    "Retry"
+  )
 end
 
 return M

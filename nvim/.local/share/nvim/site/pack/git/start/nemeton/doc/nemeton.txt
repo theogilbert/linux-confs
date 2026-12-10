@@ -1405,6 +1405,7 @@ open while you go back to the code it is complaining about. The cursor
 starts at the end, where a failure is.
 
     R               refetch -- a running job has more of it every second
+    <C-r>           run the job again, after asking, and follow the new run
     o               open the job on GitLab
     q               close the tab
     g?              all of the above, in a float
@@ -1415,7 +1416,7 @@ GitLab's page draws them: the sixteen named ones from the colourscheme's
 `g:terminal_color_N` where it sets them and xterm's where it does not,
 the 256 and any 24-bit colour as given, bold, underline, reverse and
 strikethrough -- italic is left out -- in groups `NemetonAnsi_*` made as
-they are met. The rest of what the runner wrote for a terminal is taken
+they are met, all of them muted by |nemeton-config-job-log|. The rest of what the runner wrote for a terminal is taken
 out on the way in: GitLab's `section_start:` markers, and the carriage
 returns a progress bar was drawn with -- of which only what the line
 ended up saying is kept.
@@ -2816,6 +2817,17 @@ with an emoji font draws it from there: a picture, in that font's own
 colour, instead of a tick in the green nemeton asked for. U+2713 is the
 same shape with no emoji in it, and the cross (U+2717) and the triangle
 (U+25B8) are the same story. Nerd Font icons go here just as well.
+
+JOB LOG                                               *nemeton-config-job-log*
+>
+    job_log = { saturation = 0.6 }
+<
+How strong the colours a job's log printed are drawn, hue and lightness
+kept: 1 is as the runner asked, 0 is grey. A runner picks its colours
+for a terminal it flashes past in, and xterm's red at full strength on
+every line of a stack trace is a siren rather than a word; at 0.6 it
+still says red. Only the 24-bit colour is muted: under
+'notermguicolors' the terminal's own number is all there is to send.
 
 CHECKLIST                                           *nemeton-config-checklist*
 >

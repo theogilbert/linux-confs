@@ -969,6 +969,17 @@ return {
     unknown = "•",
   },
 
+  -- A job's log, drawn in the colours it printed. `saturation` scales
+  -- how strong they are, hue and lightness kept: 1 is as the runner
+  -- asked, 0 is grey. A runner picks its colours for a terminal it
+  -- flashes past in, and xterm's red at full strength on every line
+  -- of a stack trace is a siren rather than a word; at 0.6 it still
+  -- says red. The terminal's own 256 (`notermguicolors`) are not
+  -- touched -- the number is all there is to send.
+  job_log = {
+    saturation = 0.6,
+  },
+
   -- What a choice ticked on and off is drawn with, in the floats that
   -- sort a list or say what a window shows: a box ticked and not, and
   -- one of a group -- "newest first" or "oldest first" -- chosen and
@@ -1489,6 +1500,9 @@ return {
     -- what is bound here is only what a float would have needed.
     log = {
       refresh = "R", -- a running job has more of it every second
+      -- run this job again, after asking, and follow the new run. Not
+      -- `R` as in the jobs window: that is the refetch here.
+      retry = "<C-r>",
       browser = "o",
       quit = "q", -- closes the tab
       help = "g?", -- every key above, in a float

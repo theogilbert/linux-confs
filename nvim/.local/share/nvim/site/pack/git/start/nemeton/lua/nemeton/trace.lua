@@ -63,6 +63,51 @@ local function indexed(n)
   return ("#%02x%02x%02x"):format(grey, grey, grey)
 end
 
+--- A colour with its saturation scaled by `config.job_log.saturation`,
+--- lightness and hue left where they were. A runner picks its colours
+--- for a terminal a glance away, and xterm's red at full strength is a
+--- siren on every line of a stack trace; scaled down it still says red.
+local function mute(hex)
+  local factor = (config.job_log or {}).saturation
+  if type(factor) ~= "number" or factor == 1 then
+    return hex
+  end
+  local r = tonumber(hex:sub(2, 3), 16) / 255
+  local g = tonumber(hex:sub(4, 5), 16) / 255
+  local b = tonumber(hex:sub(6, 7), 16) / 255
+  local hi, lo = math.max(r, g, b), math.min(r, g, b)
+  local l = (hi + lo) / 2
+  if hi == lo then
+    return hex
+  end
+  local d = hi - lo
+  local s = d / (1 - math.abs(2 * l - 1))
+  local h
+  if hi == r then
+    h = ((g - b) / d) % 6
+  elseif hi == g then
+    h = (b - r) / d + 2
+  else
+    h = (r - g) / d + 4
+  end
+  s = math.max(0, math.min(1, s * factor))
+  local c = (1 - math.abs(2 * l - 1)) * s
+  local x = c * (1 - math.abs(h % 2 - 1))
+  local m = l - c / 2
+  local rgb = ({
+    { c, x, 0 },
+    { x, c, 0 },
+    { 0, c, x },
+    { 0, x, c },
+    { x, 0, c },
+    { c, 0, x },
+  })[math.floor(h) % 6 + 1]
+  local function byte(v)
+    return math.floor((v + m) * 255 + 0.5)
+  end
+  return ("#%02x%02x%02x"):format(byte(rgb[1]), byte(rgb[2]), byte(rgb[3]))
+end
+
 --- One SGR escape's parameters, applied to the pen. Italic is not
 --- among them: a log is not prose, and a terminal without the face
 --- draws it as reverse video, which reads as a selection.
@@ -154,10 +199,10 @@ local function group(pen, groups)
     end
     for side, c in pairs({ fg = pen.fg, bg = pen.bg }) do
       if type(c) == "number" then
-        hl[side] = indexed(c)
+        hl[side] = mute(indexed(c))
         hl["cterm" .. side] = c
       elseif c then
-        hl[side] = c
+        hl[side] = mute(c)
       end
     end
     hl.cterm = next(cterm) and cterm or nil
@@ -314,10 +359,9 @@ function M.open(job)
   vim.bo[M.buf].buftype = "nofile"
   vim.bo[M.buf].bufhidden = "wipe"
   vim.bo[M.buf].swapfile = false
-  -- Named after the job rather than after the plugin: this is what the
-  -- tabline has room to say, and "unit" is the answer to "which of
-  -- these tabs is the failing one".
-  vim.api.nvim_buf_set_name(M.buf, ("nemeton://job/%s/%s"):format(job.id, job.name or "job"))
+  -- Named after the job rather than after the plugin (in `head`): this
+  -- is what the tabline has room to say, and "unit" is the answer to
+  -- "which of these tabs is the failing one".
   local win = vim.api.nvim_get_current_win()
   vim.wo[win].wrap = false
   vim.wo[win].number = false
@@ -326,16 +370,29 @@ function M.open(job)
   vim.wo[win].spell = false
 
   local k = config.keys.log
-  local status = detail.status(job.status)
-  vim.wo[win].winbar = ("%%#NemetonAuthor#%s%%*  %%#%s#%s %s%%*  %s"):format(
-    job.name or "job",
-    status and status.hl or "NemetonMeta",
-    status and status.glyph or "",
-    status and status.word or "",
-    detail.hint({
-      { k.refresh, "refresh" },
-    }, k.help)
-  )
+  -- Named and headed again when a retry swaps the job in it.
+  local function head()
+    local was = vim.api.nvim_buf_get_name(M.buf)
+    vim.api.nvim_buf_set_name(M.buf, ("nemeton://job/%s/%s"):format(job.id, job.name or "job"))
+    -- A rename leaves the old name behind as a buffer of its own, the
+    -- alternate file; a log of a job retried is not one to go back to.
+    local stale = was ~= "" and vim.fn.bufnr(was) or -1
+    if stale > 0 and stale ~= M.buf then
+      vim.api.nvim_buf_delete(stale, { force = true })
+    end
+    local status = detail.status(job.status)
+    vim.wo[win].winbar = ("%%#NemetonAuthor#%s%%*  %%#%s#%s %s%%*  %s"):format(
+      job.name or "job",
+      status and status.hl or "NemetonMeta",
+      status and status.glyph or "",
+      status and status.word or "",
+      detail.hint({
+        { k.refresh, "refresh" },
+        { k.retry, "retry" },
+      }, k.help)
+    )
+  end
+  head()
 
   local function load()
     draw({ "…" })
@@ -365,6 +422,25 @@ function M.open(job)
     -- A running job has more of it every second, and this is the one
     -- window here whose subject is still being written.
     { k.refresh, load, "refetch the log" },
+    -- From the log, because the log is where you learn the failure was
+    -- the runner's and not the code's. The tab follows the run it
+    -- started: the retried job's log is finished, and the new one is
+    -- what there is to watch.
+    {
+      k.retry,
+      function()
+        local buf = M.buf
+        require("nemeton.jobs").retry(mr, job, function(new)
+          if M.buf ~= buf or not vim.api.nvim_buf_is_valid(buf) then
+            return
+          end
+          job = new
+          head()
+          load()
+        end)
+      end,
+      "run this job again, after asking",
+    },
     {
       k.browser,
       function()

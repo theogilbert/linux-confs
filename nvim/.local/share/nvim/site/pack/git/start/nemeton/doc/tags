@@ -46,6 +46,7 @@ nemeton-config-compose	nemeton.txt	/*nemeton-config-compose*
 nemeton-config-glab	nemeton.txt	/*nemeton-config-glab*
 nemeton-config-host	nemeton.txt	/*nemeton-config-host*
 nemeton-config-issues	nemeton.txt	/*nemeton-config-issues*
+nemeton-config-job-log	nemeton.txt	/*nemeton-config-job-log*
 nemeton-config-keys	nemeton.txt	/*nemeton-config-keys*
 nemeton-config-list	nemeton.txt	/*nemeton-config-list*
 nemeton-config-log	nemeton.txt	/*nemeton-config-log*

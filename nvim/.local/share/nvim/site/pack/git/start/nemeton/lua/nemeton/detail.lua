@@ -26,6 +26,10 @@ local cache = {}
 -- lines made again for whatever width there is.
 local talk = {}
 
+-- iid -> the discussions as the forge sent them, system notes and all:
+-- the threads leave those out, and they are most of the activity.
+local heard = {}
+
 --- Drops everything fetched so far.
 ---
 --- Called when the list is refreshed: `r` there means "the queue has
@@ -34,6 +38,7 @@ local talk = {}
 function M.forget()
   cache = {}
   talk = {}
+  heard = {}
 end
 
 --- "3d" / "4h" / "12m" -- how long ago an ISO timestamp was (common.time).
@@ -678,6 +683,7 @@ local function talk_of(root, iid, cb)
       cb(nil, err)
       return
     end
+    heard[iid] = data
     talk[iid] = threads.parse(data)
     cb(talk[iid])
   end)
@@ -820,8 +826,37 @@ local function remember(iid, mode, chunks)
   return chunks
 end
 
---- `mode` is "commits", "description", "jobs" or "comments" -- the last
---- drawn `opts.width` wide. cb(lines, highlights) or
+--- Everything that has happened to a merge request, as the events
+--- `activity.events` makes of it: the discussions the comments pane
+--- reads, and the resource events and edits beside them.
+--- cb(events) or cb(nil, err).
+local function happened(root, iid, cb)
+  local extra, failed, left = nil, nil, 2
+  local function done()
+    left = left - 1
+    if left > 0 then
+      return
+    end
+    if failed then
+      cb(nil, failed)
+      return
+    end
+    cb(require("nemeton.activity").events(heard[iid], extra))
+  end
+  talk_of(root, iid, function(parsed, err)
+    if not parsed then
+      failed = err or "no answer"
+    end
+    done()
+  end)
+  glab.mr_activity(root, iid, function(data)
+    extra = data
+    done()
+  end)
+end
+
+--- `mode` is "commits", "description", "jobs", "comments" or
+--- "activity" -- the comments drawn `opts.width` wide. cb(lines, highlights) or
 --- cb(nil, err), and called *synchronously* on a cache hit -- which is
 --- what lets the preview pane redraw without a flash of "…" every time
 --- the cursor moves back over a row it has already been on.
@@ -838,6 +873,28 @@ function M.fetch(root, mr, mode, cb, opts)
         return
       end
       cb(M.comment_lines(parsed, opts.width))
+    end)
+    return
+  end
+
+  -- The events kept rather than the lines: an age is drawn against
+  -- now, and a row gone back to a minute later is a minute older.
+  if mode == "activity" then
+    local function draw(events)
+      local lines, hls = require("nemeton.activity").lines(events)
+      cb(lines, hls)
+    end
+    local kept = cache[mr.iid] and cache[mr.iid].activity
+    if kept then
+      draw(kept)
+      return
+    end
+    happened(root, mr.iid, function(events, err)
+      if not events then
+        cb(nil, err)
+        return
+      end
+      draw(remember(mr.iid, mode, events))
     end)
     return
   end

@@ -1241,6 +1241,10 @@ return {
       -- reads differently from one with a long argument. Not `c`, as it
       -- is in the merge request's own window: here that is the commits.
       comments = "n",
+      -- ...and everything that has happened to it, newest first: who
+      -- pushed, who approved, what was relabelled. The same letter as
+      -- in the merge request's own window.
+      activity = "a",
       -- The pane, scrolled from the list: it is not focusable, so the
       -- comments of a long argument are below its bottom edge with no
       -- other way down to them. The keys a picker scrolls its preview

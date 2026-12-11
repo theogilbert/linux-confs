@@ -744,6 +744,7 @@ M.publish = with_session(function(cb)
     end
     return
   end
+  local before = session.posted()
   glab.publish_drafts(mr.root, mr.iid, function(ok, err)
     if not ok then
       session.refused("could not publish", err)
@@ -761,7 +762,7 @@ M.publish = with_session(function(cb)
           if session.current ~= mr then
             return
           end
-          M.settle_publish(mr, n, cb)
+          M.settle_publish(mr, n, cb, before)
         end, 3000)
       end
       return
@@ -773,13 +774,14 @@ end)
 
 --- What a publish the forge fell over on comes to: a refresh, the
 --- drafts it posted and kept deleted, and a word about how many went.
---- `n` is how many were being sent.
-function M.settle_publish(mr, n, cb)
+--- `n` is how many were being sent, and `before` the notes that were
+--- posted already when they went (`session.posted`).
+function M.settle_publish(mr, n, cb, before)
   session.refresh(function()
     if session.current ~= mr then
       return
     end
-    local stale = session.leftovers()
+    local stale = session.leftovers(before)
     local function said()
       local left = #session.drafts()
       if left < n then
@@ -1056,33 +1058,43 @@ M.merge = with_session(function(cb)
     "running",
     "scheduled",
   }, pipeline.status)
-  confirm(
-    ("Merge !%d into %s %s"):format(
+  -- The sha sent is the head the forge last told this editor of, and
+  -- any refresh moves it -- the jobs window asks on opening -- so a
+  -- push since the checkout is a head nobody here has read, and the
+  -- sha guard would wave it through. Said in the question, where it
+  -- can still be answered no.
+  local sent = (mr.diff_refs or {}).head_sha
+  local here = session.head_now(mr.root)
+  local when = waits and "when its pipeline succeeds" or "now"
+  local question = ("Merge !%d into %s %s"):format(mr.iid, mr.target_branch or "?", when)
+  if sent and here and sent ~= here then
+    question = ("!%d is at %s, not the %s checked out here. Merge it into %s %s"):format(
       mr.iid,
+      sent:sub(1, 8),
+      here:sub(1, 8),
       mr.target_branch or "?",
-      waits and "when its pipeline succeeds" or "now"
-    ),
-    function(yes)
-      if not yes then
+      when
+    )
+  end
+  confirm(question, function(yes)
+    if not yes then
+      return
+    end
+    glab.merge(mr.root, mr.iid, sent, function(data, err)
+      if not data then
+        session.notify("could not merge: " .. tostring(err), vim.log.levels.ERROR)
         return
       end
-      glab.merge(mr.root, mr.iid, (mr.diff_refs or {}).head_sha, function(data, err)
-        if not data then
-          session.notify("could not merge: " .. tostring(err), vim.log.levels.ERROR)
-          return
-        end
-        session.took(mr, data)
-        session.notify(
-          mr.state == "merged" and ("merged !" .. mr.iid)
-            or ("!%d will merge when its pipeline succeeds"):format(mr.iid)
-        )
-        if cb then
-          cb()
-        end
-      end)
-    end,
-    "Merge"
-  )
+      session.took(mr, data)
+      session.notify(
+        mr.state == "merged" and ("merged !" .. mr.iid)
+          or ("!%d will merge when its pipeline succeeds"):format(mr.iid)
+      )
+      if cb then
+        cb()
+      end
+    end)
+  end, "Merge")
 end)
 
 --- Closes it, or reopens it where it is closed. Asked about first: a

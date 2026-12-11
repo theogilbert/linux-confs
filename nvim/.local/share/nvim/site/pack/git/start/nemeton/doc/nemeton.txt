@@ -462,6 +462,8 @@ without asking the forge anything.
     c               the commits of the row under the cursor
     d               what it says it is for
     p               what CI made of it, job by job
+    a               everything that has happened to it, newest first --
+                    the activity window's rows |nemeton-activity-window|
     s               opened, merged, closed: any of them, ticked in a float
                     |nemeton-checklist-window|
     ]               another page of them, under the ones on the screen
@@ -689,9 +691,12 @@ answer, and so does taking the approval back; the typed
 waited for, and one that is over -- or none at all -- is no reason to
 wait, so the merge happens on the answer. The question says which.
 While it waits the window says "merges when the pipeline succeeds" and
-`m` takes it back. What is merged is the head that was reviewed: the
-sha goes with the request, and a branch pushed to since is refused by
-the forge rather than merged with commits nobody read. `c` closes it,
+`m` takes it back. What is merged is the head the review last heard
+of: the sha goes with the request, and a branch pushed to since is
+refused by the forge rather than merged with commits nobody read. A
+refresh hears of a push too, the jobs window's included, without the
+checkout moving; where the head is not the commit checked out, the
+question names both before it is answered. `c` closes it,
 or reopens one that is closed. Both ask first, through the same
 question a delete asks, with Cancel the first answer.
 
@@ -1934,8 +1939,10 @@ webhook, a to-do -- leaves the comment on the merge request under your
 name and the draft still listed, so the review reads as unsent and
 publishing again would post every comment twice. nemeton reports the
 error, waits a few seconds, asks the forge again, and takes away the
-drafts whose words it finds already posted under your name -- the half
-of the publish the forge did not get to -- then says how many went.
+drafts whose words it finds posted under your name since the publish
+went out -- the half of the publish the forge did not get to -- then says
+how many went. A note you had posted before it is never the match: a
+draft that says "Done." is not taken for the "Done." on another thread.
 
                                                              *nemeton-replies*
 A REPLY IS THE OTHER WAY ROUND: `<C-s>` and `:w` send it, `<C-p>` keeps

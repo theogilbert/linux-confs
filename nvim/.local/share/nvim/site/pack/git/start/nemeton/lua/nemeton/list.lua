@@ -967,6 +967,7 @@ local function open_window()
     { keys.description, "description", "what this merge request is for" },
     { keys.jobs, "jobs", "what CI made of this merge request, job by job" },
     { keys.comments, "comments", "every comment on this merge request" },
+    { keys.activity, "activity", "everything that has happened to it, newest first" },
   }) do
     table.insert(bindings, {
       pane[1],

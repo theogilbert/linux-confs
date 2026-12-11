@@ -878,6 +878,23 @@ function M.drafts()
   return vim.list_extend(all, mr.draft_replies or {})
 end
 
+--- The ids of every note posted on the merge request, as the last
+--- refresh left them: what `M.leftovers` is told was there already.
+function M.posted()
+  local mr = M.current
+  local ids = {}
+  for _, list in ipairs({ mr and mr.inline or {}, mr and mr.overview or {} }) do
+    for _, t in ipairs(list) do
+      for _, n in ipairs(t.draft and {} or t.notes or {}) do
+        if not (n.draft or n.sending) then
+          ids[n.id] = true
+        end
+      end
+    end
+  end
+  return ids
+end
+
 --- The unsent comments the forge has posted anyway: the same words,
 --- under your name, on the merge request already.
 ---
@@ -891,17 +908,24 @@ end
 --- forge has said what it is, and the words alone where it has not
 --- said -- this is only ever asked after a publish went wrong, about
 --- the drafts that publish was sending.
-function M.leftovers()
+---
+--- ...and only words the forge has posted since `before`, the ids
+--- `M.posted` gave as the publish went out. A draft that reads "Done."
+--- or "Thanks!" is one you have very likely posted before, on another
+--- thread; matched against that, a draft the failed publish never got
+--- to would be deleted, and with it the only copy of what was written.
+function M.leftovers(before)
   local mr = M.current
   if not mr then
     return {}
   end
+  before = before or {}
   local posted = {}
   for _, list in ipairs({ mr.inline or {}, mr.overview or {} }) do
     for _, t in ipairs(list) do
       if not t.draft then
         for _, n in ipairs(t.notes or {}) do
-          if not n.draft and (mr.me == nil or n.author == mr.me) then
+          if not (n.draft or n.sending or before[n.id]) and (mr.me == nil or n.author == mr.me) then
             posted[vim.trim(n.body or "")] = true
           end
         end
@@ -2019,6 +2043,19 @@ function M.head(root, cb)
       cb(res.code == 0 and head ~= "" and head or nil)
     end)
   end)
+end
+
+--- The same, there and then, for a question about to be asked that
+--- depends on it: a `rev-parse` is a couple of milliseconds, and the
+--- question waiting a round trip on it would be a keypress that did
+--- nothing for a moment.
+function M.head_now(root)
+  local cmd = { "git", "rev-parse", "HEAD" }
+  local done = log.exec(cmd, { cwd = root })
+  local res = vim.system(cmd, { text = true, cwd = root }):wait()
+  done(res.code, res.stderr)
+  local head = vim.trim(res.stdout or "")
+  return res.code == 0 and head ~= "" and head or nil
 end
 
 --- Warns when the local HEAD is not the revision the threads were

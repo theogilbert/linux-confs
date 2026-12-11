@@ -6,7 +6,7 @@ all: test
 # Run tests using plenary
 test:
 	@echo "Running nvim-dap-df-pane tests..."
-	@nvim --headless -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua'}"
+	@nvim --headless -i NONE -c "PlenaryBustedDirectory tests/ {minimal_init = 'tests/minimal_init.lua'}"
 
 format:
 	@stylua .

@@ -1713,9 +1713,14 @@ function M.draft(opts, on_text)
     end
     return vim.api.nvim_win_get_height(win)
   end
+  -- The pane's rows of text: its header not among them, as it is not
+  -- in what a float over it is placed from.
+  local function text_rows(pane)
+    return vim.fn.getwininfo(pane)[1].height
+  end
   local function wanted(pane)
     local rows = vim.api.nvim_win_text_height(win, {}).all
-    return math.max(2, math.min(rows, math.floor(vim.api.nvim_win_get_height(pane) / 2)))
+    return math.max(2, math.min(rows, math.floor(text_rows(pane) / 2)))
   end
 
   -- The answers' window in its tab, or -1: the conversation it shows
@@ -1752,7 +1757,7 @@ function M.draft(opts, on_text)
       return make_room(answers)
     end
     local width = vim.api.nvim_win_get_width(pane)
-    local tall = vim.api.nvim_win_get_height(pane)
+    local tall = text_rows(pane)
     local cfg = {
       relative = "win",
       win = pane,

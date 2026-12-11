@@ -293,6 +293,12 @@ end
 -- and any waits while the user types, until they stop.
 local deferred = false
 local function advance()
+  -- Held while the user typed, who has gone to another tab since: back
+  -- to wait for its own.
+  if current and not current.started and not here(current) then
+    table.insert(queue, 1, current)
+    current = nil
+  end
   if not current then
     for i, item in ipairs(queue) do
       if here(item) then
@@ -656,14 +662,20 @@ end
 
 --- Refuses what `session` is waiting on the user for, telling it
 --- `message` the user typed meanwhile as why: the agent reads it in
---- the turn, as Claude Code's "tell it what to do instead". Whether
---- anything was waiting.
+--- the turn, as Claude Code's "tell it what to do instead". Only once
+--- a question of it has been put to the user: one held while they
+--- typed was never seen, and the message is not its answer. Whether
+--- anything was refused.
 function M.refuse(session, message)
-  local items = {}
+  local items, seen = {}, false
   for _, item in ipairs(vim.list_extend(current and { current } or {}, queue)) do
     if item.session == session then
       table.insert(items, item)
+      seen = seen or item.started == true
     end
+  end
+  if not seen then
+    return false
   end
   for _, item in ipairs(items) do
     item.withdraw("The user refused this, and says: " .. message)

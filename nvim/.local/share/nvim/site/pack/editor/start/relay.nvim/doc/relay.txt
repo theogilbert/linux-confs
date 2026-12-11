@@ -303,7 +303,9 @@ A reply typed while the agent waits for you to allow a tool or an edit
 answers that question instead: the tool is refused, with the reply as
 why, and the agent reads it in the same turn and goes on from it. It
 shows as `sent to the agent with the refusal`. A slash command, a
-message with code sent along, or an edit is queued as usual.
+message with code sent along, an edit, or a reply sent while the
+question was still held back because you were typing is queued as
+usual.
 
 `/clear` goes to claude, which clears on it; an ACP agent (copilot) is
 asked for a new conversation (`session/new`), its model and mode kept,

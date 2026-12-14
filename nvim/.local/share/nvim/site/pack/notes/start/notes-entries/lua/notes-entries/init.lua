@@ -87,10 +87,32 @@ function M.sort(entries)
     return sorted
 end
 
+---Returns a shell command printing the lines of the file `path`: all of them
+---when the fzf query is empty, otherwise the `limit` lines that best match it,
+---in the order of the file. Lines are matched as the picker matches them, on
+---their fields from the second on, ANSI codes left out.
+---@param path string
+---@param limit integer
+---@return string
+function M.reload_cmd(path, limit)
+    local file = vim.fn.shellescape(path)
+    return table.concat({
+        "if [ -z {q} ]; then cat " .. file .. "; else",
+        "fzf --ansi --delimiter='[\\t]' --with-nth=2.. --filter {q} <" .. file,
+        "| head -n " .. limit,
+        [[| awk 'NR==FNR{top[$0]=1;next}{k=$0;gsub(/\033\[[0-9;]*m/,"",k)} k in top' -]], file .. "; fi",
+    }, " ")
+end
+
 ---Opens an fzf-lua picker on the entries of the current buffer, newest
----first. fzf keeps that order while filtering. Picking an entry jumps to it.
----@param opts table? options passed on to fzf-lua's `fzf_exec`
+---first. Typing a query narrows the list to the entries matching it best,
+---still newest first. Picking an entry jumps to it.
+---@param opts table? options passed on to fzf-lua's `fzf_exec`, plus `limit`,
+---the number of best matches listed (default 20)
 function M.search(opts)
+    opts = vim.deepcopy(opts or {})
+    local limit = opts.limit or 20
+    opts.limit = nil
     local fzf = require("fzf-lua")
     local actions = require("fzf-lua.actions")
     local utils = require("fzf-lua.utils")
@@ -113,6 +135,12 @@ function M.search(opts)
             utils.ansi_codes.magenta(e.date), e.indent, marker, e.text))
     end
 
+    -- fzf ranks matches by score alone, or keeps the input order with
+    -- --no-sort: on each query change, reload with the best matches only,
+    -- in date order, for fzf to filter (to the same lines) and highlight.
+    local path = vim.fn.tempname()
+    vim.fn.writefile(contents, path)
+
     fzf.fzf_exec(contents, vim.tbl_deep_extend("force", {
         prompt = "Entries> ",
         previewer = "builtin",
@@ -123,13 +151,14 @@ function M.search(opts)
             ["--tabstop"] = "1",
             ["--no-sort"] = true,
         },
+        keymap = { fzf = { change = "reload:" .. M.reload_cmd(path, limit) } },
         actions = {
             ["enter"] = actions.file_edit_or_qf,
             ["ctrl-s"] = actions.file_split,
             ["ctrl-v"] = actions.file_vsplit,
             ["ctrl-t"] = actions.file_tabedit,
         },
-    }, opts or {}))
+    }, opts))
 end
 
 return M

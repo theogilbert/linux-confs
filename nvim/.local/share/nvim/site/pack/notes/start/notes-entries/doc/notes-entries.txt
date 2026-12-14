@@ -14,7 +14,8 @@ CONTENTS                                              *notes-entries-contents*
 Notes kept in a single markdown file, one section per date, are easiest to
 search entry by entry, with the date of each in sight. `notes-entries` lists
 the entries of the current buffer in an fzf-lua picker, newest first, each
-prefixed with its date. Filtering keeps that order. Requires fzf-lua.
+prefixed with its date. A query narrows the list to the entries matching it
+best, still newest first. Requires fzf-lua.
 
 ==============================================================================
 2. ENTRIES                                             *notes-entries-entries*
@@ -47,11 +48,13 @@ are left out.
                                                       *notes-entries.search()*
 notes-entries.search({opts})
     Opens the picker on the entries of the current buffer, sorted by date,
-    newest first, entries of the same date in buffer order. The date and
-    the entry text are both searched, so a query of `2026-10` narrows to a
-    month. The preview shows the entry in the buffer. <CR> jumps to it,
-    <C-s>, <C-v> and <C-t> open it in a split, a vertical split or a tab.
-    {opts} are passed on to fzf-lua's `fzf_exec`.
+    newest first, entries of the same date in buffer order. A query keeps
+    the `limit` entries that fzf scores best against it (20 by default),
+    in that same order. The date and the entry text are both searched, so
+    a query of `2026-10` narrows to a month. The preview shows the entry
+    in the buffer. <CR> jumps to it, <C-s>, <C-v> and <C-t> open it in a
+    split, a vertical split or a tab. {opts} are passed on to fzf-lua's
+    `fzf_exec`, except `limit`.
 
                                                      *notes-entries.collect()*
 notes-entries.collect({lines})

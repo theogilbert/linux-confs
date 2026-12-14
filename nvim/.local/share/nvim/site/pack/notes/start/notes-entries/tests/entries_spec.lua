@@ -99,4 +99,34 @@ describe("notes-entries", function()
         }))
         assert.are.same({ "c", "d", "e", "a", "b" }, vim.tbl_map(function(x) return x.text end, result))
     end)
+
+    describe("reload command", function()
+        local path = vim.fn.tempname()
+        vim.fn.writefile({
+            "f:1:1:\t\27[35m2026-10-10\27[0m\t- sync with the SR team",
+            "f:2:1:\t\27[35m2026-10-09\27[0m\t- SR company review",
+            "f:3:1:\t\27[35m2026-10-08\27[0m\t- Some Random notes about a company",
+            "f:4:1:\t\27[35m2026-10-07\27[0m\t- SR company kickoff",
+        }, path)
+
+        ---@param query string
+        ---@param limit integer
+        local function run(query, limit)
+            local cmd = entries.reload_cmd(path, limit):gsub("{q}", vim.fn.shellescape(query))
+            local out = vim.system({ "sh", "-c", cmd }):wait().stdout
+            return vim.tbl_map(function(l) return l:match("^f:(%d+)") end, vim.split(out, "\n", { trimempty = true }))
+        end
+
+        it("should list every line when the query is empty", function()
+            assert.are.same({ "1", "2", "3", "4" }, run("", 2))
+        end)
+
+        it("should keep only the best matches, in file order", function()
+            assert.are.same({ "2", "4" }, run("SR company", 2))
+        end)
+
+        it("should not match on the hidden location field", function()
+            assert.are.same({}, run("f:1", 2))
+        end)
+    end)
 end)

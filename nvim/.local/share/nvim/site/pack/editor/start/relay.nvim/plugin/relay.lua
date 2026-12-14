@@ -58,10 +58,11 @@ vim.api.nvim_create_user_command("RelayFork", function(o)
   require("relay").fork(o.args)
 end, { nargs = "*", desc = "relay: fork the conversation shown" })
 
--- The conversation shown ended and forgotten, another shown instead.
-vim.api.nvim_create_user_command("RelayClose", function()
-  require("relay.answer").close({ ask = false })
-end, { desc = "relay: end the conversation shown" })
+-- The conversation shown ended and forgotten, another shown instead:
+-- after asking, as `Q` does, but with a bang.
+vim.api.nvim_create_user_command("RelayClose", function(o)
+  require("relay.answer").close({ ask = not o.bang })
+end, { bang = true, desc = "relay: end the conversation shown" })
 
 -- The conversations, one to show picked from them.
 vim.api.nvim_create_user_command("RelayConversations", function()

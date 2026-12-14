@@ -82,8 +82,9 @@ The answers buffer is read-only: `i`, `a`, `o` (and capitals) start a
 reply, `<C-c>` stops the answer being written, `]p` and `[p` go to the
 next and previous prompt, `q` closes the window (the conversations
 stay, back with |:RelayAnswers|), `Q` ends the conversation shown and
-forgets it after asking (|vim.ui.select()|; |:RelayClose| and `/close`
-without asking), the pane going on with another, and `g?` lists the
+forgets it after asking (|vim.ui.select()|, as |:RelayClose| and
+`/close` do; `:RelayClose!` without asking), the pane going on with
+another, and `g?` lists the
 keys.
 
                                                        *relay-conversations*
@@ -222,11 +223,12 @@ when Neovim exits; a reply after that resends the thread to a new one.
                         there; its name begins `⑂ `.
 
                                                                 *:RelayClose*
-:RelayClose             Ends the conversation shown and forgets it,
-                        without asking, as `Q` in the answers does after
-                        asking: its agent stopped, the one before it
-                        shown, or the pane closed where there is none.
-                        `/close` in a prompt does the same.
+:RelayClose[!]          Ends the conversation shown and forgets it,
+                        after asking, as `Q` in the answers does; with
+                        `!`, without asking: its agent stopped, the one
+                        before it shown, or the pane closed where there
+                        is none. `/close` in a prompt does the same,
+                        after asking.
 
                                                                 *:RelayPrompt*
 :RelayPrompt            Goes back into the prompt over the answers, in
@@ -406,16 +408,18 @@ q, :RelayReject         Drops the proposal and closes the tab. Closing
                         the proposal window does the same.
 
                                                                 *:RelayRevise*
-r, :RelayRevise         Drops the proposal and opens the prompt to say
-                        what to change: the edit is asked again with
-                        the proposal and what you typed. For an agent's
-                        edit, it is refused as one you will say more
-                        about, and what you type goes to the
-                        conversation.
+r, :RelayRevise         Opens a prompt under the proposal to say what
+                        to change; sent, it drops the proposal and the
+                        edit is asked again with it and what you typed.
+                        For an agent's edit, the edit is refused with
+                        what you typed as why, which the agent reads in
+                        the same turn. Dismissed, the review is left as
+                        it was.
 g?                      Lists the review's keys.
 
-If the file changes while the request is out, the reply goes to the
-unnamed register rather than to a review of lines that may have moved.
+If the file changes while the request is out, the reply opens in a
+scratch buffer in a split rather than in a review of lines that may have
+moved, and no register is touched.
 
 ==============================================================================
 4. SENDING TO AN AGENT                                            *relay-send*
@@ -563,23 +567,29 @@ ask.permissions         The mode a conversation starts in: what else the
                         with `;`, `&&`, `|`, `$(` or a redirection, only
                         as itself), the command shown whole and in its
                         colours, wrapped rather than cut. Refusing a
-                        tool, or answering an edit with `r`, leaves you
-                        typing in the prompt over the answers, to say
-                        what to do instead (`q` on an edit only refuses
-                        it; a tool refused in a tab where the answers
-                        are not shown leaves that tab as it is). A
+                        tool leaves you typing in the prompt over the
+                        answers, to say what to do instead (a tool
+                        refused in a tab where the answers are not
+                        shown leaves that tab as it is). `r` on an edit
+                        asks what to change under the proposal itself
+                        (|:RelayRevise|); `q` only refuses it. A
                         question or an edit up while you are in insert
                         mode or on the command line waits until you
                         leave it: the answer's waiting line says `asked
                         once you stop typing`, and a message does where
-                        the answers are not in sight.
+                        the answers are not in sight. In any mode, it
+                        waits for a pause of 0.6s in your keys, and
+                        once up ignores its keys for 0.5s, so that keys
+                        meant for the code do not answer it.
                         Before an edit to a file with
                         unsaved changes, |vim.ui.select| asks whether to
                         refuse it, save them and have the agent read
                         the file again and redo its edit on them, or
                         discard them and go on, in
                         `"acceptEdits"` too (relay's, so claude still
-                        says each edit; not `"auto"`). A buffer whose
+                        says each edit; not `"auto"`). The review of an
+                        edit is not accepted once the file itself was
+                        changed in it, until that is undone. A buffer whose
                         file the agent changed is read again without
                         asking. claude's own
                         `"acceptEdits"` (edits made without asking),
@@ -633,6 +643,9 @@ prompt.style            How an instruction, a question or a reply is
                         covers none of them (a one-shot edit, without a
                         session, still asks docked); or `"float"`, in
                         the middle of the editor. Default `"dock"`.
+                        In a docked or float prompt, `<Esc>` or `<C-c>`
+                        closes it, what was typed kept for the next
+                        prompt; `:q` drops it.
                         |:RelayChat| always asks over the answers, and
                         so does a reply started from them, which a
                         docked box would cover. There, `/` at the start
@@ -648,7 +661,8 @@ prompt.style            How an instruction, a question or a reply is
                         the prompt is only ever typed in, and the
                         window commands (`<C-w>j`) pass it by. `<C-c>` in it
                         stops the answer being written, what was typed
-                        kept; with none, `<C-c>` or `:q` drops it, and
+                        kept; with none, it leaves as `<Esc>` does. `:q`
+                        drops it, and
                         a question asked meanwhile in the same tab takes
                         over its text; each tab has its own prompt. `<Up>` on its
                         first line takes back the last message queued
@@ -755,8 +769,8 @@ keys.copy               In the answers buffer: copy the code block under
                         (`RelayCopyHint`). Default `gy`.
 keys.reply              In the answers buffer: reply to the answer under
                         the cursor, in its thread (|relay-reply|). In
-                        the review: drop the edit and say what to
-                        change (|:RelayRevise|). Default `r`.
+                        the review: say what to change instead
+                        (|:RelayRevise|). Default `r`.
 keys.mode               In the answers buffer, and in the prompt over it
                         (with the menu up, its previous item): the
                         conversation's next mode (|:RelayMode|).

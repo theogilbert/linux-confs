@@ -1628,7 +1628,8 @@ end
 -- typed in again, `opts.again` taking the messages after. `<Esc>`
 -- leaves it for the answers, open, what was typed kept, to go back to
 -- with any key that starts typing there (`M.resume`), as does going to
--- another window; `<C-c>` or `:q` drops it, back to `opts.origin`.
+-- another window; `<C-c>` stops the answer being written, else leaves
+-- as `<Esc>` does; `:q` drops it, back to `opts.origin`.
 --
 -- `opts` is `{ label, origin, submit, newline, normal, items, paste,
 -- again, unqueue, cycle, mode_key, fork_key, steer_key, busy }`:
@@ -2090,11 +2091,13 @@ function M.draft(opts, on_text)
   end)
   for _, mode in ipairs({ "i", "n" }) do
     map(mode, "<Esc>", leave)
-    -- An answer being written stopped first, what is typed kept: the
-    -- answer says `<C-c>` stops it, and this is where the cursor is.
+    -- An answer being written stopped, what is typed kept: the answer
+    -- says `<C-c>` stops it, and this is where the cursor is. With none,
+    -- left as `<Esc>` leaves it: a `<C-c>` pressed just after the answer
+    -- ended must not lose what was typed.
     map(mode, "<C-c>", function()
       if not (opts.stop and opts.stop()) then
-        drop()
+        leave()
       end
     end)
     map(mode, "<Up>", up)

@@ -113,10 +113,15 @@ local function own_command(typed)
   end
   if typed:match("^%s*/close%s*$") then
     return function()
-      require("relay.answer").close({ ask = false })
+      require("relay.answer").close()
     end
   end
 end
+
+-- What was typed in the docked or float prompt when it was dismissed,
+-- put back in the next one: `<Esc>` is pressed by reflex, and must not
+-- lose an instruction. `:q` drops it.
+local kept = nil
 
 local function with_input(text, label, fn, draft)
   local given = fn
@@ -192,8 +197,12 @@ local function with_input(text, label, fn, draft)
   end
   local origin = vim.api.nvim_get_current_win()
   local forking = false
+  local dismissed = false
+  local text_before = kept
+  kept = nil
   prompt_ui.open({
     title = label,
+    text = text_before,
     multiline = true,
     -- `/` at the start offers the agent's slash commands.
     items = command_items,
@@ -206,6 +215,10 @@ local function with_input(text, label, fn, draft)
     normal = config.keys.normal,
     paste = paste_options(),
   }, function(typed, shown)
+    if dismissed then
+      kept = typed ~= "" and typed or nil
+      return
+    end
     if typed == "" then
       return
     end
@@ -221,6 +234,18 @@ local function with_input(text, label, fn, draft)
   -- Fork mode, as over the answers: `⑂ fork` at the right while it is
   -- on.
   local buf = prompt_ui.buf
+  -- Dismissed, what was typed kept: answered as `dismissed`, so that a
+  -- long paste comes back whole rather than as its placeholder.
+  if buf then
+    local function dismiss()
+      dismissed = true
+      prompt_ui.accept()
+    end
+    for _, lhs in ipairs({ "<Esc>", "<C-c>" }) do
+      vim.keymap.set({ "i", "n" }, lhs, dismiss, { buffer = buf, nowait = true, silent = true })
+    end
+    vim.keymap.set("n", "q", dismiss, { buffer = buf, nowait = true, silent = true })
+  end
   local key = config.keys.fork
   if buf and key and key ~= "" then
     local ns = vim.api.nvim_create_namespace("relay.fork_mode")
@@ -269,6 +294,11 @@ function post(th, text, shown, opts)
   if not ok then
     section.fail(err)
   end
+end
+
+--- `text` to conversation `th`, as if typed in its prompt.
+function M.say(th, text)
+  post(th, text, nil, {})
 end
 
 -- Calls `go` once thread `th` is settled: one from before nvim
@@ -406,11 +436,17 @@ function propose(buf, ctx, label, text, rounds)
       return
     end
     -- The reply was written for the file as it was; the lines it
-    -- replaces may have moved since. Kept, so it is not lost.
+    -- replaces may have moved since. Shown in a scratch buffer, so it
+    -- is not lost, and no register the user holds is overwritten.
     if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
-      vim.fn.setreg('"', lines, "l")
+      local scratch = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(scratch, 0, -1, false, lines)
+      vim.bo[scratch].filetype = vim.bo[buf].filetype
+      vim.bo[scratch].bufhidden = "wipe"
+      vim.cmd("belowright split")
+      vim.api.nvim_win_set_buf(0, scratch)
       return notify(
-        "the file changed while waiting; the reply is in the unnamed register",
+        "the file changed while waiting; the reply is in a scratch buffer",
         vim.log.levels.WARN
       )
     end
@@ -418,17 +454,15 @@ function propose(buf, ctx, label, text, rounds)
     vim.list_extend(proposal, lines)
     vim.list_extend(proposal, before, last + 1, #before)
     require("relay.review").open(buf, proposal, first, {
-      on_reply = function()
-        with_input(nil, (label:gsub("^edit", "revise")), function(feedback)
-          if not vim.api.nvim_buf_is_valid(buf) then
-            return
-          end
-          local more = vim.list_extend({}, rounds)
-          table.insert(more, { lines = lines, feedback = feedback })
-          -- Gathered again: the file may have changed while typing.
-          local again = context.gather(buf, ctx.range, nil, { near = false })
-          propose(buf, again, label, text, more)
-        end)
+      on_reply = function(feedback)
+        if not vim.api.nvim_buf_is_valid(buf) then
+          return
+        end
+        local more = vim.list_extend({}, rounds)
+        table.insert(more, { lines = lines, feedback = feedback })
+        -- Gathered again: the file may have changed while typing.
+        local again = context.gather(buf, ctx.range, nil, { near = false })
+        propose(buf, again, label, text, more)
       end,
     })
   end)

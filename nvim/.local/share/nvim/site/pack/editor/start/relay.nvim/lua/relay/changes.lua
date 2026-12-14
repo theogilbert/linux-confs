@@ -39,7 +39,19 @@ function M.snapshot(root)
   -- From a copy of the index, so only the files changed since it was
   -- written are read again.
   local tmp = vim.fn.tempname()
-  vim.uv.fs_copyfile(vim.trim(index), tmp)
+  index = vim.trim(index)
+  vim.uv.fs_copyfile(index, tmp)
+  -- With the index's own times: git takes a file whose stat data matches
+  -- its entry as unchanged, unless the entry is as new as the index
+  -- ("racily clean"). A copy dated now would hide an edit of the same
+  -- size made in the second the index was written.
+  local st = vim.uv.fs_stat(index)
+  if st then
+    local function at(t)
+      return t.sec + t.nsec / 1e9
+    end
+    vim.uv.fs_utime(tmp, at(st.atime), at(st.mtime))
+  end
   local env = { GIT_INDEX_FILE = tmp }
   local tree
   if git({ "add", "--all", "--", "." }, { cwd = root, env = env }) then

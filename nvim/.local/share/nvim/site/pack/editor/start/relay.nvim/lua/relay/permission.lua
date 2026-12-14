@@ -288,14 +288,50 @@ local function typing()
   return vim.fn.mode():find("^[iRc]") ~= nil
 end
 
+-- How long no key is pressed before a question is put up, in
+-- milliseconds: keys meant for the code do not answer it.
+M.QUIET = 600
+
+-- `go()` once no key has been pressed for `M.QUIET`. Keys are watched
+-- only meanwhile, nothing on them the rest of the time.
+local quiet
+local function after_quiet(go)
+  if quiet then
+    return
+  end
+  local ns = vim.api.nvim_create_namespace("relay.permission.quiet")
+  local timer = assert(vim.uv.new_timer())
+  quiet = timer
+  local function arm()
+    timer:stop()
+    timer:start(
+      M.QUIET,
+      0,
+      vim.schedule_wrap(function()
+        if quiet ~= timer then
+          return
+        end
+        quiet = nil
+        vim.on_key(nil, ns)
+        timer:close()
+        go()
+      end)
+    )
+  end
+  vim.on_key(arm, ns)
+  arm()
+end
+
 -- The next question asked, the first of those that belong in this tab:
 -- one from a conversation in another waits for the user to go there,
--- and any waits while the user types, until they stop.
+-- and any waits while the user types, until they stop, then for a
+-- pause in their keys.
 local deferred = false
 local function advance()
   -- Held while the user typed, who has gone to another tab since: back
-  -- to wait for its own.
+  -- to wait for its own, and for a pause again there.
   if current and not current.started and not here(current) then
+    current.quiet = nil
     table.insert(queue, 1, current)
     current = nil
   end
@@ -320,19 +356,35 @@ local function advance()
             .info(("%s waits for you: asked once you stop typing"):format(current.agent or "the agent"))
         end
         -- Insert mode to the command line (`<C-o>:`) is typing still.
-        vim.api.nvim_create_autocmd("ModeChanged", {
-          group = vim.api.nvim_create_augroup("relay.permission.typing", { clear = true }),
+        -- Not ModeChanged alone: a `:normal` run in another window
+        -- while the user types (the answers scrolled as they stream)
+        -- leaves nvim thinking insert mode was left already, and the
+        -- `<Esc>` that does leave it fires none. Looked at on the next
+        -- tick, InsertLeave and CmdlineLeave coming before the mode
+        -- has changed.
+        local group = vim.api.nvim_create_augroup("relay.permission.typing", { clear = true })
+        vim.api.nvim_create_autocmd({ "ModeChanged", "InsertLeave", "CmdlineLeave" }, {
+          group = group,
           callback = function()
-            if typing() then
-              return
-            end
-            deferred = false
-            vim.schedule(advance)
-            return true
+            vim.schedule(function()
+              if not deferred or typing() then
+                return
+              end
+              deferred = false
+              vim.api.nvim_clear_autocmds({ group = group })
+              advance()
+            end)
           end,
         })
       end
       return
+    end
+    if not current.quiet then
+      local item = current
+      return after_quiet(function()
+        item.quiet = true
+        advance()
+      end)
     end
     current.started = true
     current.run()
@@ -373,9 +425,10 @@ local function said_no(asked)
   end)
 end
 
--- How long a question that comes up while the user types ignores its
--- keys, in milliseconds: for those asked as the user sends a message
--- (`relay.settle`). A tool's question waits for them to stop instead.
+-- How long a question ignores its keys once it is up, in
+-- milliseconds: a key pressed just as it came up is not its answer. A
+-- tool's question and an edit's review have it always, those asked as
+-- the user sends a message (`relay.settle`) when they were typing.
 M.GUARD = 500
 
 -- Out of insert mode, for a question or a review about to take the
@@ -400,6 +453,7 @@ local function review(req, c, item, answer)
   local hunks = diff(c.old, c.new, { result_type = "indices" })
   local first = hunks[1] and math.max(1, hunks[1][3]) or 1
   local state = require("relay.review").open(buf, new, first, {
+    guard = M.GUARD,
     title = ("relay: %s wants to edit this file"):format(req.agent or "the agent"),
     on_accept = function(lines)
       local text, input = updated(req, c, lines)
@@ -414,13 +468,18 @@ local function review(req, c, item, answer)
       end
       answer(true, input)
     end,
-    -- `q` refuses it; `r` refuses it and says what to change instead.
+    -- `q` refuses it; `r` refuses it, saying what to change instead.
     on_reject = function()
       answer(false, "The user refused this edit.")
     end,
-    on_reply = function()
-      answer(false, "The user refused this edit and will say what to change.")
-      said_no(true)
+    -- What to change, as a message typed while the agent waits: the
+    -- refusal, and its other questions', with it as why.
+    on_reply = function(text)
+      local th = req.session and require("relay.history").holding(req.session)
+      if th and th.held and th:busy() then
+        return require("relay").say(th, text)
+      end
+      answer(false, "The user refused this edit, and says: " .. text)
     end,
   })
   item.dismiss = function()
@@ -519,6 +578,7 @@ local function confirm(req, granted, item, answer)
     detail = { detail },
     wrap = true,
     choices = { "&Deny", "Allow &once", ("&Always allow %s here"):format(what) },
+    guard = M.GUARD,
   })
   item.dismiss = function()
     if c.win then
@@ -562,6 +622,7 @@ local function offer_ask(req, item, answer, yes)
       detail = { { { t.call, "RelayToolCall" } } },
       wrap = true,
       choices = { "&Keep read-only", "&Switch to ask mode" },
+      guard = M.GUARD,
     }
   )
   item.dismiss = function()

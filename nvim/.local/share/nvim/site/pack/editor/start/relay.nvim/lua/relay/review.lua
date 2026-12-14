@@ -35,13 +35,20 @@ local function close(state)
     return
   end
   state.closed = true
+  -- The prompt asking what to change goes with it.
+  local prompt = package.loaded["common.prompt"]
+  if prompt and state.prompt and prompt.buf == state.prompt then
+    prompt.cancel()
+  end
   if state.uatis then
     state.uatis.close()
   end
   -- Closed without accepting: refused, for a caller that asked to be
   -- told; or answered with what to change instead.
   if state.replied then
-    vim.schedule(state.on_reply)
+    vim.schedule(function()
+      state.on_reply(state.replied)
+    end)
   elseif not state.accepted and state.on_reject then
     vim.schedule(state.on_reject)
   end
@@ -57,6 +64,15 @@ local function accept(state)
   -- A caller that writes the edit itself (an agent asking permission)
   -- gets the proposal as it now stands, touched up or not.
   if state.on_accept then
+    -- The agent writes the file itself, over what the buffer holds:
+    -- changed during the review, nvim would then ask which to keep.
+    if
+      vim.api.nvim_buf_is_valid(state.buf)
+      and not vim.deep_equal(vim.api.nvim_buf_get_lines(state.buf, 0, -1, false), state.lines)
+    then
+      notify.warn("the file changed during the review; undo that to accept, or reject the edit")
+      return
+    end
     local lines = vim.api.nvim_buf_get_lines(state.review, 0, -1, false)
     state.accepted = true
     close(state)
@@ -84,22 +100,50 @@ end
 --
 -- `opts.on_accept(lines)` takes the place of applying the proposal to
 -- `buf`, and `opts.on_reject()` is called when it is dropped or its tab
--- closed; `opts.title` is what the winbar calls it. `opts.on_reply()`,
--- when given, is what `keys.reply` does once the review is closed: ask
--- what to change.
+-- closed; `opts.title` is what the winbar calls it. `opts.on_reply(text)`,
+-- when given, makes `keys.reply` ask what to change, in a prompt docked
+-- under the proposal, and is called with it once the review is closed.
+-- `opts.guard`: milliseconds after it opens that its keys do nothing
+-- (its commands are typed, not stray).
 function M.open(buf, proposal, line, opts)
   opts = opts or {}
+  local opened = vim.uv.now()
+  local function guarded(fn)
+    return function()
+      if opts.guard and vim.uv.now() - opened < opts.guard then
+        return
+      end
+      fn()
+    end
+  end
   require("relay.permission").stop_typing()
   local state = {
     buf = buf,
     tick = vim.api.nvim_buf_get_changedtick(buf),
+    lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false),
     on_accept = opts.on_accept,
     on_reject = opts.on_reject,
     on_reply = opts.on_reply,
   }
+  -- Asked over the review, still in sight: answered, it closes with
+  -- what was typed; dismissed, the review is left as it was.
   local function reply()
-    state.replied = true
-    close(state)
+    local prompt = require("common.prompt")
+    prompt.open({
+      title = "what to change",
+      multiline = true,
+      dock = config.prompt.style ~= "float" and vim.api.nvim_get_current_win() or nil,
+      submit = config.keys.submit,
+      newline = config.keys.newline,
+      normal = config.keys.normal,
+    }, function(text)
+      if text == "" or state.closed then
+        return
+      end
+      state.replied = text
+      close(state)
+    end)
+    state.prompt = prompt.buf
   end
 
   local rb = vim.api.nvim_create_buf(false, true)
@@ -114,21 +158,21 @@ function M.open(buf, proposal, line, opts)
   local keys = {
     {
       config.keys.accept,
-      function()
+      guarded(function()
         accept(state)
-      end,
+      end),
       "apply this edit",
     },
     {
       config.keys.reject,
-      function()
+      guarded(function()
         close(state)
-      end,
+      end),
       "drop this edit",
     },
   }
   if state.on_reply then
-    table.insert(keys, { config.keys.reply, reply, "drop this edit and say what to change" })
+    table.insert(keys, { config.keys.reply, guarded(reply), "say what to change instead" })
     vim.api.nvim_buf_create_user_command(rb, "RelayRevise", reply, {
       desc = "relay: drop this edit and say what to change",
     })

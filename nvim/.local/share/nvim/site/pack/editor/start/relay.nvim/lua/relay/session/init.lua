@@ -5,8 +5,10 @@
 -- names the module under `relay.session` that speaks to it. Each one
 -- returns an object with the same methods:
 --
---   send(text, { on_text, on_thinking, on_tool, on_tool_done, on_held, on_done })
---     one turn: the reply as it arrives (`on_text(chunk)`), what it
+--   send(text, { on_text, on_thinking, on_tool, on_tool_done, on_held, on_phase, on_done })
+--     one turn: where it has got to (`on_phase(name)`: "starting",
+--     "opening" for an ACP agent, "sent", "replying"), the reply as it
+--     arrives (`on_text(chunk)`), what it
 --     thinks meanwhile where it says (`on_thinking(chunk)`), each tool
 --     it calls (`on_tool({ id, name, input })`) and what that gave back
 --     (`on_tool_done(id, { error, content, meta })`), whether it waits

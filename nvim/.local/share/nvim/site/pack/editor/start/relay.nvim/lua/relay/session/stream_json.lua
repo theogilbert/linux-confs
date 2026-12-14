@@ -76,6 +76,13 @@ end
 
 -- One event off stdout, while a turn is running.
 function Session:event(ev)
+  -- A message sent mid-turn that the turn ended without: claude answers
+  -- it as a turn of its own, whose events wait for relay to give it
+  -- one (`send` with `written`).
+  if not self.turn and self.carry then
+    table.insert(self.carry, ev)
+    return
+  end
   if ev.type == "control_request" and type(ev.request) == "table" then
     if ev.request.subtype == "can_use_tool" then
       self:can_use_tool(ev.request_id, ev.request)
@@ -86,6 +93,10 @@ function Session:event(ev)
   -- the MCP servers it is configured with -- one that did not connect
   -- said once.
   if ev.type == "system" and ev.subtype == "init" then
+    -- Up, its MCP servers connected: what it was sent is with the
+    -- model now.
+    self.inited = true
+    self:phase("sent")
     self.info.model = ev.model or self.info.model
     self.info.session_id = ev.session_id or self.info.session_id
     self.warned = self.warned or {}
@@ -126,6 +137,10 @@ function Session:event(ev)
   if ev.type == "stream_event" then
     local e = ev.event or {}
     local delta = e.delta or {}
+    -- The model's reply begun: no longer waiting on the request.
+    if e.type == "message_start" then
+      self:phase("replying")
+    end
     if e.type == "content_block_delta" and delta.type == "text_delta" and delta.text then
       table.insert(turn.chunks, delta.text)
       if turn.on_text then
@@ -156,8 +171,18 @@ function Session:event(ev)
       end
     end
   elseif ev.type == "user" then
-    -- What a slash command said (`/compact`, `/model`), as the answer.
     local said = type((ev.message or {}).content) == "string" and ev.message.content
+    -- A message claude has taken in (`--replay-user-messages`): one
+    -- sent mid-turn, taken into this turn, at its next step.
+    if ev.isReplay then
+      local steer = self.steers[1]
+      if said and steer and steer.text == said then
+        table.remove(self.steers, 1)
+        steer.on_taken()
+      end
+      return
+    end
+    -- What a slash command said (`/compact`, `/model`), as the answer.
     if said then
       local out = said:match("<local%-command%-stdout>(.-)</local%-command%-stdout>")
       if out and vim.trim(out) ~= "" then
@@ -229,6 +254,9 @@ function Session:finish(err, text, meta)
   for _, withdraw in ipairs(turn.asking) do
     withdraw()
   end
+  if #self.steers > 0 then
+    self.carry = self.carry or {}
+  end
   turn.on_done(err, text, meta)
 end
 
@@ -238,9 +266,40 @@ function Session:write(obj)
   end
 end
 
+-- Tells the turn running where it has got to: "starting" (the process
+-- not up yet), "sent", "replying". Each once in a row.
+function Session:phase(name)
+  local turn = self.turn
+  if turn and turn.on_phase and turn.phase ~= name then
+    turn.phase = name
+    turn.on_phase(name)
+  end
+end
+
+--- `text` sent while a turn runs, for claude to take in at its next
+--- step (after a tool) -- `on_taken()` then, its reply going on in
+--- this turn -- or to answer once this turn is over, as the next one,
+--- which relay then gives a turn with `send(text, { written = true })`.
+--- False when no turn is running.
+function Session:steer(text, on_taken)
+  if not self.turn or not self:alive() then
+    return false
+  end
+  table.insert(self.steers, { text = text, on_taken = on_taken })
+  self:write({ type = "user", message = { role = "user", content = text } })
+  return true
+end
+
+-- `cbs.written`: the message is one `steer` sent, which claude answers
+-- now; the events it has already given for it are gone through.
 function Session:send(text, cbs)
   if self.turn or not self:alive() then
     return false
+  end
+  local carry
+  if cbs.written then
+    table.remove(self.steers, 1)
+    carry, self.carry = self.carry or {}, nil
   end
   self.turn = {
     chunks = {},
@@ -251,9 +310,11 @@ function Session:send(text, cbs)
     on_tool_done = cbs.on_tool_done,
     on_held = cbs.on_held,
     on_plan = cbs.on_plan,
+    on_phase = cbs.on_phase,
     on_done = cbs.on_done,
     edits = cbs.edits,
   }
+  self:phase(self.inited and "sent" or "starting")
   -- A turn the agent goes quiet in for `timeout` is stopped like a
   -- cancelled one, and says why.
   local timer = vim.uv.new_timer()
@@ -267,7 +328,19 @@ function Session:send(text, cbs)
     end
   end)
   timer:start(config.timeout, 0, turn.expire)
-  self:write({ type = "user", message = { role = "user", content = text } })
+  if not carry then
+    self:write({ type = "user", message = { role = "user", content = text } })
+    return true
+  end
+  -- Ended with what was carried, another message sent mid-turn after
+  -- it: the rest is carried for that one.
+  while #carry > 0 do
+    self:event(table.remove(carry, 1))
+    if not self.turn and self.carry then
+      vim.list_extend(self.carry, carry)
+      break
+    end
+  end
   return true
 end
 
@@ -337,9 +410,16 @@ end
 -- `{ mode, agent, model }`, what it starts as.
 function M.start(cmd, opts)
   opts = opts or {}
+  -- Each message echoed as claude takes it in: how a message sent
+  -- mid-turn is known to be in this turn or the next.
+  if not vim.tbl_contains(cmd, "--replay-user-messages") then
+    cmd = vim.list_extend(vim.list_extend({}, cmd), { "--replay-user-messages" })
+  end
   local self = setmetatable({
     plan = require("relay.plan").new(),
     requests = 0,
+    -- The messages sent mid-turn (`steer`) not yet taken in, in order.
+    steers = {},
     stderr = {},
     granted = {},
     info = { agent = opts.agent or "claude", model = opts.model, mode = opts.mode or "read" },

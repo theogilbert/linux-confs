@@ -447,6 +447,11 @@ function Thread:ask(question, section, attach, display, opts)
     self.last = section
     return true
   end
+  -- Sent now while it is still answering (`opts.now`): taken in by
+  -- the turn running, where the agent can.
+  if self:busy() and opts and opts.now then
+    return self:steer(question, section, attach, display, opts, plain)
+  end
   -- Typed while it is still answering: sent once the answer is done.
   if self:busy() then
     self.queued = self.queued or {}
@@ -515,12 +520,29 @@ function Thread:ask(question, section, attach, display, opts)
   local snap = not command and config.answer.changes and require("relay.changes").start() or nil
   local tooled = false
   local bell = require("relay.bell")
+  -- What the waiting line says at each step the agent reports.
+  local who = require("relay.backend").label()
+  local phases = {
+    starting = (resume or fork) and ("starting %s to resume the conversation"):format(who)
+      or #self.turns > 0 and ("starting %s, the thread resent to it"):format(who)
+      or ("starting %s"):format(who),
+    opening = (resume or fork) and ("%s is loading the conversation"):format(who)
+      or ("%s is opening a conversation"):format(who),
+    sent = ("waiting for %s"):format(who),
+    replying = ("%s is replying"):format(who),
+  }
   self.agent:send(message, {
     edits = (opts or {}).edits,
+    written = (opts or {}).written,
     on_text = section.stream,
     on_thinking = section.think,
     on_plan = section.plan,
     on_warning = section.warn,
+    on_phase = function(phase)
+      if phases[phase] then
+        section.phase(phases[phase])
+      end
+    end,
     on_tool = function(call)
       tooled = true
       section.tool(call)
@@ -602,7 +624,14 @@ function Thread:ask(question, section, attach, display, opts)
         line = section.line,
         command = command or nil,
       }
-      local turn = turn_of(entry, question)
+      -- What was said while it answered, in the turn as resent.
+      local resent = question
+      for _, item in ipairs(entry.items) do
+        if item.kind == "steer" then
+          resent = resent .. "\n\n(Said while you were answering:) " .. item.text
+        end
+      end
+      local turn = turn_of(entry, resent)
       if turn then
         table.insert(self.turns, turn)
       end
@@ -620,12 +649,89 @@ function Thread:ask(question, section, attach, display, opts)
   return true
 end
 
+-- The messages sent now, ahead in the queue of those that wait for
+-- the answer: how many there are.
+function Thread:steering()
+  local n = 0
+  for _, q in ipairs(self.queued or {}) do
+    if not (q[5] and q[5].now) then
+      break
+    end
+    n = n + 1
+  end
+  return n
+end
+
+--- The section a message sent now (`opts.now`) goes under while it is
+--- answering: the answer, or the last message sent now; ahead of those
+--- queued.
+function Thread:steer_after()
+  if not self:busy() then
+    return self.last
+  end
+  local n = self:steering()
+  return n > 0 and self.queued[n][2] or self.sections[#self.sections]
+end
+
+-- `question` sent while it is answering, not queued for the answer's
+-- end. To an agent that can take it in mid-turn (claude), written now:
+-- once taken in, shown in the answer and its own section dropped; if
+-- the turn ends first, the agent answers it next, in that section. To
+-- one that cannot, the answer is stopped and it is sent then. A
+-- message that is not plain (a slash command, code sent along) is
+-- queued as ever.
+function Thread:steer(question, section, attach, display, opts, plain)
+  self.queued = self.queued or {}
+  local entry = { question, section, attach, display, opts }
+  local n = self:steering()
+  table.insert(self.queued, n + 1, entry)
+  if #self.queued == n + 1 then
+    self.last = section
+  end
+  local running = self.sections[#self.sections]
+  local function taken()
+    for i, q in ipairs(self.queued or {}) do
+      if q == entry then
+        table.remove(self.queued, i)
+        break
+      end
+    end
+    section.remove()
+    if self.last == section then
+      local before = self.queued[#self.queued]
+      self.last = before and before[2] or running
+    end
+    running.steered(display or question)
+  end
+  if not plain then
+    opts.now = nil
+    table.remove(self.queued, n + 1)
+    table.insert(self.queued, entry)
+    self.last = section
+    section.wait("queued, sent once the answer is done")
+    return true
+  end
+  local message = question
+  if self.switched then
+    message = prompt.switched(self.mode, session.tools_named()) .. "\n\n" .. question
+    self.switched = nil
+  end
+  if self.agent.steer and self.agent:steer(message, taken) then
+    opts.written = true
+    section.wait("sent, taken in at the agent's next step")
+    return true
+  end
+  section.wait("sent once the answer stops")
+  self.agent:cancel()
+  return true
+end
+
 -- The last message queued, taken back to be typed again: out of the
 -- queue and the answers. Its text, or nil where there is none, or it
 -- is not a message as typed (an edit, code sent along) and stays.
 function Thread:unqueue()
   local q = self.queued and self.queued[#self.queued]
-  if not q or (q[3] and q[3] ~= "") or (q[5] and q[5].edits) then
+  if not q or (q[3] and q[3] ~= "") or (q[5] and (q[5].edits or q[5].now)) then
     return nil
   end
   table.remove(self.queued)

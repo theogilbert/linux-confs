@@ -88,6 +88,10 @@ local function call_of(u, known)
   return call
 end
 
+-- The updates that say the agent has begun on what it was sent.
+local REPLYING =
+  { agent_message_chunk = true, agent_thought_chunk = true, tool_call = true, plan = true }
+
 function Session:update(u)
   local turn = self.turn
   if type(u) ~= "table" then
@@ -165,6 +169,9 @@ function Session:update(u)
   end
   if not turn then
     return
+  end
+  if REPLYING[u.sessionUpdate] then
+    self:phase("replying")
   end
   if u.sessionUpdate == "agent_message_chunk" then
     local text = text_of(u.content)
@@ -484,8 +491,20 @@ end
 -- Sent with why its tool was refused, when that ended its turn.
 local GO_ON = "Tell the user what you could not do, and go on without it where you can."
 
+-- Tells the turn running where it has got to: "starting" (the agent
+-- not up yet), "opening" (its conversation being made or loaded),
+-- "sent", "replying". Each once in a row.
+function Session:phase(name)
+  local turn = self.turn
+  if turn and turn.on_phase and turn.phase ~= name then
+    turn.phase = name
+    turn.on_phase(name)
+  end
+end
+
 function Session:prompt(text)
   local turn = self.turn
+  self:phase("sent")
   -- ACP has no room for why a tool was refused, and copilot takes it
   -- for the user's cancelling: said with the next message.
   if self.untold then
@@ -536,10 +555,12 @@ function Session:send(text, cbs)
     on_tool_done = cbs.on_tool_done,
     on_held = cbs.on_held,
     on_plan = cbs.on_plan,
+    on_phase = cbs.on_phase,
     on_done = cbs.on_done,
     on_warning = cbs.on_warning,
     edits = cbs.edits,
   }
+  self:phase(self.opening and self.stage or "sent")
   if cbs.on_warning then
     for _, w in ipairs(self.warnings or {}) do
       cbs.on_warning(w)
@@ -775,6 +796,8 @@ function M.start(cmd, opts)
     refused = {},
     stderr = {},
     opening = true,
+    -- How far the opening has got: "starting", then "opening".
+    stage = "starting",
     plan = require("relay.plan").new(),
     name = vim.fn.fnamemodify(cmd[1], ":t"),
   }, Session)
@@ -846,6 +869,8 @@ function M.start(cmd, opts)
     if opts.listing then
       return self:ready(nil)
     end
+    self.stage = "opening"
+    self:phase("opening")
     -- A conversation picked up by its id: by `session/resume` where the
     -- agent has it and what was said is not wanted, by `session/load`
     -- otherwise, what it replays kept in `history` -- `{ question,

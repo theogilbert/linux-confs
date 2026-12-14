@@ -15,6 +15,13 @@ function M.current()
   return current or config.default_backend
 end
 
+--- The backend that answers as the waiting line names it, with its
+--- model: "claude (opus)".
+function M.label()
+  local spec = config.backends[M.current()] or {}
+  return M.current() .. (spec.model and (" (" .. spec.model .. ")") or "")
+end
+
 --- Makes `name` the backend that answers; nil goes back to the default.
 function M.use(name)
   current = name

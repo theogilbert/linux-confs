@@ -25,6 +25,7 @@ relay-keys.approvals	relay.txt	/*relay-keys.approvals*
 relay-keys.fork	relay.txt	/*relay-keys.fork*
 relay-keys.normal	relay.txt	/*relay-keys.normal*
 relay-keys.revert	relay.txt	/*relay-keys.revert*
+relay-keys.steer	relay.txt	/*relay-keys.steer*
 relay-mcp	relay.txt	/*relay-mcp*
 relay-plan	relay.txt	/*relay-plan*
 relay-reply	relay.txt	/*relay-reply*

@@ -33,6 +33,12 @@ local PLAN = {
 
 local OUTPUT = 20
 local ns = vim.api.nvim_create_namespace("relay.answer")
+-- The spinner before the waiting line: drawn, not text, so turning it
+-- touches no line and the line reads the same in the buffer.
+local spin_ns = vim.api.nvim_create_namespace("relay.answer.spinner")
+local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+-- How often it turns, in milliseconds.
+local SPIN_MS = 100
 
 -- A question is grey until its answer is in, then plain text: the way
 -- Claude Code shows a prompt it has not got to yet. `default`, so a
@@ -70,6 +76,9 @@ hl.define({
   -- The line that says what is waited for, set apart from the grey
   -- of the prompt under it.
   RelayWaiting = { link = "DiagnosticInfo" },
+  -- The same line while it waits on the user, asked whether a tool may
+  -- run: a bright orange, bold, so it is not missed.
+  RelayWaitingUser = { fg = "#ff8700", ctermfg = 208, bold = true },
   RelayError = { link = "DiagnosticError" },
   -- What the agent warned of, on its own line above the answer.
   RelayWarning = { link = "DiagnosticWarn" },
@@ -1622,7 +1631,10 @@ end
 -- another window; `<C-c>` or `:q` drops it, back to `opts.origin`.
 --
 -- `opts` is `{ label, origin, submit, newline, normal, items, paste,
--- again, unqueue, cycle, mode_key, fork_key }`: `normal` the insert-mode key
+-- again, unqueue, cycle, mode_key, fork_key, steer_key, busy }`:
+-- `steer_key` sends what is typed now, while the conversation is
+-- answering (`on_text(text, shown, { now = true })`), `busy()` whether
+-- it is; `normal` the insert-mode key
 -- back to the answers; `items(line)` the menu for the first line as
 -- typed (the agent's slash commands), and the column it
 -- replaces from; `paste` as `common.paste` takes it, a long paste
@@ -1663,6 +1675,9 @@ function M.draft(opts, on_text)
     end
     local sub = type(opts.submit) == "table" and opts.submit[1] or opts.submit
     table.insert(keys, pretty(sub or "<CR>") .. " send")
+    if opts.steer_key and opts.steer_key ~= "" and opts.busy and opts.busy() then
+      table.insert(keys, pretty(opts.steer_key) .. " send now")
+    end
     table.insert(keys, "esc leave")
     if opts.cycle and opts.mode_key and opts.mode_key ~= "" then
       table.insert(keys, pretty(opts.mode_key) .. " mode")
@@ -1923,7 +1938,8 @@ function M.draft(opts, on_text)
   -- Where `<Up>` has got to in what was sent, and what was being typed
   -- before it; nil while typing.
   local recalled
-  local function send()
+  -- `now`: sent while it answers, not queued (`opts.steer_key`).
+  local function send(now)
     if done then
       return
     end
@@ -1942,6 +1958,9 @@ function M.draft(opts, on_text)
     recalled = nil
     local how = me.forking and { fork = true } or nil
     me.forking = false
+    if now == true then
+      how = vim.tbl_extend("force", how or {}, { now = true })
+    end
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
     decorate()
     place()
@@ -2066,6 +2085,9 @@ function M.draft(opts, on_text)
   end
   map("i", opts.submit or "<CR>", send)
   map("n", "<CR>", send)
+  map({ "i", "n" }, opts.steer_key, function()
+    send(true)
+  end)
   for _, mode in ipairs({ "i", "n" }) do
     map(mode, "<Esc>", leave)
     -- An answer being written stopped first, what is typed kept: the
@@ -2314,6 +2336,25 @@ function M.start(question, about)
   local anchor = vim.api.nvim_buf_set_extmark(buf, ns, first + #head - lead - 2, 0, {})
   local count = 1
   local wait_mark
+  local spin_mark
+  local frame = 1
+  -- The spinner on the waiting line at `w`, or none while it waits on
+  -- the user: that line is orange and still, to be seen as asking.
+  local function spin(w)
+    if held or not w then
+      if spin_mark then
+        vim.api.nvim_buf_del_extmark(buf, spin_ns, spin_mark)
+        spin_mark = nil
+      end
+      return
+    end
+    spin_mark = vim.api.nvim_buf_set_extmark(buf, spin_ns, w, 0, {
+      id = spin_mark,
+      virt_text = { { SPINNER[frame] .. " ", "RelayWaiting" } },
+      virt_text_pos = "inline",
+      right_gravity = false,
+    })
+  end
   local function region()
     local row = vim.api.nvim_buf_get_extmark_by_id(buf, ns, anchor, {})[1]
     return row and row + 1
@@ -2649,6 +2690,16 @@ function M.start(question, about)
         end
         table.insert(folds, { from = top, to = #lines - 1, level = 1, state = item })
         last = "changes"
+      elseif item.kind == "steer" then
+        -- A message sent while it answered, where the agent took it in.
+        if #lines > 0 then
+          table.insert(lines, "")
+        end
+        for _, l in ipairs(vim.split(vim.trim(item.text), "\n", { plain = true })) do
+          table.insert(lines, "> " .. l)
+          mark(#lines - 1, 0, #lines[#lines], "RelayQuestion")
+        end
+        last = "steer"
       elseif item.kind == "warning" then
         if #lines > 0 then
           table.insert(lines, "")
@@ -2785,13 +2836,17 @@ function M.start(question, about)
       wait_mark = vim.api.nvim_buf_set_extmark(buf, ns, w, 0, {
         id = wait_mark,
         end_row = w + 1,
-        hl_group = "RelayWaiting",
+        hl_group = held and "RelayWaitingUser" or "RelayWaiting",
         hl_eol = true,
         priority = 200,
       })
-    elseif wait_mark then
-      vim.api.nvim_buf_del_extmark(buf, ns, wait_mark)
-      wait_mark = nil
+      spin(w)
+    else
+      if wait_mark then
+        vim.api.nvim_buf_del_extmark(buf, ns, wait_mark)
+        wait_mark = nil
+      end
+      spin(nil)
     end
     if foot then
       vim.api.nvim_buf_set_extmark(buf, drawn_ns, row + count - 1, 0, {
@@ -2835,8 +2890,11 @@ function M.start(question, about)
     placed = first + 1
   end
 
-  -- The seconds count up, so a slow reply is seen to be waited on.
+  -- The spinner turns, so the wait is seen to be going on, and the
+  -- seconds count up, so a slow one is seen to be slow: the line drawn
+  -- again only when the second changes, the spinner alone otherwise.
   local timer = vim.uv.new_timer()
+  local shown_secs = 0
   local function stop()
     if timer then
       timer:stop()
@@ -2845,8 +2903,8 @@ function M.start(question, about)
     end
   end
   timer:start(
-    1000,
-    1000,
+    SPIN_MS,
+    SPIN_MS,
     vim.schedule_wrap(function()
       if not timer then
         return
@@ -2854,7 +2912,14 @@ function M.start(question, about)
       if not vim.api.nvim_buf_is_valid(buf) then
         return stop()
       end
-      render(true)
+      frame = frame % #SPINNER + 1
+      local secs = math.floor((vim.uv.now() - began) / 1000)
+      if secs ~= shown_secs or not wait_mark then
+        shown_secs = secs
+        render(true)
+      else
+        spin(vim.api.nvim_buf_get_extmark_by_id(buf, ns, wait_mark, {})[1])
+      end
     end)
   )
   if about.restored then
@@ -2887,9 +2952,20 @@ function M.start(question, about)
   function section.wait(text)
     about.waiting = text or planned
     began = vim.uv.now()
+    shown_secs = 0
     if timer and vim.api.nvim_buf_is_valid(buf) then
       render(true)
     end
+  end
+
+  -- Where the agent has got to ("starting claude", "claude is
+  -- replying"): what the line says it waits for, the clock kept going.
+  function section.phase(text)
+    if not live() then
+      return
+    end
+    about.waiting = text
+    render(true)
   end
 
   function section.stream(chunk)
@@ -2905,6 +2981,16 @@ function M.start(question, about)
     if activity == "thinking" then
       activity = nil
     end
+    render(true)
+  end
+
+  -- A message sent while it answers, taken in by the agent: quoted in
+  -- the answer where it was, the reply going on under it.
+  function section.steered(text)
+    if not live() then
+      return
+    end
+    table.insert(items, { kind = "steer", text = text })
     render(true)
   end
 
@@ -3158,7 +3244,7 @@ function M.start(question, about)
         })
       elseif item.kind == "thinking" and vim.trim(item.text) ~= "" then
         table.insert(out, { kind = "thinking", text = item.text })
-      elseif item.kind == "plan" or item.kind == "changes" then
+      elseif item.kind == "plan" or item.kind == "changes" or item.kind == "steer" then
         table.insert(out, vim.deepcopy(item))
       end
     end

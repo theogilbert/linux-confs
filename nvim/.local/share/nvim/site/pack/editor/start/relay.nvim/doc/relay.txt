@@ -57,8 +57,17 @@ instructions and questions.
                         `RelayIconAsk` or `RelayIconEdit`. Under it, `path:line` in
                         italics (`RelayReference`): `<C-]>` on it goes to
                         the code. While waiting, a line (`RelayWaiting`,
-                        linked to `DiagnosticInfo`) names the CLI and
-                        model, what was sent, and the seconds so far.
+                        linked to `DiagnosticInfo`), behind a turning
+                        spinner, says what it waits for and the
+                        seconds so far: with a `session` backend,
+                        where the agent has got to (`starting claude`,
+                        `copilot is loading the conversation`,
+                        `waiting for claude` once sent, `claude is
+                        replying`, then `thinking` or the tool it
+                        runs).
+                        Waiting on you (a tool's question), it says
+                        `waiting for you` in bold orange
+                        (`RelayWaitingUser`).
                         Key: `<leader>ra`.
 
 A warning the agent gives as text before its answer (copilot's
@@ -298,6 +307,15 @@ A message sent to a conversation while it is still answering (a reply,
 answer as `queued`, and goes once the answer is done or stopped, in
 the order sent. Each one sends the
 conversation again, so it costs.
+
+To steer it instead, send with |relay-keys.steer| (`<M-CR>`): the
+message goes now. claude takes it in at its next step, after the tool
+it is running, and goes on in the same answer, the message quoted in
+it; where the answer ends without a tool to stop at, claude answers it
+next, under its own question (`sent, taken in at the agent's next
+step` meanwhile). An ACP agent cannot take a message mid-turn: its
+answer is stopped and the message sent then. A slash command or a
+message with code sent along is queued as usual.
 
 A reply typed while the agent waits for you to allow a tool or an edit
 answers that question instead: the tool is refused, with the reply as
@@ -797,6 +815,12 @@ keys.fork                                           *relay-keys.fork*
                         conversation shown (|:RelayFork|), made as it is
                         sent, the code of `:RelayAsk` or `:RelayEdit`
                         going along; off again after. Default `<M-f>`.
+keys.steer                                         *relay-keys.steer*
+                        In the prompt over the answers, typing or not:
+                        send what is typed now, while the conversation
+                        is answering, rather than queue it for the
+                        answer's end (|relay-slash|). Default
+                        `<M-CR>`.
 
 ==============================================================================
 6. A MODEL ON VLLM                                                *relay-vllm*

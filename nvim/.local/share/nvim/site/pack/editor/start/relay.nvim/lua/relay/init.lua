@@ -130,7 +130,8 @@ local function with_input(text, label, fn, draft)
     if how and how.fork then
       require("relay.answer").fork()
     end
-    return given(typed, shown)
+    -- `how.now` goes on: sent while it answers, not queued.
+    return given(typed, shown, how and how.now and { now = true } or nil)
   end
   if text and text ~= "" then
     return fn(text)
@@ -150,7 +151,7 @@ local function with_input(text, label, fn, draft)
         end
         local th = ongoing()
         if th then
-          return post(th, typed, shown, { origin = origin })
+          return post(th, typed, shown, { origin = origin, now = how and how.now })
         end
         fn(typed, shown)
       end,
@@ -160,6 +161,12 @@ local function with_input(text, label, fn, draft)
       end,
       mode_key = config.keys.mode,
       fork_key = config.keys.fork,
+      -- What is typed sent while it answers, not queued.
+      steer_key = config.keys.steer,
+      busy = function()
+        local th = ongoing()
+        return th ~= nil and th:busy()
+      end,
       -- `<C-c>`: an answer being written stopped, true if there was one.
       stop = function()
         return backend.cancel() + require("relay.session").cancel() > 0
@@ -234,31 +241,6 @@ local function with_input(text, label, fn, draft)
   end
 end
 
--- What a question is waiting on, for the line under it: which CLI and
--- model, and what was sent to it.
-local function waiting_for(ctx)
-  local spec = config.backends[backend.current()] or {}
-  local who = backend.current() .. (spec.model and (" (" .. spec.model .. ")") or "")
-  local w = ctx.window
-  local sent = (w.first == 1 and w.last == ctx.total)
-      and ("all %d lines of %s"):format(ctx.total, ctx.path)
-    or ("lines %d-%d of %s"):format(w.first, w.last, ctx.path)
-  local n = #ctx.diagnostics
-  if n > 0 then
-    sent = sent .. (" and %d diagnostic%s"):format(n, n == 1 and "" or "s")
-  end
-  return ("waiting for %s, sent %s"):format(who, sent)
-end
-
--- What the line under a question in thread `th` says while it waits.
-local function waiting_on(th)
-  local spec = config.backends[backend.current()] or {}
-  local who = backend.current() .. (spec.model and (" (" .. spec.model .. ")") or "")
-  return th:resumes() and ("waiting for %s, the conversation resumed"):format(who)
-    or th:resuming() and ("waiting for %s, the thread resent to a new process"):format(who)
-    or ("waiting for %s"):format(who)
-end
-
 -- `text` as the next message of thread `th`, under its last answer:
 -- `opts.label`/`file`/`line` a reference shown under it, `opts.attach`
 -- what is sent along, `opts.icon` put before it in the answers,
@@ -276,12 +258,13 @@ function post(th, text, shown, opts)
     file = opts.file,
     line = opts.line,
     origin = opts.origin,
-    waiting = opts.waiting or waiting_on(th),
+    waiting = opts.waiting or ("waiting for %s"):format(backend.label()),
     thread = th,
-    after = th.last,
+    after = opts.now and th:steer_after() or th.last,
   })
   local ok, err = th:ask(text, section, opts.attach, display ~= text and display or nil, {
     edits = opts.edits,
+    now = opts.now,
   })
   if not ok then
     section.fail(err)
@@ -332,8 +315,8 @@ end
 -- `post` does once it is typed; while it is still answering, queued.
 local function follow_up(th, opts)
   opts = opts or {}
-  with_input(nil, opts.title or "reply", function(text, shown)
-    post(th, text, shown, opts)
+  with_input(nil, opts.title or "reply", function(text, shown, how)
+    post(th, text, shown, vim.tbl_extend("force", opts, { now = how and how.now }))
   end, { after = th.last, label = opts.label })
 end
 
@@ -486,7 +469,6 @@ function M.ask(first, last, question)
         origin = origin,
         attach = th:about(ctx),
         icon = icon,
-        waiting = waiting_for(ctx),
       })
     end
     local threaded = require("relay.session").spec() ~= nil
@@ -501,7 +483,7 @@ function M.ask(first, last, question)
       file = vim.api.nvim_buf_get_name(buf),
       line = first or cursor,
       origin = origin,
-      waiting = waiting_for(ctx),
+      waiting = ("waiting for %s"):format(backend.label()),
       thread = th,
     })
     if th then
@@ -571,7 +553,7 @@ function M.chat(first, last, message)
   end
   local sel = selection(first, last)
   local project = vim.fn.fnamemodify(vim.fn.getcwd(), ":t")
-  local function go(text, shown)
+  local function go(text, shown, how)
     -- The conversation shown goes on, whatever began it, one from
     -- before a restart once the user says so.
     local going = ongoing()
@@ -584,6 +566,7 @@ function M.chat(first, last, message)
     end
     if going then
       return post(going, text, shown, {
+        now = how and how.now,
         origin = sel and sel.origin or vim.api.nvim_get_current_win(),
         attach = sel and sel.attach,
         label = sel and sel.label,
@@ -592,15 +575,12 @@ function M.chat(first, last, message)
       })
     end
     local th = require("relay.thread").new(nil, { chat = true })
-    local spec = config.backends[backend.current()] or {}
     local section = require("relay.answer").start(shown or text, {
       label = sel and sel.label or ("chat · " .. project),
       file = sel and sel.file,
       line = sel and sel.line,
       origin = sel and sel.origin or vim.api.nvim_get_current_win(),
-      waiting = ("waiting for %s"):format(
-        backend.current() .. (spec.model and (" (" .. spec.model .. ")") or "")
-      ),
+      waiting = ("waiting for %s"):format(backend.label()),
       thread = th,
     })
     local ok, err = th:ask(text, section, sel and sel.attach, shown)
@@ -632,8 +612,8 @@ function M.after_refusal(asked)
   end
   local th = ongoing()
   if th then
-    with_input(nil, "reply", function(text, shown)
-      post(th, text, shown, {})
+    with_input(nil, "reply", function(text, shown, how)
+      post(th, text, shown, { now = how and how.now })
     end, { after = th.last, pane = true })
   end
 end

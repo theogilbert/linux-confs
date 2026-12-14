@@ -131,11 +131,11 @@ Time spent in the function and all functions it called. This measures the total 
 
 How many times the function was called (deterministic) or sampled (statistical). In deterministic profiling, this is exact. In statistical profiling, it represents the number of times the function appeared in a stack sample.
 
-****Primitive calls****
+**Primitive calls**
 
 Calls that are not induced by recursion. When a function recurses, the total call count includes recursive invocations, but primitive calls counts only the initial entry. Displayed as `total/primitive` (for example, `3/1` means three total calls, one primitive).
 
-****Caller/Callee relationships****
+**Caller/Callee relationships**
 
 Which functions called a given function (callers) and which functions it called (callees). Flame graphs visualize this as nested rectangles; pstats can display it via the [`print_callers()`](pstats.md#pstats.Stats.print_callers) and [`print_callees()`](pstats.md#pstats.Stats.print_callees) methods.
 

@@ -1,0 +1,29 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Index objects](../indexing.md) » pandas.Index.identical
+
+# pandas.Index.identical
+
+## `final Index.identical(other)`
+
+Similar to equals, but checks that object attributes and types are also equal.
+
+**Returns:**
+
+**bool**
+
+If two Index objects have equal elements and same type True, otherwise False.
+
+**Examples**
+
+```python
+>>> idx1 = pd.Index(['1', '2', '3'])
+>>> idx2 = pd.Index(['1', '2', '3'])
+>>> idx2.identical(idx1)
+True
+```
+
+```python
+>>> idx1 = pd.Index(['1', '2', '3'], name="A")
+>>> idx2 = pd.Index(['1', '2', '3'], name="B")
+>>> idx2.identical(idx1)
+False
+```

@@ -31,9 +31,16 @@ local function open_args(args)
   return target
 end
 
+--- Whether `word` names a built doc set: `pandas`, `python@3.12`.
+local function is_docset(word)
+  local slug = word and word:match("^([^@]+)")
+  return slug ~= nil and require("lebor.store").docsets()[slug] ~= nil
+end
+
 local commands = {
   search = function(args)
-    require("lebor").search(#args > 0 and table.concat(args, " ") or nil)
+    local docset = is_docset(args[1]) and table.remove(args, 1) or nil
+    require("lebor").search(#args > 0 and table.concat(args, " ") or nil, docset)
   end,
   open = function(args)
     require("lebor").open(open_args(args))
@@ -72,7 +79,7 @@ end, {
       local ctx = require("lebor.page").context()
       local versions = ok and ctx and store.docsets()[ctx.slug] or {}
       out = vim.deepcopy(versions)
-    elseif n == 3 and words[2] == "open" then
+    elseif n == 3 and (words[2] == "open" or words[2] == "search") then
       for slug, versions in pairs(require("lebor.store").docsets()) do
         table.insert(out, slug)
         for _, v in ipairs(versions) do

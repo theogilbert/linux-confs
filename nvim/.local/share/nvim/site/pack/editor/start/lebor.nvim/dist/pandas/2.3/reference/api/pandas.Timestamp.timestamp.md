@@ -1,0 +1,15 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [pandas arrays, scalars, and data types](../arrays.md) » pandas.Timestamp.timestamp
+
+# pandas.Timestamp.timestamp
+
+## `Timestamp.timestamp()`
+
+Return POSIX timestamp as float.
+
+**Examples**
+
+```python
+>>> ts = pd.Timestamp('2020-03-14T15:32:52.192548')
+>>> ts.timestamp()
+1584199972.192548
+```

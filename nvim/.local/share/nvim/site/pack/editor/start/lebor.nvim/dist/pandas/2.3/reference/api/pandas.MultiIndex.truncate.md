@@ -1,0 +1,35 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Index objects](../indexing.md) » pandas.MultiIndex.truncate
+
+# pandas.MultiIndex.truncate
+
+## `MultiIndex.truncate(before=None, after=None)`
+
+Slice index between two labels / tuples, return new MultiIndex.
+
+**Parameters:**
+
+**before** : label or tuple, can be partial. Default None
+
+None defaults to start.
+
+**after** : label or tuple, can be partial. Default None
+
+None defaults to end.
+
+**Returns:**
+
+**MultiIndex**
+
+The truncated MultiIndex.
+
+**Examples**
+
+```python
+>>> mi = pd.MultiIndex.from_arrays([['a', 'b', 'c'], ['x', 'y', 'z']])
+>>> mi
+MultiIndex([('a', 'x'), ('b', 'y'), ('c', 'z')],
+           )
+>>> mi.truncate(before='a', after='b')
+MultiIndex([('a', 'x'), ('b', 'y')],
+           )
+```

@@ -1,0 +1,47 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Index objects](../indexing.md) » pandas.Index.values
+
+# pandas.Index.values
+
+## `property Index.values`
+
+Return an array representing the data in the Index.
+
+> **Warning**
+>
+> We recommend using `Index.array` or `Index.to_numpy()`, depending on whether you need a reference to the underlying data or a NumPy array.
+
+**Returns:**
+
+**array: numpy.ndarray or ExtensionArray**
+
+> **See also**
+>
+> **`Index.array`**
+>
+> Reference to the underlying data.
+>
+> **`Index.to_numpy`**
+>
+> A NumPy array representing the underlying data.
+
+**Examples**
+
+For [`pandas.Index`](pandas.Index.md#pandas.Index):
+
+```python
+>>> idx = pd.Index([1, 2, 3])
+>>> idx
+Index([1, 2, 3], dtype='int64')
+>>> idx.values
+array([1, 2, 3])
+```
+
+For [`pandas.IntervalIndex`](pandas.IntervalIndex.md#pandas.IntervalIndex):
+
+```python
+>>> idx = pd.interval_range(start=0, end=5)
+>>> idx.values
+<IntervalArray>
+[(0, 1], (1, 2], (2, 3], (3, 4], (4, 5]]
+Length: 5, dtype: interval[int64, right]
+```

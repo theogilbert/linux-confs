@@ -1,0 +1,37 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Series](../series.md) » pandas.Series.dt.nanoseconds
+
+# pandas.Series.dt.nanoseconds
+
+## `Series.dt.nanoseconds`
+
+Number of nanoseconds (>= 0 and less than 1 microsecond) for each element.
+
+**Examples**
+
+For Series:
+
+```python
+>>> ser = pd.Series(pd.to_timedelta([1, 2, 3], unit='ns'))
+>>> ser
+0   0 days 00:00:00.000000001
+1   0 days 00:00:00.000000002
+2   0 days 00:00:00.000000003
+dtype: timedelta64[ns]
+>>> ser.dt.nanoseconds
+0    1
+1    2
+2    3
+dtype: int32
+```
+
+For TimedeltaIndex:
+
+```python
+>>> tdelta_idx = pd.to_timedelta([1, 2, 3], unit='ns')
+>>> tdelta_idx
+TimedeltaIndex(['0 days 00:00:00.000000001', '0 days 00:00:00.000000002',
+                '0 days 00:00:00.000000003'],
+               dtype='timedelta64[ns]', freq=None)
+>>> tdelta_idx.nanoseconds
+Index([1, 2, 3], dtype='int32')
+```

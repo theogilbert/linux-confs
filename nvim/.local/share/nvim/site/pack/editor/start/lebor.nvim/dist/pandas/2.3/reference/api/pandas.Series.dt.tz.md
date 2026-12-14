@@ -1,0 +1,37 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Series](../series.md) » pandas.Series.dt.tz
+
+# pandas.Series.dt.tz
+
+## `Series.dt.tz`
+
+Return the timezone.
+
+**Returns:**
+
+**datetime.tzinfo, pytz.tzinfo.BaseTZInfo, dateutil.tz.tz.tzfile, or None**
+
+Returns None when the array is tz-naive.
+
+**Examples**
+
+For Series:
+
+```python
+>>> s = pd.Series(["1/1/2020 10:00:00+00:00", "2/1/2020 11:00:00+00:00"])
+>>> s = pd.to_datetime(s)
+>>> s
+0   2020-01-01 10:00:00+00:00
+1   2020-02-01 11:00:00+00:00
+dtype: datetime64[ns, UTC]
+>>> s.dt.tz
+datetime.timezone.utc
+```
+
+For DatetimeIndex:
+
+```python
+>>> idx = pd.DatetimeIndex(["1/1/2020 10:00:00+00:00",
+...                         "2/1/2020 11:00:00+00:00"])
+>>> idx.tz
+datetime.timezone.utc
+```

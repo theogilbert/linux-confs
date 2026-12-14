@@ -1,0 +1,57 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Series](../series.md) » pandas.Series.str.rindex
+
+# pandas.Series.str.rindex
+
+## `Series.str.rindex(sub, start=0, end=None)`
+
+Return highest indexes in each string in Series/Index.
+
+Each of the returned indexes corresponds to the position where the substring is fully contained between \[start:end\]. This is the same as `str.rfind` except instead of returning -1, it raises a ValueError when the substring is not found. Equivalent to standard `str.rindex`.
+
+**Parameters:**
+
+**sub** : str
+
+Substring being searched.
+
+**start** : int
+
+Left edge index.
+
+**end** : int
+
+Right edge index.
+
+**Returns:**
+
+**Series or Index of object**
+
+> **See also**
+>
+> **[`index`](pandas.Series.str.index.md#pandas.Series.str.index)**
+>
+> Return lowest indexes in each strings.
+
+**Examples**
+
+For Series.str.index:
+
+```python
+>>> ser = pd.Series(["horse", "eagle", "donkey"])
+>>> ser.str.index("e")
+0   4
+1   0
+2   4
+dtype: int64
+```
+
+For Series.str.rindex:
+
+```python
+>>> ser = pd.Series(["Deer", "eagle", "Sheep"])
+>>> ser.str.rindex("e")
+0   2
+1   4
+2   3
+dtype: int64
+```

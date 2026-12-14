@@ -42,20 +42,23 @@ Needs Neovim 0.11 or newer.
 `tools/build.py` makes `dist/`. It is run by hand, outside Neovim, with
 Python 3.12 or newer and nothing but its standard library: >sh
 
-    python3 -I tools/build.py                # Python 3.12 and 3.15
+    python3 -I tools/build.py                # Python 3.12, 3.15, pandas 2.3
     python3 -I tools/build.py python 3.13    # another version
+    python3 -I tools/build.py pandas 2.2     # another pandas version
 <
 For each version it downloads the official HTML archive
-(`https://docs.python.org/<v>/archives/`) into a temporary directory,
-deleted afterwards, converts every page to markdown, and writes
-`dist/python/<version>/`. A failed build leaves the previous one in
-place.
+(`https://docs.python.org/<v>/archives/`, or pandas' zip from
+`https://pandas.pydata.org/pandas-docs/version/<v>/pandas.zip`) into a
+temporary directory, deleted afterwards, converts every page to markdown,
+and writes `dist/<doc set>/<version>/`. A failed build leaves the
+previous one in place.
 
 `dist/` is committed, as plain markdown: git stores it compressed, and
 versions as deltas of each other (3.12 and 3.15 together are about 6 MB
-of repository, 35 MB on disk).
+of repository, 35 MB on disk; pandas 2.3 about 2 MB and 8 MB more).
 
-The C API reference (`c-api/`) is left out. `--exclude <glob>` leaves out
+The C API reference (`c-api/`) is left out, and from pandas the
+contributor guide and the 0.x and 1.x release notes. `--exclude <glob>` leaves out
 more, e.g. `--exclude 'whatsnew/*'`. `--archive <file>` converts a local
 archive instead of downloading one.
 
@@ -159,8 +162,11 @@ a program. To send it by OSC 52: >lua
 7. COMMANDS                                                   *lebor-commands*
 
                                                                       *:Lebor*
-:Lebor [search] [{query}]
-                        The search picker, {query} in its prompt.
+:Lebor [search] [{slug}[@{version}]] [{query}]
+                        The search picker, {query} in its prompt. A first
+                        word naming a built doc set searches that one:
+                        `:Lebor search pandas merge`. Without one, the
+                        doc page's doc set, else Python.
 
 :Lebor open [{slug}[@{version}]] [{page}[#{anchor}]]
                         Open a page: `:Lebor open python@3.12
@@ -182,7 +188,8 @@ a program. To send it by OSC 52: >lua
 
 setup({opts})           |lebor-setup|.
 open({target})          `{ slug, version?, page?, anchor? }`.
-search({query?})        The picker.
+search({query?}, {docset?})
+                        The picker; {docset} as in `:Lebor search`.
 symbol()                |lebor-gK|.
 link()                  |lebor-gL|.
 follow()                |lebor-follow|.
@@ -202,10 +209,10 @@ safe too, and it strips control characters (terminal escapes) and bidi
 overrides, and every link that is not `http`, `https` or `mailto` or a
 page of the docs.
 
-The build takes the archive over HTTPS from docs.python.org only,
-extracts it with tarfile's `data` filter (no absolute paths, no `..`, no
-links out), parses HTML with `html.parser`, and writes only inside
-`dist/`.
+The build takes the archive over HTTPS from docs.python.org or
+pandas.pydata.org only, extracts it with tarfile's `data` filter, or a
+zip with the same checks (no absolute paths, no `..`, no links), parses
+HTML with `html.parser`, and writes only inside `dist/`.
 
 ==============================================================================
 10. FILES                                                         *lebor-files*
@@ -221,7 +228,8 @@ links out), parses HTML with `html.parser`, and writes only inside
     Its anchors: `{ id = [first line, last line, kind] }`, kind `s` for
     a section, `o` for a described object, `t` for a bare target.
 
-Other doc sets (FastAPI, SQLAlchemy) are a builder each in
-`tools/build.py`, writing the same files.
+Each doc set (Python, pandas) is a builder in `tools/build.py`, writing
+the same files. Another Sphinx build (FastAPI, SQLAlchemy) is another
+spec for `build_sphinx`.
 
  vim:tw=78:ts=8:ft=help:norl:

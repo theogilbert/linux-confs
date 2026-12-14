@@ -1,0 +1,52 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Series](../series.md) » pandas.Series.dt.is_year_start
+
+# pandas.Series.dt.is_year_start
+
+## `Series.dt.is_year_start`
+
+Indicate whether the date is the first day of a year.
+
+**Returns:**
+
+**Series or DatetimeIndex**
+
+The same type as the original data with boolean values. Series will have the same name and index. DatetimeIndex will have the same name.
+
+> **See also**
+>
+> **[`is_year_end`](pandas.Series.dt.is_year_end.md#pandas.Series.dt.is_year_end)**
+>
+> Similar property indicating the last day of the year.
+
+**Examples**
+
+This method is available on Series with datetime values under the `.dt` accessor, and directly on DatetimeIndex.
+
+```python
+>>> dates = pd.Series(pd.date_range("2017-12-30", periods=3))
+>>> dates
+0   2017-12-30
+1   2017-12-31
+2   2018-01-01
+dtype: datetime64[ns]
+```
+
+```python
+>>> dates.dt.is_year_start
+0    False
+1    False
+2    True
+dtype: bool
+```
+
+```python
+>>> idx = pd.date_range("2017-12-30", periods=3)
+>>> idx
+DatetimeIndex(['2017-12-30', '2017-12-31', '2018-01-01'],
+              dtype='datetime64[ns]', freq='D')
+```
+
+```python
+>>> idx.is_year_start
+array([False, False,  True])
+```

@@ -1,0 +1,43 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Series](../series.md) » pandas.Series.struct.explode
+
+# pandas.Series.struct.explode
+
+## `Series.struct.explode()`
+
+Extract all child fields of a struct as a DataFrame.
+
+**Returns:**
+
+**pandas.DataFrame**
+
+The data corresponding to all child fields.
+
+> **See also**
+>
+> **[`Series.struct.field`](pandas.Series.struct.field.md#pandas.Series.struct.field)**
+>
+> Return a single child field as a Series.
+
+**Examples**
+
+```python
+>>> import pyarrow as pa
+>>> s = pd.Series(
+...     [
+...         {"version": 1, "project": "pandas"},
+...         {"version": 2, "project": "pandas"},
+...         {"version": 1, "project": "numpy"},
+...     ],
+...     dtype=pd.ArrowDtype(pa.struct(
+...         [("version", pa.int64()), ("project", pa.string())]
+...     ))
+... )
+```
+
+```python
+>>> s.struct.explode()
+   version project
+0        1  pandas
+1        2  pandas
+2        1   numpy
+```

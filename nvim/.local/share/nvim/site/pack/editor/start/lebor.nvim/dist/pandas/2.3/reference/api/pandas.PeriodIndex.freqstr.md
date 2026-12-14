@@ -1,0 +1,34 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [Index objects](../indexing.md) » [pandas.PeriodIndex](pandas.PeriodIndex.md) » pandas.PeriodIndex.freqstr
+
+# pandas.PeriodIndex.freqstr
+
+## `property PeriodIndex.freqstr`
+
+Return the frequency object as a string if it’s set, otherwise None.
+
+**Examples**
+
+For DatetimeIndex:
+
+```python
+>>> idx = pd.DatetimeIndex(["1/1/2020 10:00:00+00:00"], freq="D")
+>>> idx.freqstr
+'D'
+```
+
+The frequency can be inferred if there are more than 2 points:
+
+```python
+>>> idx = pd.DatetimeIndex(["2018-01-01", "2018-01-03", "2018-01-05"],
+...                        freq="infer")
+>>> idx.freqstr
+'2D'
+```
+
+For PeriodIndex:
+
+```python
+>>> idx = pd.PeriodIndex(["2023-1", "2023-2", "2023-3"], freq="M")
+>>> idx.freqstr
+'M'
+```

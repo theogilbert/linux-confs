@@ -596,7 +596,7 @@ A dictionary of additional attributes for process creation as given in `STARTUPI
 
 Supported attributes:
 
-****handle_list****
+**handle_list**
 
 Sequence of handles that will be inherited. *close_fds* must be true if non-empty.
 

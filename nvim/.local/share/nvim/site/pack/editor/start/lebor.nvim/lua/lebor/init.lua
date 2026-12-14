@@ -69,15 +69,36 @@ function M.scope(buf)
   return "python", require("lebor.version").pick(buf)
 end
 
---- The search picker, `query` in its prompt.
-function M.search(query)
+--- The version of `slug` meant when none is named: the doc page's, the
+--- project's for Python, else the newest.
+function M.default_version(slug)
+  local ctx = require("lebor.page").context()
+  if ctx and ctx.slug == slug then
+    return ctx.version
+  elseif slug == "python" then
+    return require("lebor.version").pick()
+  end
+  return require("lebor.store").latest(slug)
+end
+
+--- The search picker, `query` in its prompt. `docset` (`pandas`,
+--- `python@3.12`) picks the doc set, else the doc page's or Python.
+function M.search(query, docset)
   local store = require("lebor.store")
   local missing = store.missing()
   if missing then
     vim.notify(missing, vim.log.levels.ERROR)
     return
   end
-  local slug, version = M.scope()
+  local slug, version
+  if docset then
+    slug, version = docset:match("^([^@]+)@?(.*)$")
+    if version == "" then
+      version = M.default_version(slug)
+    end
+  else
+    slug, version = M.scope()
+  end
   if not version then
     vim.notify(("lebor: no %s docs built"):format(slug), vim.log.levels.WARN)
     return
@@ -142,17 +163,7 @@ function M.open(target)
     return false
   end
   local slug = target.slug or "python"
-  local version = target.version
-  if not version then
-    local ctx = require("lebor.page").context()
-    if ctx and ctx.slug == slug then
-      version = ctx.version
-    elseif slug == "python" then
-      version = require("lebor.version").pick()
-    else
-      version = store.latest(slug)
-    end
-  end
+  local version = target.version or M.default_version(slug)
   local index = version and store.index(slug, version)
   if not index then
     vim.notify(("lebor: no %s docs built"):format(slug), vim.log.levels.WARN)

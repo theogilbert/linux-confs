@@ -1,0 +1,50 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [pandas arrays, scalars, and data types](../arrays.md) » pandas.arrays.ArrowStringArray
+
+# pandas.arrays.ArrowStringArray
+
+## `class pandas.arrays.ArrowStringArray(values)`
+
+Extension array for string data in a `pyarrow.ChunkedArray`.
+
+> **Warning**
+>
+> ArrowStringArray is considered experimental. The implementation and parts of the API may change without warning.
+
+**Parameters:**
+
+**values** : pyarrow.Array or pyarrow.ChunkedArray
+
+The array of data.
+
+**Attributes**
+
+| **None** |  |
+| --- | --- |
+
+**Methods**
+
+| **None** |  |
+| --- | --- |
+
+> **See also**
+>
+> **[`pandas.array()`](pandas.array.md#pandas.array)**
+>
+> The recommended function for creating a ArrowStringArray.
+>
+> **`Series.str`**
+>
+> The string methods are available on Series backed by a ArrowStringArray.
+
+**Notes**
+
+ArrowStringArray returns a BooleanArray for comparison methods.
+
+**Examples**
+
+```python
+>>> pd.array(['This is', 'some text', None, 'data.'], dtype="string[pyarrow]")
+<ArrowStringArray>
+['This is', 'some text', <NA>, 'data.']
+Length: 4, dtype: string
+```

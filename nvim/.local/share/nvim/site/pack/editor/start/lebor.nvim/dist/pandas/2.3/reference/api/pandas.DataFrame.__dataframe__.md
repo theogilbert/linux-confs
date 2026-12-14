@@ -1,0 +1,44 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [DataFrame](../frame.md) » pandas.DataFrame.\_\_dataframe\_\_
+
+# pandas.DataFrame.\_\_dataframe\_\_
+
+## `DataFrame.__dataframe__(nan_as_null=False, allow_copy=True)`
+
+Return the dataframe interchange object implementing the interchange protocol.
+
+**Parameters:**
+
+**nan_as_null** : bool, default False
+
+*nan_as_null* is DEPRECATED and has no effect. Please avoid using it; it will be removed in a future release.
+
+**allow_copy** : bool, default True
+
+Whether to allow memory copying when exporting. If set to False it would cause non-zero-copy exports to fail.
+
+**Returns:**
+
+**DataFrame interchange object**
+
+The object which consuming library can use to ingress the dataframe.
+
+**Notes**
+
+Details on the interchange protocol: [https://data-apis.org/dataframe-protocol/latest/index.html](https://data-apis.org/dataframe-protocol/latest/index.html)
+
+**Examples**
+
+```python
+>>> df_not_necessarily_pandas = pd.DataFrame({'A': [1, 2], 'B': [3, 4]})
+>>> interchange_object = df_not_necessarily_pandas.__dataframe__()
+>>> interchange_object.column_names()
+Index(['A', 'B'], dtype='object')
+>>> df_pandas = (pd.api.interchange.from_dataframe
+...              (interchange_object.select_columns_by_name(['A'])))
+>>> df_pandas
+     A
+0    1
+1    2
+```
+
+These methods (`column_names`, `select_columns_by_name`) should work for any dataframe library which implements the interchange protocol.

@@ -1,0 +1,24 @@
+[pandas 2.3.3 documentation](../../index.md) » [API reference](../index.md) » [pandas arrays, scalars, and data types](../arrays.md) » pandas.Timestamp.to_pydatetime
+
+# pandas.Timestamp.to_pydatetime
+
+## `Timestamp.to_pydatetime(warn=True)`
+
+Convert a Timestamp object to a native Python datetime object.
+
+If warn=True, issue a warning if nanoseconds is nonzero.
+
+**Examples**
+
+```python
+>>> ts = pd.Timestamp('2020-03-14T15:32:52.192548')
+>>> ts.to_pydatetime()
+datetime.datetime(2020, 3, 14, 15, 32, 52, 192548)
+```
+
+Analogous for `pd.NaT`:
+
+```python
+>>> pd.NaT.to_pydatetime()
+NaT
+```

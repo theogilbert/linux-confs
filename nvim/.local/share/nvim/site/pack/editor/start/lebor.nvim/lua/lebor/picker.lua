@@ -1,6 +1,6 @@
 -- The search picker over a doc set's symbols and sections: fzf-lua
--- where it is installed (with a preview of the page at the entry), else
--- vim.ui.select.
+-- where it is installed (with a preview of the page at the entry, drawn
+-- by render.nvim where the reader is used), else vim.ui.select.
 local store = require("lebor.store")
 
 local M = {}
@@ -24,7 +24,86 @@ local function target(slug, version, s)
   return { slug = slug, version = version, page = s[3], anchor = s[4] ~= "" and s[4] or nil }
 end
 
+-- How much of a page the preview draws, from the entry on: all of a
+-- big page takes a third of a second, too long to wait on every move
+-- in the list.
+M.PREVIEW_LINES = 200
+
+-- Drawn previews, kept while the picker is moved up and down the list.
+-- Bounded: an editor stays up for days.
+local previews, previews_n = {}, 0
+
+--- The page at entry `s`, drawn by render.nvim for a window `width`
+--- columns wide: its lines and `{ row, col, end_col, hl }` highlights.
+function M.preview(slug, version, s, width)
+  local rconfig = require("render.config")
+  width = rconfig.width and math.min(width, rconfig.width) or width
+  local key = table.concat({ slug, version, s[3], s[4], width }, "\0")
+  if previews[key] then
+    return previews[key][1], previews[key][2]
+  end
+  local lines = store.read_page(slug, version, s[3]) or {}
+  local first = require("lebor.page").anchor_line(slug, version, s[3], s[4]) or 1
+  local slice = vim.list_slice(lines, first, first + M.PREVIEW_LINES - 1)
+  local rendered = require("render.filetypes.markdown").render(slice, { width = width })
+  local out, hls = require("render.draw").flatten(rendered)
+  if previews_n >= 64 then
+    previews, previews_n = {}, 0
+  end
+  previews[key], previews_n = { out, hls }, previews_n + 1
+  return out, hls
+end
+
+local ns = vim.api.nvim_create_namespace("lebor_preview")
+
+--- The page drawn as in the reader, where render.nvim is there to draw
+--- it.
+local function rendered_previewer(slug, version, symbols)
+  local builtin = require("fzf-lua.previewer.builtin")
+  local Previewer = builtin.base:extend()
+
+  function Previewer:new(o, opts)
+    Previewer.super.new(self, o, opts)
+    setmetatable(self, Previewer)
+    return self
+  end
+
+  function Previewer:gen_winopts()
+    return vim.tbl_extend("keep", {
+      wrap = false,
+      number = false,
+      cursorline = false,
+      list = false,
+      conceallevel = 0,
+    }, self.winopts)
+  end
+
+  function Previewer:populate_preview_buf(entry)
+    local s = symbols[tonumber(entry:match("^(%d+)")) or 0]
+    if not s then
+      return
+    end
+    local width = vim.api.nvim_win_get_width(self.win.preview_winid)
+    local lines, hls = M.preview(slug, version, s, width)
+    local buf = self:get_tmp_buffer()
+    vim.bo[buf].modeline = false
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, #lines > 0 and lines or { "" })
+    for _, h in ipairs(hls) do
+      vim.api.nvim_buf_set_extmark(buf, ns, h.row, h.col, { end_col = h.end_col, hl_group = h.hl })
+    end
+    vim.bo[buf].modifiable = false
+    self:set_preview_buf(buf)
+    self.win:update_preview_title(" " .. s[1] .. " ")
+    self.win:update_preview_scrollbar()
+  end
+
+  return Previewer
+end
+
 local function fzf_previewer(slug, version, symbols)
+  if require("lebor.page").reader() then
+    return rendered_previewer(slug, version, symbols)
+  end
   local builtin = require("fzf-lua.previewer.builtin")
   local Previewer = builtin.buffer_or_file:extend()
 

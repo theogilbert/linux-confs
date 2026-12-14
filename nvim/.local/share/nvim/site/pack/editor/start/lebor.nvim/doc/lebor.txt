@@ -23,7 +23,7 @@ The Python standard library documentation, offline, read in Neovim.
 `"a".split`) opens its documentation in a tab: the whole page, the cursor
 on the entry. A breadcrumb tops every page (`3.15.3 documentation »
 Python built-ins reference » Built-in Types`), and it and every link in
-the page can be followed. `<leader>sp` searches every function, class,
+the page can be followed. `<leader>sd` searches every function, class,
 method, module and section. `gL` copies the docs.python.org link of the
 section under the cursor.
 
@@ -73,13 +73,14 @@ gK                      In a Python buffer: the docs of the symbol under
                         expression under the cursor as its query.
 
                                                             *lebor-search*
-<leader>sp              Everywhere: the search picker over the functions,
+<leader>sd              Everywhere: the search picker over the functions,
                         classes, methods, attributes, modules, glossary
                         terms, environment variables, command line options
                         and section headings of the docs. In a doc page it
                         searches that page's version, elsewhere the
                         project's (|lebor-versions|). With fzf-lua, the
-                        preview shows the page at the entry.
+                        preview shows the page at the entry, rendered as
+                        in the reader where render.nvim is used.
 
 ==============================================================================
 4. THE DOC TAB                                                     *lebor-tab*
@@ -138,7 +139,7 @@ overlays what it is given onto the defaults: >lua
       clipboard = nil,     -- function(text) for what gL copies
       keys = {
         symbol = "gK",                -- Python buffers
-        search = "<leader>sp",        -- everywhere
+        search = "<leader>sd",        -- everywhere
         link = "gL",                  -- doc pages
         follow = { "<C-]>", "<CR>" }, -- doc pages
       },

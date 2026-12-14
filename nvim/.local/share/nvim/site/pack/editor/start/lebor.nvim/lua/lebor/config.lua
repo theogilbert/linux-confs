@@ -15,7 +15,7 @@ local M = {
     -- Python buffers: the docs of the symbol under the cursor.
     symbol = "gK",
     -- Everywhere: the search picker.
-    search = "<leader>sp",
+    search = "<leader>sd",
     -- Doc pages: copy the upstream link of the section under the cursor.
     link = "gL",
     -- Doc pages: follow the link under the cursor.

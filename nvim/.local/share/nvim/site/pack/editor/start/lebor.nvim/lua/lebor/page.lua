@@ -32,6 +32,7 @@ local function reader()
   local ok, view = pcall(require, "render.view")
   return ok and view or nil
 end
+M.reader = reader
 
 --- Puts the page's lines into `buf` and marks it a doc page. False
 --- where the page is not there.
@@ -176,26 +177,26 @@ function M.open(target)
     end)
   end
   local render = reader()
-  local shown = vim.api.nvim_win_get_buf(win)
-  if render and render.view_of(buf) and shown == render.view_of(buf) then
-    -- This page is in the reader already: only the cursor moves.
-    place(win, render.to_view(buf, row) or row)
-    return true
-  end
-  vim.api.nvim_win_set_buf(win, buf)
-  vim.api.nvim_win_set_cursor(
-    win,
-    { math.max(1, math.min(row, vim.api.nvim_buf_line_count(buf))), 0 }
-  )
   if render then
-    local ok, view = pcall(render.open, win, buf)
+    local view = render.view_of(buf)
+    if view and vim.api.nvim_win_get_buf(win) == view then
+      -- This page is in the reader already: only the cursor moves.
+      place(win, render.to_view(buf, row) or row)
+      return true
+    end
+    -- The reader straight into the window, never the page's source
+    -- first: every buffer put in a window is a jump, and <C-o> would
+    -- land on the source.
+    local ok
+    ok, view = pcall(render.open, win, buf)
     if ok and view then
       M.bind(view)
       window_options(win, false)
-      place(win, vim.api.nvim_win_get_cursor(win)[1])
+      place(win, render.to_view(buf, row) or row)
       return true
     end
   end
+  vim.api.nvim_win_set_buf(win, buf)
   window_options(win, true)
   place(win, row)
   return true

@@ -1,0 +1,9 @@
+notes-entries	notes-entries.txt	/*notes-entries*
+notes-entries-contents	notes-entries.txt	/*notes-entries-contents*
+notes-entries-entries	notes-entries.txt	/*notes-entries-entries*
+notes-entries-functions	notes-entries.txt	/*notes-entries-functions*
+notes-entries-introduction	notes-entries.txt	/*notes-entries-introduction*
+notes-entries.collect()	notes-entries.txt	/*notes-entries.collect()*
+notes-entries.search()	notes-entries.txt	/*notes-entries.search()*
+notes-entries.sort()	notes-entries.txt	/*notes-entries.sort()*
+notes-entries.txt	notes-entries.txt	/*notes-entries.txt*

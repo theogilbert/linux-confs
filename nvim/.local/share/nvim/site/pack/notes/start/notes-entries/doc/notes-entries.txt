@@ -1,0 +1,66 @@
+*notes-entries.txt*   Search the entries of dated markdown notes
+
+==============================================================================
+CONTENTS                                              *notes-entries-contents*
+
+    1. Introduction ......................... |notes-entries-introduction|
+    2. Entries .............................. |notes-entries-entries|
+    3. Functions ............................ |notes-entries-functions|
+
+==============================================================================
+1. INTRODUCTION                                   *notes-entries-introduction*
+                                                               *notes-entries*
+
+Notes kept in a single markdown file, one section per date, are easiest to
+search entry by entry, with the date of each in sight. `notes-entries` lists
+the entries of the current buffer in an fzf-lua picker, newest first, each
+prefixed with its date. Filtering keeps that order. Requires fzf-lua.
+
+==============================================================================
+2. ENTRIES                                             *notes-entries-entries*
+
+An entry is a line starting with `-` followed by a space, or with `>`. It
+can be indented, as a subentry of the entry above it: subentries are listed
+on their own, with their indentation. Lines right below an entry, indented
+further and not entries themselves, continue its text: >markdown
+
+    # TODO
+    - not dated, left out
+
+    ## 2026-10-08
+    - call Marc
+      about the contract
+      - moved to friday
+    > quote of the day
+
+    ### Meeting
+    - dated 2026-10-08 too
+<
+A heading containing a `YYYY-MM-DD` date dates the entries below it,
+including those under its subheadings, up to the next heading of the same
+level or above. Entries outside dated sections, and lines in code fences,
+are left out.
+
+==============================================================================
+3. FUNCTIONS                                         *notes-entries-functions*
+
+                                                      *notes-entries.search()*
+notes-entries.search({opts})
+    Opens the picker on the entries of the current buffer, sorted by date,
+    newest first, entries of the same date in buffer order. The date and
+    the entry text are both searched, so a query of `2026-10` narrows to a
+    month. The preview shows the entry in the buffer. <CR> jumps to it,
+    <C-s>, <C-v> and <C-t> open it in a split, a vertical split or a tab.
+    {opts} are passed on to fzf-lua's `fzf_exec`.
+
+                                                     *notes-entries.collect()*
+notes-entries.collect({lines})
+    Returns the entries of {lines}, in order, as tables with the fields
+    `lnum`, `date`, `indent`, `marker` and `text`.
+
+                                                        *notes-entries.sort()*
+notes-entries.sort({entries})
+    Returns a copy of {entries} sorted as |notes-entries.search()| lists
+    them.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

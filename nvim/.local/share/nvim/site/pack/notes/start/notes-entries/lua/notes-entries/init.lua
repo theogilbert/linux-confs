@@ -149,6 +149,7 @@ function M.search(opts)
             ["--delimiter"] = "[\t]",
             ["--with-nth"] = "2..",
             ["--tabstop"] = "1",
+            ["--freeze-left"] = "1",
             ["--no-sort"] = true,
         },
         keymap = { fzf = { change = "reload:" .. M.reload_cmd(path, limit) } },

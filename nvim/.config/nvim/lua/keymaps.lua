@@ -146,7 +146,7 @@ vim.keymap.set("n", "<leader>o", files_deprioritize_tests, { desc = "Search Work
 vim.keymap.set("n", "<leader>sGc", fzflua.git_bcommits, { desc = "[S]earch [G]it buffer [C]ommits" })
 vim.keymap.set("n", "<leader>sGb", fzflua.git_blame, { desc = "[S]earch [G]it buffer [B]lame" })
 
-vim.keymap.set("n", "<leader>sdb", fzflua.dap_breakpoints, { desc = "[S]earch [D]AP [b]reakpoints" })
+vim.keymap.set("n", "<leader>sDb", fzflua.dap_breakpoints, { desc = "[S]earch [D]AP [b]reakpoints" })
 
 local session = require("session")
 vim.keymap.set("n", "<leader>vsl", session.try_load_session, { desc = "[v]im [s]ession - [l]oad" })

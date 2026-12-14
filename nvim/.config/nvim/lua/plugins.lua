@@ -291,3 +291,12 @@ require("nemeton").setup({
 require("fastapi").setup({
     lens = { position = "eol" }
 })
+
+-- Offline Python docs in a tab: gK on a symbol, <leader>sp to search,
+-- gL on a page for its docs.python.org link. Links go over OSC 52, as
+-- nemeton's do.
+require("lebor").setup({
+    clipboard = function(text)
+        require("utilities.clipboard").osc52_send({ text })
+    end,
+})

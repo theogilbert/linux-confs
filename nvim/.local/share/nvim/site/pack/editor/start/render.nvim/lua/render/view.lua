@@ -84,11 +84,14 @@ local function paint(src, width)
   -- than this -- `:e`, a session -- has emptied it.
   local empty = vim.api.nvim_buf_line_count(view.buf) == 1
     and vim.api.nvim_buf_get_lines(view.buf, 0, 1, false)[1] == ""
-  if view.tick == tick and view.width == width and not empty then
+  -- Keyed on the width drawn at, not the window's: a window wider than
+  -- `config.width` is drawn the same whatever its width, and a page is
+  -- not drawn twice because a sign column came and went.
+  local limit = config.width and math.min(width, config.width) or width
+  if view.tick == tick and view.width == limit and not empty then
     return
   end
-  view.tick, view.width = tick, width
-  local limit = config.width and math.min(width, config.width) or width
+  view.tick, view.width = tick, limit
   local reader = reader_for(src) or require("render.filetypes.markdown")
   local rendered = reader.render(vim.api.nvim_buf_get_lines(src, 0, -1, false), {
     width = limit,

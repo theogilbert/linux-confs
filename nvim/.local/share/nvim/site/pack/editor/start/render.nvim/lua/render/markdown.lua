@@ -160,6 +160,11 @@ local function opens(text, at, taken)
   if taken[at] then
     return nil
   end
+  -- Called on every byte of every line: most of them are no marker.
+  local byte = text:byte(at)
+  if byte ~= 42 and byte ~= 95 and byte ~= 126 then -- * _ ~
+    return nil
+  end
   for _, kind in ipairs(EMPHASIS) do
     local mark = kind[1]
     if text:sub(at, at + #mark - 1) == mark and apart(text, at, at + #mark - 1) then

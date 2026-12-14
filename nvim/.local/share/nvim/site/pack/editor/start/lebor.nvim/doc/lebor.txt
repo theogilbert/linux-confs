@@ -1,0 +1,226 @@
+*lebor.txt*  Offline documentation, as markdown, in a tab of its own
+
+==============================================================================
+CONTENTS                                                      *lebor-contents*
+
+  1. Introduction ............................................. |lebor-intro|
+  2. Building the docs ........................................ |lebor-build|
+  3. Usage .................................................... |lebor-usage|
+  4. The doc tab ................................................ |lebor-tab|
+  5. Python versions ....................................... |lebor-versions|
+  6. Setup .................................................... |lebor-setup|
+  7. Commands .............................................. |lebor-commands|
+  8. Lua API ................................................... |lebor-api|
+  9. Safety .................................................. |lebor-safety|
+ 10. Files ..................................................... |lebor-files|
+
+==============================================================================
+1. INTRODUCTION                                                  *lebor-intro*
+
+The Python standard library documentation, offline, read in Neovim.
+
+`gK` on a symbol in Python code (`dict.fromkeys`, `json.loads`,
+`"a".split`) opens its documentation in a tab: the whole page, the cursor
+on the entry. A breadcrumb tops every page (`3.15.3 documentation »
+Python built-ins reference » Built-in Types`), and it and every link in
+the page can be followed. `<leader>sp` searches every function, class,
+method, module and section. `gL` copies the docs.python.org link of the
+section under the cursor.
+
+The docs are markdown files built ahead of time (|lebor-build|) and kept
+in the plugin's `dist/`. The plugin only reads them: it runs no program,
+fetches nothing and evaluates nothing (|lebor-safety|).
+
+Pages are read in render.nvim's reader where it is installed, and the
+picker is fzf-lua's where it is installed. Neither is required.
+
+Needs Neovim 0.11 or newer.
+
+==============================================================================
+2. BUILDING THE DOCS                                             *lebor-build*
+
+`tools/build.py` makes `dist/`. It is run by hand, outside Neovim, with
+Python 3.12 or newer and nothing but its standard library: >sh
+
+    python3 -I tools/build.py                # Python 3.12 and 3.15
+    python3 -I tools/build.py python 3.13    # another version
+<
+For each version it downloads the official HTML archive
+(`https://docs.python.org/<v>/archives/`) into a temporary directory,
+deleted afterwards, converts every page to markdown, and writes
+`dist/python/<version>/`. A failed build leaves the previous one in
+place.
+
+`dist/` is committed, as plain markdown: git stores it compressed, and
+versions as deltas of each other (3.12 and 3.15 together are about 6 MB
+of repository, 35 MB on disk).
+
+The C API reference (`c-api/`) is left out. `--exclude <glob>` leaves out
+more, e.g. `--exclude 'whatsnew/*'`. `--archive <file>` converts a local
+archive instead of downloading one.
+
+==============================================================================
+3. USAGE                                                         *lebor-usage*
+
+                                                                    *lebor-gK*
+gK                      In a Python buffer: the docs of the symbol under
+                        the cursor. The LSP's definition of it (ty,
+                        pyright, basedpyright: anything that bundles
+                        typeshed) names the module and the classes around
+                        it, which is the name the docs give it. Several
+                        entries sharing a name are offered in the picker;
+                        none, or no LSP, opens the picker with the
+                        expression under the cursor as its query.
+
+                                                            *lebor-search*
+<leader>sp              Everywhere: the search picker over the functions,
+                        classes, methods, attributes, modules, glossary
+                        terms, environment variables, command line options
+                        and section headings of the docs. In a doc page it
+                        searches that page's version, elsewhere the
+                        project's (|lebor-versions|). With fzf-lua, the
+                        preview shows the page at the entry.
+
+==============================================================================
+4. THE DOC TAB                                                     *lebor-tab*
+
+Pages open in one tab, made on first use and reused after. A page is a
+buffer named `lebor://<doc set>/<version>/<page>`, read-only and
+`nofile`, with 'filetype' `markdown`. With render.nvim it is read in its
+reader; without, links are concealed by treesitter's markdown
+highlighting ('conceallevel' 2).
+
+Line 1 of every page is its breadcrumb, made of links.
+
+                                                            *lebor-follow*
+<C-]>  <CR>             Follow the link under the cursor: another page
+                        opens in the tab, on the line its anchor names. A
+                        link out of the docs (a URL) is copied, never
+                        opened. <C-o> goes back.
+
+                                                              *lebor-gL*
+gL                      Copy the docs.python.org link of the innermost
+                        section or entry the cursor is in:
+                        `https://docs.python.org/3.15/builtins/stdtypes.html#dict.fromkeys`.
+                        Outside any of them (the breadcrumb, the page's
+                        introduction), the page's link.
+
+The keys work the same in the reader and in the plain buffer.
+
+==============================================================================
+5. PYTHON VERSIONS                                            *lebor-versions*
+
+The docs shown are those of the project's Python version, read from its
+files, the first found:
+
+1. `$VIRTUAL_ENV/pyvenv.cfg`, then `.venv/pyvenv.cfg` at the project root;
+2. `.python-version`;
+3. `[tool.ty.environment] python-version` in `pyproject.toml`;
+4. the lower bound of `requires-python` in `pyproject.toml`;
+5. `python` of |lebor-setup|.
+
+The project root is the nearest directory up with a `pyproject.toml`, a
+`.python-version` or a `.git`. Nothing is run to find the version.
+
+A version that is not built gives the newest one built, with a warning
+once per project.
+
+==============================================================================
+6. SETUP                                                         *lebor-setup*
+
+The command works without setup. The keys are bound by `setup()`, which
+overlays what it is given onto the defaults: >lua
+
+    require("lebor").setup({
+      dist = nil,          -- nil: the plugin's own dist/
+      python = nil,        -- version when the project says none
+      reader = true,       -- read pages in render.nvim where installed
+      clipboard = nil,     -- function(text) for what gL copies
+      keys = {
+        symbol = "gK",                -- Python buffers
+        search = "<leader>sp",        -- everywhere
+        link = "gL",                  -- doc pages
+        follow = { "<C-]>", "<CR>" }, -- doc pages
+      },
+    })
+<
+A key set to `false` is left unbound.
+
+`clipboard` receives every link copied. nil puts it in the unnamed
+register only: the `+` register would call a clipboard provider, which is
+a program. To send it by OSC 52: >lua
+
+    clipboard = function(text)
+      require("utilities.clipboard").osc52_send({ text })
+    end,
+<
+==============================================================================
+7. COMMANDS                                                   *lebor-commands*
+
+                                                                      *:Lebor*
+:Lebor [search] [{query}]
+                        The search picker, {query} in its prompt.
+
+:Lebor open [{slug}[@{version}]] [{page}[#{anchor}]]
+                        Open a page: `:Lebor open python@3.12
+                        library/json#json.loads`. Without a version, the
+                        project's; without a page, the doc set's root.
+
+:Lebor symbol           What |lebor-gK| does.
+
+:Lebor link             What |lebor-gL| does.
+
+:Lebor version {version}
+                        The current page in another version, or that
+                        version's root where the page is not in it.
+
+==============================================================================
+8. LUA API                                                         *lebor-api*
+
+`require("lebor")`:
+
+setup({opts})           |lebor-setup|.
+open({target})          `{ slug, version?, page?, anchor? }`.
+search({query?})        The picker.
+symbol()                |lebor-gK|.
+link()                  |lebor-gL|.
+follow()                |lebor-follow|.
+version({version})      `:Lebor version`.
+
+==============================================================================
+9. SAFETY                                                       *lebor-safety*
+
+The plugin reads files and nothing else: no |vim.system()|, no
+|jobstart()|, no |vim.ui.open()|, no clipboard provider. Indexes are JSON,
+read with |vim.json.decode()|, never Lua.
+
+Pages are put into their buffers line by line, never `:edit`ed, so a
+modeline in one is not applied. The build defuses them anyway, a
+zero-width space before the colon, so opening a page file by hand is
+safe too, and it strips control characters (terminal escapes) and bidi
+overrides, and every link that is not `http`, `https` or `mailto` or a
+page of the docs.
+
+The build takes the archive over HTTPS from docs.python.org only,
+extracts it with tarfile's `data` filter (no absolute paths, no `..`, no
+links out), parses HTML with `html.parser`, and writes only inside
+`dist/`.
+
+==============================================================================
+10. FILES                                                         *lebor-files*
+
+`dist/<slug>/<version>/index.json`
+    The doc set: its name, release, upstream URL, pages (title,
+    breadcrumb) and symbols (`[name, role, page, anchor]`).
+
+`dist/<slug>/<version>/<page>.md`
+    A page.
+
+`dist/<slug>/<version>/<page>.anchors.json`
+    Its anchors: `{ id = [first line, last line, kind] }`, kind `s` for
+    a section, `o` for a described object, `t` for a bare target.
+
+Other doc sets (FastAPI, SQLAlchemy) are a builder each in
+`tools/build.py`, writing the same files.
+
+ vim:tw=78:ts=8:ft=help:norl:

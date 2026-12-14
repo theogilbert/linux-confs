@@ -1,0 +1,1 @@
+{"module-copy":[3,74,"s"],"copy-shallow-and-deep-copy-operations":[3,3,"t"],"copy.copy":[13,15,"o"],"copy.deepcopy":[17,19,"o"],"copy.replace":[21,25,"o"],"copy.Error":[27,29,"o"],"shallow-vs-deep-copy":[31,31,"t"],"index-0":[50,50,"t"],"index-1":[52,52,"t"],"object.__copy__":[54,56,"o"],"object.__deepcopy__":[58,60,"o"],"index-2":[62,62,"t"],"object.__replace__":[64,68,"o"]}

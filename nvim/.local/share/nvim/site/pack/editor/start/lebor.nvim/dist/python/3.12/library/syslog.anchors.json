@@ -1,0 +1,1 @@
+{"module-syslog":[3,90,"s"],"syslog-unix-syslog-library-routines":[3,3,"t"],"syslog.syslog":[15,27,"o"],"syslog.openlog":[29,39,"o"],"syslog.closelog":[41,49,"o"],"syslog.setlogmask":[51,55,"o"],"examples":[71,90,"s"],"simple-example":[73,90,"s"]}

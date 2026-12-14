@@ -1,0 +1,1 @@
+{"module-fcntl":[3,128,"s"],"fcntl-the-fcntl-and-ioctl-system-calls":[3,3,"t"],"index-0":[5,5,"t"],"fcntl.fcntl":[27,33,"o"],"fcntl.ioctl":[35,68,"o"],"fcntl.flock":[70,76,"o"],"fcntl.lockf":[78,108,"o"],"fcntl.LOCK_UN":[82,84,"o"],"fcntl.LOCK_SH":[86,88,"o"],"fcntl.LOCK_EX":[90,92,"o"],"fcntl.LOCK_NB":[94,96,"o"]}

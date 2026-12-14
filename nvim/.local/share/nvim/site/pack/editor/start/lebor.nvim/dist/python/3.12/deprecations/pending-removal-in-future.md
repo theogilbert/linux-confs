@@ -1,0 +1,72 @@
+[3.12.16 Documentation](../index.md) » Pending Removal in Future Versions
+
+# Pending Removal in Future Versions
+
+The following APIs will be removed in the future, although there is currently no date scheduled for their removal.
+
+- [`argparse`](../library/argparse.md#module-argparse): Nesting argument groups and nesting mutually exclusive groups are deprecated.
+- [`array`](../library/array.md#module-array)’s `'u'` format code ([gh-57281](https://github.com/python/cpython/issues/57281))
+- [`builtins`](../library/builtins.md#module-builtins):
+  - `bool(NotImplemented)`.
+  - Generators: `throw(type, exc, tb)` and `athrow(type, exc, tb)` signature is deprecated: use `throw(exc)` and `athrow(exc)` instead, the single argument signature.
+  - Currently Python accepts numeric literals immediately followed by keywords, for example `0in x`, `1or x`, `0if 1else 2`. It allows confusing and ambiguous expressions like `[0x1for x in y]` (which can be interpreted as `[0x1 for x in y]` or `[0x1f or x in y]`). A syntax warning is raised if the numeric literal is immediately followed by one of keywords [`and`](../reference/expressions.md#and), [`else`](../reference/compound_stmts.md#else), [`for`](../reference/compound_stmts.md#for), [`if`](../reference/compound_stmts.md#if), [`in`](../reference/expressions.md#in), [`is`](../reference/expressions.md#is) and [`or`](../reference/expressions.md#or). In a future release it will be changed to a syntax error. ([gh-87999](https://github.com/python/cpython/issues/87999))
+  - Support for `__index__()` and `__int__()` method returning non-int type: these methods will be required to return an instance of a strict subclass of [`int`](../library/functions.md#int).
+  - Support for `__float__()` method returning a strict subclass of [`float`](../library/functions.md#float): these methods will be required to return an instance of [`float`](../library/functions.md#float).
+  - Support for `__complex__()` method returning a strict subclass of [`complex`](../library/functions.md#complex): these methods will be required to return an instance of [`complex`](../library/functions.md#complex).
+  - Delegation of `int()` to `__trunc__()` method.
+  - Passing a complex number as the *real* or *imag* argument in the [`complex()`](../library/functions.md#complex) constructor is now deprecated; it should only be passed as a single positional argument. (Contributed by Serhiy Storchaka in [gh-109218](https://github.com/python/cpython/issues/109218).)
+- [`calendar`](../library/calendar.md#module-calendar): `calendar.January` and `calendar.February` constants are deprecated and replaced by [`calendar.JANUARY`](../library/calendar.md#calendar.JANUARY) and [`calendar.FEBRUARY`](../library/calendar.md#calendar.FEBRUARY). (Contributed by Prince Roshan in [gh-103636](https://github.com/python/cpython/issues/103636).)
+- [`codeobject.co_lnotab`](../reference/datamodel.md#codeobject.co_lnotab): use the [`codeobject.co_lines()`](../reference/datamodel.md#codeobject.co_lines) method instead.
+- [`datetime`](../library/datetime.md#module-datetime):
+  - [`utcnow()`](../library/datetime.md#datetime.datetime.utcnow): use `datetime.datetime.now(tz=datetime.UTC)`.
+  - [`utcfromtimestamp()`](../library/datetime.md#datetime.datetime.utcfromtimestamp): use `datetime.datetime.fromtimestamp(timestamp, tz=datetime.UTC)`.
+- [`gettext`](../library/gettext.md#module-gettext): Plural value must be an integer.
+- [`importlib`](../library/importlib.md#module-importlib):
+  - [`cache_from_source()`](../library/importlib.md#importlib.util.cache_from_source) *debug_override* parameter is deprecated: use the *optimization* parameter instead.
+- [`importlib.metadata`](../library/importlib.metadata.md#module-importlib.metadata):
+  - `EntryPoints` tuple interface.
+  - Implicit `None` on return values.
+- [`mailbox`](../library/mailbox.md#module-mailbox): Use of StringIO input and text mode is deprecated, use BytesIO and binary mode instead.
+- [`os`](../library/os.md#module-os): Calling [`os.register_at_fork()`](../library/os.md#os.register_at_fork) in multi-threaded process.
+- `pydoc.ErrorDuringImport`: A tuple value for *exc_info* parameter is deprecated, use an exception instance.
+- [`re`](../library/re.md#module-re): More strict rules are now applied for numerical group references and group names in regular expressions. Only sequence of ASCII digits is now accepted as a numerical reference. The group name in bytes patterns and replacement strings can now only contain ASCII letters and digits and underscore. (Contributed by Serhiy Storchaka in [gh-91760](https://github.com/python/cpython/issues/91760).)
+- `sre_compile`, `sre_constants` and `sre_parse` modules.
+- [`shutil`](../library/shutil.md#module-shutil): [`rmtree()`](../library/shutil.md#shutil.rmtree)’s *onerror* parameter is deprecated in Python 3.12; use the *onexc* parameter instead.
+- [`ssl`](../library/ssl.md#module-ssl) options and protocols:
+  - [`ssl.SSLContext`](../library/ssl.md#ssl.SSLContext) without protocol argument is deprecated.
+  - [`ssl.SSLContext`](../library/ssl.md#ssl.SSLContext): [`set_npn_protocols()`](../library/ssl.md#ssl.SSLContext.set_npn_protocols) and `selected_npn_protocol()` are deprecated: use ALPN instead.
+  - `ssl.OP_NO_SSL*` options
+  - `ssl.OP_NO_TLS*` options
+  - `ssl.PROTOCOL_SSLv3`
+  - `ssl.PROTOCOL_TLS`
+  - `ssl.PROTOCOL_TLSv1`
+  - `ssl.PROTOCOL_TLSv1_1`
+  - `ssl.PROTOCOL_TLSv1_2`
+  - `ssl.TLSVersion.SSLv3`
+  - `ssl.TLSVersion.TLSv1`
+  - `ssl.TLSVersion.TLSv1_1`
+- [`threading`](../library/threading.md#module-threading) methods:
+  - `threading.Condition.notifyAll()`: use [`notify_all()`](../library/threading.md#threading.Condition.notify_all).
+  - `threading.Event.isSet()`: use [`is_set()`](../library/threading.md#threading.Event.is_set).
+  - `threading.Thread.isDaemon()`, [`threading.Thread.setDaemon()`](../library/threading.md#threading.Thread.setDaemon): use [`threading.Thread.daemon`](../library/threading.md#threading.Thread.daemon) attribute.
+  - `threading.Thread.getName()`, [`threading.Thread.setName()`](../library/threading.md#threading.Thread.setName): use [`threading.Thread.name`](../library/threading.md#threading.Thread.name) attribute.
+  - `threading.currentThread()`: use [`threading.current_thread()`](../library/threading.md#threading.current_thread).
+  - `threading.activeCount()`: use [`threading.active_count()`](../library/threading.md#threading.active_count).
+- [`typing.Text`](../library/typing.md#typing.Text) ([gh-92332](https://github.com/python/cpython/issues/92332)).
+- [`unittest.IsolatedAsyncioTestCase`](../library/unittest.md#unittest.IsolatedAsyncioTestCase): it is deprecated to return a value that is not `None` from a test case.
+- [`urllib.parse`](../library/urllib.parse.md#module-urllib.parse) deprecated functions: [`urlparse()`](../library/urllib.parse.md#urllib.parse.urlparse) instead
+  - `splitattr()`
+  - `splithost()`
+  - `splitnport()`
+  - `splitpasswd()`
+  - `splitport()`
+  - `splitquery()`
+  - `splittag()`
+  - `splittype()`
+  - `splituser()`
+  - `splitvalue()`
+  - `to_bytes()`
+- [`urllib.request`](../library/urllib.request.md#module-urllib.request): [`URLopener`](../library/urllib.request.md#urllib.request.URLopener) and [`FancyURLopener`](../library/urllib.request.md#urllib.request.FancyURLopener) style of invoking requests is deprecated. Use newer [`urlopen()`](../library/urllib.request.md#urllib.request.urlopen) functions and methods.
+- [`wsgiref`](../library/wsgiref.md#module-wsgiref): `SimpleHandler.stdout.write()` should not do partial writes.
+- [`xml.etree.ElementTree`](../library/xml.etree.elementtree.md#module-xml.etree.ElementTree): Testing the truth value of an [`Element`](../library/xml.etree.elementtree.md#xml.etree.ElementTree.Element) is deprecated. In a future release it will always return `True`. Prefer explicit `len(elem)` or `elem is not None` tests instead.
+- [`zipimport.zipimporter.load_module()`](../library/zipimport.md#zipimport.zipimporter.load_module) is deprecated: use [`exec_module()`](../library/zipimport.md#zipimport.zipimporter.exec_module) instead.

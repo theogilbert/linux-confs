@@ -1,0 +1,1 @@
+{"module-tkinter.dnd":[3,52,"s"],"tkinter-dnd-drag-and-drop-support":[3,3,"t"],"tkinter.dnd.DndHandler":[26,44,"o"],"tkinter.dnd.DndHandler.cancel":[30,32,"o"],"tkinter.dnd.DndHandler.finish":[34,36,"o"],"tkinter.dnd.DndHandler.on_motion":[38,40,"o"],"tkinter.dnd.DndHandler.on_release":[42,44,"o"],"tkinter.dnd.dnd_start":[46,48,"o"]}

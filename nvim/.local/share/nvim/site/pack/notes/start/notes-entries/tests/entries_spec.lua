@@ -100,97 +100,87 @@ describe("notes-entries", function()
         assert.are.same({ "c", "d", "e", "a", "b" }, vim.tbl_map(function(x) return x.text end, result))
     end)
 
-    describe("matches", function()
-        ---@param lines string[]
+    describe("filter", function()
+        ---Filters entries given newest first, returns the texts kept.
+        ---@param texts string[]
         ---@param query string
-        local function matched(lines, query)
-            return vim.tbl_map(function(m) return m[1] .. ":" .. lines[m[1]]:sub(m[2] + 1, m[3]) end,
-                entries.matches(lines, query, "2026-10-08"))
+        ---@param limit integer?
+        local function filter(texts, query, limit)
+            local list = {}
+            for i, text in ipairs(texts) do
+                list[i] = { lnum = i, last = i, date = ("2026-10-%02d"):format(30 - i), indent = "", marker = "-", text = text }
+            end
+            return vim.tbl_map(function(r) return r.entry.text end, entries.filter(list, query, limit or 10))
         end
 
-        it("should find each word of the query on every line of the entry", function()
-            assert.are.same({ "1:Call", "2:call", "2:marc" }, matched({ "- Call", "  call marc" }, "call marc"))
+        it("should keep every entry when the query is empty", function()
+            assert.are.same({ "a", "b", "c" }, filter({ "a", "b", "c" }, " ", 1))
         end)
 
-        it("should respect case when the word has an upper case letter", function()
-            assert.are.same({ "1:SR" }, matched({ "- sr SR" }, "SR"))
+        it("should list word matches, then partial ones, then typos", function()
+            assert.are.same(
+                { "Airflow on RKE", "rke for airflow", "airflow worker", "airfow on rke" },
+                filter({ "airfow on rke", "airflow worker", "airflow with rakesh", "Airflow on RKE", "rke for airflow" },
+                    "airflow rke"))
         end)
 
-        it("should match letter by letter when the word is not there", function()
-            assert.are.same({ "1:c", "1:m", "1:p" }, matched({ "- é camp" }, "cmp"))
+        it("should drop the loosest matches first", function()
+            assert.are.same({ "airflow b", "airflow c" }, filter({ "airfow a", "airflow b", "airflow c" }, "airflow", 2))
+        end)
+
+        it("should find typos in the query and in the entry", function()
+            for _, query in ipairs({ "airlfow", "airfow", "airfloww", "aitflow", "iarflow", "airlf" }) do
+                assert.are.same({ "airflow" }, filter({ "airflow", "other" }, query), query)
+            end
+            assert.are.same({ "kuberntes", "kubenretes" }, filter({ "kuberntes", "kubenretes" }, "kubernetes"))
+        end)
+
+        it("should allow no typo in short words, numbers and quoted words", function()
+            assert.are.same({}, filter({ "rkt" }, "rke"))
+            assert.are.same({}, filter({ "srv01" }, "srv02"))
+            assert.are.same({}, filter({ "a" }, "2026-11"))
+            assert.are.same({}, filter({ "airfow" }, "'airflow"))
+        end)
+
+        it("should ignore accents, and case unless the word has an upper case letter", function()
+            assert.are.same({ "Réunion", "reunion" }, filter({ "Réunion", "reunion" }, "réunion"))
+            assert.are.same({ "Réunion" }, filter({ "Réunion", "reunion" }, "Reunion", 1))
+            assert.are.same({ "SR" }, filter({ "SR", "sr" }, "SR"))
         end)
 
         it("should handle fzf operators", function()
-            assert.are.same({ "1:one", "1:two", "1:a b" }, matched({ "- one two a b" }, "'one | two$ !a a\\ b"))
-            assert.are.same({}, matched({ "- camp" }, "'cmp"))
-        end)
-
-        it("should find nothing for an empty query or a date", function()
-            assert.are.same({}, matched({ "- 2 0 2 6 - 1 0" }, "2026-10"))
-            assert.are.same({}, matched({ "- a" }, ""))
+            local texts = { "one two", "two three", "three" }
+            assert.are.same({ "two three" }, filter(texts, "two !one"))
+            assert.are.same({ "one two", "three" }, filter(texts, "one | three$ !two\\ three"))
+            assert.are.same({ "two three" }, filter(texts, "two\\ three"))
+            assert.are.same({ "three" }, filter(texts, "^2026-10-27"))
+            assert.are.same(texts, filter(texts, "| ! ' ^ 2026"))
         end)
     end)
 
-    describe("reload command", function()
-        local path = vim.fn.tempname()
-        vim.fn.writefile({
-            "f:1:1:\t\27[35m2026-10-10\27[0m\t- sync with the SR team",
-            "f:2:1:\t\27[35m2026-10-09\27[0m\t- SR company review",
-            "f:3:1:\t\27[35m2026-10-08\27[0m\t- Some Random notes about a company",
-            "f:4:1:\t\27[35m2026-10-07\27[0m\t- SR company kickoff",
-        }, path)
+    describe("match", function()
+        local match = require("notes-entries.match")
 
+        ---@param lines string[]
         ---@param query string
-        ---@param limit integer?
-        ---@param env table<string, string>?
-        ---@param file string?
-        local function run(query, limit, env, file)
-            local cmd = entries.reload_cmd(file or path, limit):gsub("{q}", (vim.fn.shellescape(query):gsub("%%", "%%%%")))
-            local out = vim.system({ "sh", "-c", cmd }, { env = env }):wait().stdout
-            return vim.tbl_map(function(l) return l:match("^f:(%d+)") end, vim.split(out, "\n", { trimempty = true }))
+        local function matched(lines, query)
+            local _, ranges = match.match(match.parse(query), lines, "2026-10-08")
+            return vim.tbl_map(function(r)
+                return r[1] .. ":" .. (lines[r[1]] or "2026-10-08"):sub(r[2] + 1, r[3])
+            end, ranges)
         end
 
-        it("should list every line when the query is empty", function()
-            assert.are.same({ "1", "2", "3", "4" }, run("", 2))
+        it("should locate words on every line and in the date", function()
+            assert.are.same({ "1:Call", "2:call", "2:marc", "0:10-08" }, matched({ "- Call", "  call marc" }, "call marc 10-08"))
         end)
 
-        it("should keep only the best matches, in file order", function()
-            assert.are.same({ "2", "4" }, run("SR company", 2))
+        it("should locate whole misspelt words", function()
+            assert.are.same({ "1:airfow" }, matched({ "- the airfow dag" }, "airflow"))
         end)
 
-        it("should keep as many matches as the list shows when there is no limit", function()
-            assert.are.same({ "2", "4" }, run("SR company", nil, { FZF_LINES = "4" }))
-        end)
-
-        describe("with looser matches", function()
-            local loose = vim.fn.tempname()
-            vim.fn.writefile({
-                "f:1:1:\t2026-10-10\t- airflow talk with rakesh",
-                "f:2:1:\t2026-10-09\t- airflow worker down",
-                "f:3:1:\t2026-10-08\t- \27[90m>\27[0m Airflow on RKE",
-                "f:4:1:\t2026-10-07\t- rke upgrade for airflow",
-            }, loose)
-
-            it("should list word matches, then partial ones, then letter by letter ones", function()
-                assert.are.same({ "3", "4", "2", "1" }, run("airflow rke", 10, nil, loose))
-            end)
-
-            it("should drop the loosest matches first", function()
-                assert.are.same({ "3", "4" }, run("airflow rke", 2, nil, loose))
-            end)
-
-            it("should respect case when the word has an upper case letter", function()
-                assert.are.same({ "3" }, run("RKE", 10, nil, loose))
-            end)
-
-            it("should handle fzf operators", function()
-                assert.are.same({ "3", "4", "2" }, run("^2026 'rke | nothing !rakesh", 10, nil, loose))
-                assert.are.same({ "2" }, run("airflow\\ worker", 10, nil, loose))
-            end)
-        end)
-
-        it("should not match on the hidden location field", function()
-            assert.are.same({}, run("f:1", 2))
+        it("should locate words around accents", function()
+            assert.are.same({ "1:réunion", "1:été" }, matched({ "- à la réunion d'été là" }, "reunion ete"))
+            assert.are.same({ "1:réunoin" }, matched({ "- é réunoin é" }, "reunion"))
         end)
     end)
 end)

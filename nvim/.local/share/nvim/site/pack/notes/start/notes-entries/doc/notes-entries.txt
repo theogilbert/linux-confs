@@ -48,16 +48,30 @@ are left out.
                                                       *notes-entries.search()*
 notes-entries.search({opts})
     Opens the picker on the entries of the current buffer, sorted by date,
-    newest first, entries of the same date in buffer order. A query keeps
-    the `limit` entries that fzf scores best against it (by default, as
-    many as the list shows without scrolling). Entries where each word of
-    the query starts a word come first, then those that contain each word,
-    then those matching letter by letter (`rke` in "rakesh"), each group
-    in that same order. The date and the entry text are both searched, so
-    a query of `2026-10` narrows to a month. The preview shows the entry
-    in the buffer, what the query matches in it highlighted. <CR> jumps to it, <C-s>, <C-v> and <C-t> open it in a
+    newest first, entries of the same date in buffer order. The preview
+    shows the entry in the buffer. What the query matches is highlighted
+    in both. <CR> jumps to the entry, <C-s>, <C-v> and <C-t> open it in a
     split, a vertical split or a tab. {opts} are passed on to fzf-lua's
-    `fzf_exec`, except `limit`.
+    `fzf_live`, except `limit`.
+
+    A query keeps the entries matching all its words, in the date or the
+    text, so that `2026-10` narrows to a month. Closer matches come first,
+    newest first among equally close ones:
+        1. each word starts a word of the entry
+        2. each word is within the entry (`rke` in "worker")
+        3. a word is misspelt, in the query or in the entry
+    At most `limit` entries are kept, by default as many as the list shows
+    without scrolling.
+
+    A typo is a letter added, missing, replaced, or swapped with the next.
+    Words of 4 to 7 letters may have one, longer ones two, shorter ones
+    and those with digits none. The first letter must be right, unless
+    swapped with the second.
+
+    Accents are ignored, and so is case unless the word has an upper case
+    letter. As in fzf, `'word` is searched as typed, without typos, `!word`
+    excludes, `a | b` matches either, `^` and `$` anchor to the start and
+    the end, and `\ ` is a space within a word.
 
                                                      *notes-entries.collect()*
 notes-entries.collect({lines})
@@ -65,11 +79,11 @@ notes-entries.collect({lines})
     `lnum`, `last` (the line its text ends on), `date`, `indent`, `marker`
     and `text`.
 
-                                                     *notes-entries.matches()*
-notes-entries.matches({lines}, {query}, {date})
-    Returns the parts of {lines}, the lines of an entry dated {date}, that
-    the fzf {query} matches, as `{ line index, start, end }` lists. Columns
-    are 0-indexed bytes, end-exclusive.
+                                                      *notes-entries.filter()*
+notes-entries.filter({entries}, {query}, {limit})
+    Returns the {limit} entries of {entries} that best match {query}, as
+    |notes-entries.search()| ranks them: a list of tables with the `entry`
+    and the `ranges` matched in it.
 
                                                         *notes-entries.sort()*
 notes-entries.sort({entries})

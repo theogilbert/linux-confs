@@ -9,7 +9,7 @@ function M.setup(opts)
   opts = opts or {}
   for k, v in pairs(opts) do
     if type(v) == "table" and type(config[k]) == "table" and not vim.islist(v) then
-      config[k] = vim.tbl_extend("force", config[k], v)
+      config[k] = vim.tbl_deep_extend("force", config[k], v)
     else
       config[k] = v
     end
@@ -50,12 +50,13 @@ function M.bind()
       bind_symbol(buf)
     end
   end
-  local lhs = config.keys.search
-  if lhs and lhs ~= "" then
-    vim.keymap.set("n", lhs, function()
-      M.search()
-    end, { desc = "lebor: search the docs" })
-    table.insert(bound, lhs)
+  for slug, lhs in pairs(config.keys.search or {}) do
+    if lhs and lhs ~= "" then
+      vim.keymap.set("n", lhs, function()
+        M.search(nil, slug)
+      end, { desc = ("lebor: search the %s docs"):format(slug) })
+      table.insert(bound, lhs)
+    end
   end
 end
 

@@ -126,6 +126,7 @@ wk.add({
 	{ "<leader>sl", group = "[S]earch in [L]SP" },
 	{ "<leader>sw", group = "[S]earch in [W]orkspace" },
 	{ "<leader>sG", group = "[S]earch in [G]it" },
+	{ "<leader>sd", group = "[S]earch in [D]ocs" },
 	{ "<leader>sD", group = "[S]earch in [D]ebugger" },
 	{ "<leader>g", group = "[G]it", mode = { "n", "v" } },
 	{ "<leader>e", group = "File [E]xplorer" },
@@ -292,9 +293,9 @@ require("fastapi").setup({
     lens = { position = "eol" }
 })
 
--- Offline Python docs in a tab: gK on a symbol, <leader>sd to search,
--- gL on a page for its docs.python.org link. Links go over OSC 52, as
--- nemeton's do.
+-- Offline docs in a tab: gK on a Python symbol, <leader>sdp to search the
+-- Python docs, <leader>sda the pandas ones, gL on a page for its upstream
+-- link. Links go over OSC 52, as nemeton's do.
 require("lebor").setup({
     clipboard = function(text)
         require("utilities.clipboard").osc52_send({ text })

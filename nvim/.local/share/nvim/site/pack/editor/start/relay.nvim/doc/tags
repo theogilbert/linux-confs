@@ -5,6 +5,7 @@
 :RelayCancel	relay.txt	/*:RelayCancel*
 :RelayChat	relay.txt	/*:RelayChat*
 :RelayClose	relay.txt	/*:RelayClose*
+:RelayComment	relay.txt	/*:RelayComment*
 :RelayConversations	relay.txt	/*:RelayConversations*
 :RelayEdit	relay.txt	/*:RelayEdit*
 :RelayFork	relay.txt	/*:RelayFork*
@@ -31,6 +32,7 @@ relay-plan	relay.txt	/*relay-plan*
 relay-reply	relay.txt	/*relay-reply*
 relay-resume	relay.txt	/*relay-resume*
 relay-review	relay.txt	/*relay-review*
+relay-review-lsp	relay.txt	/*relay-review-lsp*
 relay-send	relay.txt	/*relay-send*
 relay-setup	relay.txt	/*relay-setup*
 relay-slash	relay.txt	/*relay-slash*

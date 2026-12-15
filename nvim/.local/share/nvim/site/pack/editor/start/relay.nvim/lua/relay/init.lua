@@ -269,7 +269,10 @@ end
 -- `text` as the next message of thread `th`, under its last answer:
 -- `opts.label`/`file`/`line` a reference shown under it, `opts.attach`
 -- what is sent along, `opts.icon` put before it in the answers,
--- `opts.edits` for a turn `:RelayEdit` asked for.
+-- `opts.edits` for a turn `:RelayEdit` asked for, `opts.now` sent while
+-- it answers rather than queued, `opts.comment` for one that answers no
+-- question the agent waits on, `opts.tab` the tab it belongs to, when
+-- sent from another, where the answers are not to be shown.
 function post(th, text, shown, opts)
   local display = shown or text
   if opts.icon and opts.icon ~= "" then
@@ -286,19 +289,23 @@ function post(th, text, shown, opts)
     waiting = opts.waiting or ("waiting for %s"):format(backend.label()),
     thread = th,
     after = opts.now and th:steer_after() or th.last,
+    tab = opts.tab,
   })
   local ok, err = th:ask(text, section, opts.attach, display ~= text and display or nil, {
     edits = opts.edits,
     now = opts.now,
+    comment = opts.comment,
   })
   if not ok then
     section.fail(err)
   end
 end
 
---- `text` to conversation `th`, as if typed in its prompt.
-function M.say(th, text)
-  post(th, text, nil, {})
+--- `text` to conversation `th`, as if typed in its prompt; `shown` is
+--- what the answers show, where that is not all of it, and `opts` as
+--- for `post`.
+function M.say(th, text, shown, opts)
+  post(th, text, shown, opts or {})
 end
 
 -- Calls `go` once thread `th` is settled: one from before nvim
@@ -419,7 +426,7 @@ end
 -- One-shot: asks the backend to rewrite `ctx.range` of `buf` as `text`
 -- says and reviews its reply. `rounds` are its earlier replies, each
 -- with what the user said to change (`relay.prompt.edit`); the
--- review's `keys.reply` adds one and asks again.
+-- review's `keys.redo` adds one and asks again.
 function propose(buf, ctx, label, text, rounds)
   local first, last = ctx.range[1], ctx.range[2]
   local before = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -454,7 +461,7 @@ function propose(buf, ctx, label, text, rounds)
     vim.list_extend(proposal, lines)
     vim.list_extend(proposal, before, last + 1, #before)
     require("relay.review").open(buf, proposal, first, {
-      on_reply = function(feedback)
+      on_reply = function(_, feedback)
         if not vim.api.nvim_buf_is_valid(buf) then
           return
         end

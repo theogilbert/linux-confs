@@ -29,46 +29,58 @@ function M.new(ctx, opts)
   return th
 end
 
--- Whether `b`, a buffer with no changes, was opened before its file was
--- there (as the review of a new file does) and the file has been
--- written since: `checktime` asks about that one whatever `autoread`
--- says. Told by the buffer being empty and the file not; an empty file
--- is read the once.
+-- Whether nvim still holds `b` for a file that is not there, though it
+-- is by now (opened to write a new file, or to review one): nvim asks
+-- about that one whatever `autoread` and FileChangedShell say. Only
+-- `:file` tells.
 local function created(b)
-  if vim.api.nvim_buf_line_count(b) > 1 or vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] ~= "" then
-    return false
-  end
-  local st = vim.uv.fs_stat(vim.api.nvim_buf_get_name(b))
-  if not st or st.type ~= "file" or (st.size == 0 and vim.b[b].relay_read) then
-    return false
-  end
-  vim.b[b].relay_read = true
-  return true
+  local ok, said = pcall(vim.api.nvim_buf_call, b, function()
+    return vim.api.nvim_exec2("file", { output = true }).output
+  end)
+  return ok and (said:match('.*"(.*)$') or ""):find(vim.fn.gettext("[New]"), 1, true) ~= nil
+end
+
+-- Whether the file `name` holds what `b` does, saved or not.
+local function same_text(b, name)
+  local ok, lines = pcall(vim.fn.readfile, name)
+  return ok
+    and vim.deep_equal(
+      vim.tbl_map(function(l)
+        return (l:gsub("\r$", ""))
+      end, lines),
+      vim.api.nvim_buf_get_lines(b, 0, -1, false)
+    )
 end
 
 --- Reads again, without asking, each buffer whose file an agent may
---- have changed: those with no changes of their own (the rest are
---- asked about before an edit, `relay.permission`).
+--- have changed: those with no changes of their own, or whose changes
+--- are what the file now says (the rest are asked about before an
+--- edit, `relay.permission`).
 function M.refresh()
-  local was = vim.o.autoread
-  vim.o.autoread = true
+  -- Rather than `autoread`, which a buffer can have its own value of.
+  local reload = vim.api.nvim_create_autocmd("FileChangedShell", {
+    nested = true,
+    callback = function()
+      vim.v.fcs_choice = vim.v.fcs_reason ~= "deleted" and "reload" or ""
+    end,
+  })
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if
-      vim.api.nvim_buf_is_loaded(b)
-      and vim.bo[b].buftype == ""
-      and not vim.bo[b].modified
-      and vim.api.nvim_buf_get_name(b) ~= ""
-    then
+    local name = vim.api.nvim_buf_is_loaded(b)
+        and vim.bo[b].buftype == ""
+        and vim.api.nvim_buf_get_name(b)
+      or ""
+    local st = name ~= "" and vim.uv.fs_stat(name)
+    if st and st.type == "file" and (not vim.bo[b].modified or same_text(b, name)) then
       if created(b) then
         pcall(vim.api.nvim_buf_call, b, function()
-          vim.cmd("silent! edit")
+          vim.cmd("silent! edit!")
         end)
       else
         pcall(vim.cmd, "silent! checktime " .. b)
       end
     end
   end
-  vim.o.autoread = was
+  vim.api.nvim_del_autocmd(reload)
 end
 
 -- What a new agent is told of an exchange, when the thread is resent
@@ -458,9 +470,10 @@ function Thread:ask(question, section, attach, display, opts)
   -- with the prompt that follows the refusal).
   local plain = not question:match("^/%S")
     and not (attach and attach ~= "")
-    and not (opts and opts.edits)
+    and not (opts and opts.edits and not opts.now)
   if
     plain
+    and not (opts and opts.comment)
     and self.held
     and self:busy()
     and require("relay.permission").refuse(self.agent, question)
@@ -586,6 +599,11 @@ function Thread:ask(question, section, attach, display, opts)
     end,
     on_done = function(err, text, meta)
       self.held = nil
+      -- Stopped in the middle of a tool, or by one left running: what
+      -- it wrote is read too.
+      if tooled then
+        M.refresh()
+      end
       -- No longer working, in the answers' header.
       session.changed()
       -- Not picked up: asked again, the conversation resent instead.

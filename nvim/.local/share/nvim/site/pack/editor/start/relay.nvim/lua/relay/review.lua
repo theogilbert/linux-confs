@@ -30,6 +30,8 @@ function M.apply(buf, want)
   end
 end
 
+local comments_ns = vim.api.nvim_create_namespace("relay.review.comments")
+
 local function close(state)
   if state.closed then
     return
@@ -47,7 +49,7 @@ local function close(state)
   -- told; or answered with what to change instead.
   if state.replied then
     vim.schedule(function()
-      state.on_reply(state.replied)
+      state.on_reply(unpack(state.replied))
     end)
   elseif not state.accepted and state.on_reject then
     vim.schedule(state.on_reject)
@@ -57,6 +59,28 @@ local function close(state)
   end
   if vim.api.nvim_buf_is_valid(state.review) then
     vim.api.nvim_buf_delete(state.review, { force = true })
+  end
+end
+
+-- Something else opened in `win`, the proposal's (a definition gone to,
+-- `:edit`): in a tab of its own instead, the proposal back where it was
+-- with `view`. Left like that, it would be refused unsaid.
+local function aside(state, win, view)
+  local buf, at = vim.api.nvim_win_get_buf(win), vim.api.nvim_win_get_cursor(win)
+  vim.api.nvim_win_set_buf(win, state.review)
+  vim.api.nvim_win_call(win, function()
+    if not state.uatis then
+      vim.cmd("diffthis")
+      vim.wo[win].winbar = state.winbar
+    end
+    vim.fn.winrestview(view)
+  end)
+  vim.cmd("tabnew")
+  local empty = vim.api.nvim_get_current_buf()
+  vim.api.nvim_win_set_buf(0, buf)
+  pcall(vim.api.nvim_win_set_cursor, 0, at)
+  if empty ~= buf and vim.api.nvim_buf_is_valid(empty) then
+    vim.api.nvim_buf_delete(empty, { force = true })
   end
 end
 
@@ -95,14 +119,42 @@ local function accept(state)
   close(state)
 end
 
+-- Where in the proposal the user is, for what they say about it:
+-- `{ first, last, text, selected }`, `text` the lines there, or just
+-- what is selected, which is then left.
+local function place(range)
+  if range then
+    local text = vim.api.nvim_buf_get_lines(0, range[1] - 1, range[2], false)
+    return { first = range[1], last = range[2], text = text, selected = true }
+  end
+  local mode = vim.fn.mode()
+  if not mode:find("^[vV\22]") then
+    local at = vim.api.nvim_win_get_cursor(0)[1]
+    return { first = at, last = at, text = { vim.api.nvim_get_current_line() }, selected = false }
+  end
+  local from, to = vim.fn.getpos("v"), vim.fn.getpos(".")
+  local text = vim.fn.getregion(from, to, { type = mode })
+  vim.cmd("normal! \27")
+  return {
+    first = math.min(from[2], to[2]),
+    last = math.max(from[2], to[2]),
+    text = text,
+    selected = true,
+  }
+end
+
 -- `proposal` is the whole file as the edit leaves it; `line` is where
 -- the edit starts, for the cursor.
 --
 -- `opts.on_accept(lines)` takes the place of applying the proposal to
 -- `buf`, and `opts.on_reject()` is called when it is dropped or its tab
--- closed; `opts.title` is what the winbar calls it. `opts.on_reply(text)`,
--- when given, makes `keys.reply` ask what to change, in a prompt docked
--- under the proposal, and is called with it once the review is closed.
+-- closed; `opts.title` is what the winbar calls it. `opts.on_reply(text,
+-- sent)`, when given, makes `keys.reply` ask what to change, in a prompt
+-- docked under the proposal, and is called once the review is closed
+-- with what was typed, as it is and with where in the proposal the user
+-- was, for the agent. `opts.on_comment(text, sent)`, when given, is
+-- what `keys.reply` calls instead, at once, the review left open to be
+-- accepted or not; only `keys.redo` is `on_reply` then.
 -- `opts.guard`: milliseconds after it opens that its keys do nothing
 -- (its commands are typed, not stray).
 function M.open(buf, proposal, line, opts)
@@ -126,11 +178,15 @@ function M.open(buf, proposal, line, opts)
     on_reply = opts.on_reply,
   }
   -- Asked over the review, still in sight: answered, it closes with
-  -- what was typed; dismissed, the review is left as it was.
-  local function reply()
+  -- what was typed, or with `comment` is left open, marked with it;
+  -- dismissed, it is left as it was.
+  local function say(range, comment)
     local prompt = require("common.prompt")
+    local at = place(range)
+    local lines = at.first == at.last and ("line %d"):format(at.first)
+      or ("lines %d-%d"):format(at.first, at.last)
     prompt.open({
-      title = "what to change",
+      title = (comment and "comment · " or "what to change · ") .. lines,
       multiline = true,
       dock = config.prompt.style ~= "float" and vim.api.nvim_get_current_win() or nil,
       submit = config.keys.submit,
@@ -140,7 +196,16 @@ function M.open(buf, proposal, line, opts)
       if text == "" or state.closed then
         return
       end
-      state.replied = text
+      local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":.")
+      local said = { text, require("relay.prompt").placed(text, name, at) }
+      if comment then
+        local row = math.min(at.last, vim.api.nvim_buf_line_count(state.review)) - 1
+        vim.api.nvim_buf_set_extmark(state.review, comments_ns, row, 0, {
+          virt_text = { { " ▸ " .. text:gsub("\n.*", " …"), "DiagnosticVirtualTextInfo" } },
+        })
+        return opts.on_comment(unpack(said))
+      end
+      state.replied = said
       close(state)
     end)
     state.prompt = prompt.buf
@@ -149,7 +214,6 @@ function M.open(buf, proposal, line, opts)
   local rb = vim.api.nvim_create_buf(false, true)
   state.review = rb
   vim.bo[rb].buftype = "nofile"
-  vim.bo[rb].bufhidden = "wipe"
   vim.bo[rb].swapfile = false
   vim.api.nvim_buf_set_lines(rb, 0, -1, false, proposal)
   vim.bo[rb].filetype = vim.bo[buf].filetype
@@ -172,8 +236,34 @@ function M.open(buf, proposal, line, opts)
     },
   }
   if state.on_reply then
-    table.insert(keys, { config.keys.reply, guarded(reply), "say what to change instead" })
-    vim.api.nvim_buf_create_user_command(rb, "RelayRevise", reply, {
+    local redo = { config.keys.redo }
+    if opts.on_comment then
+      table.insert(keys, {
+        config.keys.reply,
+        guarded(function()
+          say(nil, true)
+        end),
+        "send a comment, still to accept or drop it (on the selection, in visual mode)",
+        mode = { "n", "x" },
+      })
+      vim.api.nvim_buf_create_user_command(rb, "RelayComment", function(args)
+        say(args.range > 0 and { args.line1, args.line2 } or nil, true)
+      end, { range = true, desc = "relay: send a comment on this edit" })
+    else
+      table.insert(redo, 1, config.keys.reply)
+    end
+    table.insert(keys, {
+      redo,
+      guarded(function()
+        say()
+      end),
+      "drop this edit and say what to change (about the selection, in visual mode)",
+      mode = { "n", "x" },
+    })
+    vim.api.nvim_buf_create_user_command(rb, "RelayRevise", function(args)
+      say(args.range > 0 and { args.line1, args.line2 } or nil)
+    end, {
+      range = true,
       desc = "relay: drop this edit and say what to change",
     })
   end
@@ -184,6 +274,24 @@ function M.open(buf, proposal, line, opts)
   vim.api.nvim_buf_create_user_command(rb, "RelayReject", function()
     close(state)
   end, { desc = "relay: drop this edit" })
+  -- Before uatis is told, which would end with the proposal's window
+  -- showing something else.
+  vim.api.nvim_create_autocmd("BufWinLeave", {
+    buffer = rb,
+    callback = function()
+      local win = vim.fn.win_findbuf(rb)[1]
+      local view = win and vim.api.nvim_win_call(win, vim.fn.winsaveview)
+      vim.schedule(function()
+        if state.closed or #vim.fn.win_findbuf(rb) > 0 then
+          return
+        end
+        if win and vim.api.nvim_win_is_valid(win) then
+          return aside(state, win, view)
+        end
+        close(state)
+      end)
+    end,
+  })
   -- `:q` on the proposal is a reject too, and takes its tab along.
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = rb,
@@ -195,10 +303,15 @@ function M.open(buf, proposal, line, opts)
     end,
   })
 
+  require("relay.lsp").attach(rb, buf)
+
   local title = opts.title or "relay: proposed edit"
   local hints = { { config.keys.accept, "accept" }, { config.keys.reject, "reject" } }
   if state.on_reply then
-    table.insert(hints, { config.keys.reply, "reply" })
+    if opts.on_comment then
+      table.insert(hints, { config.keys.reply, "comment" })
+    end
+    table.insert(hints, { config.keys.redo, "redo" })
   end
   -- uatis, where it is there and can: it has the window's winbar, so
   -- the title and keys are said once instead.
@@ -242,7 +355,8 @@ function M.open(buf, proposal, line, opts)
   end
   pcall(vim.api.nvim_win_set_cursor, right, { math.min(line, #proposal), 0 })
   local bar = require("common.bar")
-  vim.wo[right].winbar = title:gsub("%%", "%%%%") .. "  " .. bar.hints(hints)
+  state.winbar = title:gsub("%%", "%%%%") .. "  " .. bar.hints(hints)
+  vim.wo[right].winbar = state.winbar
   -- One on the file's side too: a winbar on one window only would put
   -- the two sides a row apart.
   local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":~:.")

@@ -1662,7 +1662,8 @@ function M.draft(opts, on_text)
   drafts[tab] = me
   local win
   local done = false
-  local group = vim.api.nvim_create_augroup("relay.answer.draft", { clear = true })
+  -- Its own: another tab's prompt is still told of its pane closing.
+  local group = vim.api.nvim_create_augroup("relay.answer.draft." .. buf, { clear = true })
   local deco = vim.api.nvim_create_namespace("relay.answer.draft.deco")
 
   -- The keys as the docked prompt shows them: `<S-CR>` as `⇧⏎`.
@@ -1858,7 +1859,7 @@ function M.draft(opts, on_text)
     if drafts[tab] == me then
       drafts[tab] = nil
     end
-    vim.api.nvim_clear_autocmds({ group = group })
+    vim.api.nvim_del_augroup_by_id(group)
     local lines = vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_lines(buf, 0, -1, false)
       or {}
     local pasted = pasting and pasting.pasted or {}
@@ -2214,16 +2215,27 @@ function M.draft(opts, on_text)
   vim.api.nvim_create_autocmd("BufWinEnter", {
     group = group,
     callback = function(args)
-      if is_answers(args.buf) then
+      if is_answers(args.buf) and vim.api.nvim_get_current_tabpage() == tab then
         answers = args.buf
         vim.schedule(place)
       end
     end,
   })
-  vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
+  -- In its tab only, and once back there for what changed meanwhile.
+  vim.api.nvim_create_autocmd({ "WinResized", "VimResized", "TabEnter" }, {
     group = group,
     callback = function()
-      place()
+      if vim.api.nvim_get_current_tabpage() == tab then
+        place()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("TabClosed", {
+    group = group,
+    callback = function()
+      if not vim.api.nvim_tabpage_is_valid(tab) then
+        vim.schedule(close)
+      end
     end,
   })
 
@@ -2887,7 +2899,7 @@ function M.start(question, about)
   render(true)
 
   -- Shown, unless put back from before (`M.replay` shows it once).
-  if not about.restored then
+  if not about.restored and not about.tab then
     local win = show(buf)
     vim.api.nvim_win_set_cursor(win, { first + 1, 0 })
     placed = first + 1
@@ -2939,9 +2951,10 @@ function M.start(question, about)
     line = about.line,
     -- The tab it was asked in, where its questions about tools come
     -- up (`relay.permission`).
-    tab = about.origin
-        and vim.api.nvim_win_is_valid(about.origin)
-        and vim.api.nvim_win_get_tabpage(about.origin)
+    tab = about.tab
+      or about.origin and vim.api.nvim_win_is_valid(about.origin) and vim.api.nvim_win_get_tabpage(
+        about.origin
+      )
       or vim.api.nvim_get_current_tabpage(),
   }
   sections[mark_key(buf, quote)] = section

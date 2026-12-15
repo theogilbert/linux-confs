@@ -407,15 +407,46 @@ structural diff. Ending the comparison (`q`) drops the edit.
 q, :RelayReject         Drops the proposal and closes the tab. Closing
                         the proposal window does the same.
 
+                                                               *:RelayComment*
+r, :RelayComment        Sends a comment on an agent's edit, typed in a
+                        prompt under the proposal, and leaves the review
+                        open: comment as often as you like, then accept
+                        or drop the edit. For a detail to fix, cheaper
+                        than having the whole edit written again. claude
+                        reads the comments as soon as you have answered,
+                        in the same turn, and is told to act on them in
+                        a further edit before anything else, a commit
+                        included; an ACP agent is sent them once its
+                        answer is done, as it would have to be stopped.
+
+                        The line the cursor is on goes along, quoted; to
+                        be exact, select the lines or the word it is
+                        about first (the command takes a range).
+
                                                                 *:RelayRevise*
-r, :RelayRevise         Opens a prompt under the proposal to say what
-                        to change; sent, it drops the proposal and the
+R, :RelayRevise         For an edit going the wrong way: opens the same
+                        prompt to say what to change; sent, it drops the proposal and the
                         edit is asked again with it and what you typed.
                         For an agent's edit, the edit is refused with
                         what you typed as why, which the agent reads in
                         the same turn. Dismissed, the review is left as
-                        it was.
+                        it was. The cursor's line or the selection goes
+                        along as with |:RelayComment|. An edit no
+                        conversation made (a backend without a session)
+                        has only this, on `r` too.
 g?                      Lists the review's keys.
+
+                                                              *relay-review-lsp*
+The language servers of the file look at the proposal too: its errors
+show before it is written, and hover and go to definition work in it.
+Each is a second copy of the server, named `<name> (review)` and told
+that the proposal is the file, started with the first review and kept
+ten minutes after the last. Renames and code actions are left out, as
+they could change files not under review. An edit that counts on another
+one still to come shows errors until that is made. See `review.lsp`.
+
+Whatever is opened over the proposal (a definition, `:edit`) opens in a
+tab of its own, and the review stays.
 
 If the file changes while the request is out, the reply opens in a
 scratch buffer in a split rather than in a review of lines that may have
@@ -566,18 +597,37 @@ ask.permissions         The mode a conversation starts in: what else the
                         others,
                         with `;`, `&&`, `|`, `$(` or a redirection, only
                         as itself), the command shown whole and in its
-                        colours, wrapped rather than cut. Refusing a
+                        colours, wrapped rather than cut, each command
+                        it chains on a line of its own. Above it, what
+                        it may do: `▲ Destructive` with the commands that
+                        delete, overwrite or send away (`rm`, `mv`, `git
+                        push`), `● May change things` with those that
+                        write or that relay does not know, or `✓ Only
+                        reads`; each command's name has that colour too
+                        (`RelayRiskDanger`, `RelayRiskOther`,
+                        `RelayRiskRead`). What is nested (`$(...)`,
+                        `xargs`, `sudo`, `bash -c`, `find -exec`)
+                        counts. A hint from the command's text: it
+                        allows nothing by itself. Refusing a
                         tool leaves you typing in the prompt over the
                         answers, to say what to do instead (a tool
                         refused in a tab where the answers are not
-                        shown leaves that tab as it is). `r` on an edit
+                        shown leaves that tab as it is). On an edit, `R`
                         asks what to change under the proposal itself
-                        (|:RelayRevise|); `q` only refuses it. A
+                        (|:RelayRevise|), `r` sends a comment on it
+                        (|:RelayComment|) and `q` only refuses it. A
                         question or an edit up while you are in insert
                         mode or on the command line waits until you
                         leave it: the answer's waiting line says `asked
                         once you stop typing`, and a message does where
-                        the answers are not in sight. In any mode, it
+                        the answers are not in sight. In insert mode it
+                        waits no longer than `ask.typing_idle`. One that
+                        comes up after `<C-o>` or an operator, in the
+                        |command-line-window|, or while another
+                        question is up waits too. One from a conversation in
+                        another tab waits for you there, or for its
+                        answers to be shown in the tab you are in. In
+                        any mode, it
                         waits for a pause of 0.6s in your keys, and
                         once up ignores its keys for 0.5s, so that keys
                         meant for the code do not answer it.
@@ -591,7 +641,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         edit is not accepted once the file itself was
                         changed in it, until that is undone. A buffer whose
                         file the agent changed is read again without
-                        asking. claude's own
+                        asking, a file it created included; one with
+                        unsaved changes the file does not have is left
+                        for nvim to ask about. claude's own
                         `"acceptEdits"` (edits made without asking),
                         `"plan"` (it proposes, changing nothing) and
                         `"auto"` (its auto mode decides) ask you what
@@ -633,6 +685,13 @@ ask.permissions         The mode a conversation starts in: what else the
                         lets harmless read-only commands (`echo`, `ls`)
                         through without asking, and the allow rules in
                         your claude settings still apply.
+
+ask.typing_idle         Milliseconds (5000) with nothing typed after
+                        which a question or an edit that waits for you
+                        to leave insert mode takes you out of it and is
+                        asked. What is in the prompt is kept, and
+                        |:RelayPrompt| goes back to it. The command line
+                        is left alone. `false` to wait however long.
 
 prompt.style            How an instruction, a question or a reply is
                         asked for: `"dock"`, a box across the bottom of
@@ -738,6 +797,10 @@ answer.tabline                                         *relay-tabline*
                         true.
 review.uatis            Draw an edit with uatis (|relay-review|) when it
                         is installed. Default true.
+review.lsp              Attach to the proposal a copy of each language
+                        server the file has (|relay-review-lsp|). A list
+                        of their names for only those, false for none.
+                        Default true, for all but copilot's.
 
 keys.edit, keys.ask, keys.send, keys.chat
                         Global keys, in normal and visual mode. Defaults
@@ -769,8 +832,10 @@ keys.copy               In the answers buffer: copy the code block under
                         (`RelayCopyHint`). Default `gy`.
 keys.reply              In the answers buffer: reply to the answer under
                         the cursor, in its thread (|relay-reply|). In
-                        the review: say what to change instead
-                        (|:RelayRevise|). Default `r`.
+                        the review: send a comment on an agent's edit
+                        (|:RelayComment|). Default `r`.
+keys.redo               In the review: drop the edit and say what to
+                        change (|:RelayRevise|). Default `R`.
 keys.mode               In the answers buffer, and in the prompt over it
                         (with the menu up, its previous item): the
                         conversation's next mode (|:RelayMode|).

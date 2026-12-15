@@ -250,6 +250,11 @@ return {
     -- "acceptEdits", "plan" and "auto", which ask you what they do not
     -- settle (an agent without them asks as "ask").
     permissions = "read",
+    -- A question that comes up while you are in insert mode waits until
+    -- you leave it, or until nothing was typed for this many
+    -- milliseconds: you are then taken out of insert mode and asked.
+    -- false to wait however long.
+    typing_idle = 5000,
   },
 
   -- How an instruction, a question or a reply is asked for: "dock",
@@ -315,6 +320,10 @@ return {
     -- installed: its keys work there (`<leader>go` side by side,
     -- `<leader>gm` the diff backend). nvim's diff mode otherwise.
     uatis = true,
+    -- Attach to the proposal a copy of each language server the file
+    -- has, for its errors, hover and definitions before it is written.
+    -- A list of their names for only those; false for none.
+    lsp = true,
   },
 
   keys = {
@@ -368,8 +377,11 @@ return {
     steer = "<M-CR>",
     -- In the answers buffer: reply to the answer under the cursor, in
     -- its thread (backends with a `session` only). In the review of an
-    -- edit: drop it and say what to change instead.
+    -- agent's edit: send a comment on it, which the agent acts on next;
+    -- it is still to be accepted or not.
     reply = "r",
+    -- In the review of an edit: drop it and say what to do instead.
+    redo = "R",
     -- In the answers buffer: the code block under the cursor (else the
     -- answer's nearest) or a tool's command, into the unnamed
     -- register; shown at the end of each block's opening fence.

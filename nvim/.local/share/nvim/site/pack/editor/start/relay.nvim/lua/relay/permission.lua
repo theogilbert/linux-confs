@@ -255,11 +255,20 @@ end
 local queue, current = {}, nil
 
 -- Whether `item` is asked here: its conversation's tab is this one, or
--- gone, or not known.
+-- gone, or not known; or its answers, which say it waits, are shown
+-- here too.
 local function here(item)
-  return not item.tab
-    or not vim.api.nvim_tabpage_is_valid(item.tab)
-    or item.tab == vim.api.nvim_get_current_tabpage()
+  local tab = vim.api.nvim_get_current_tabpage()
+  if not item.tab or not vim.api.nvim_tabpage_is_valid(item.tab) or item.tab == tab then
+    return true
+  end
+  local th = item.session and require("relay.history").holding(item.session)
+  for _, win in ipairs(th and th.answers and vim.fn.win_findbuf(th.answers) or {}) do
+    if vim.api.nvim_win_get_tabpage(win) == tab then
+      return true
+    end
+  end
+  return false
 end
 
 -- The tabs marked with the questions waiting in them, the bell rung
@@ -283,13 +292,28 @@ end
 
 -- Whether the user is typing, in insert mode or on the command line: a
 -- question waits until they stop, rather than take the cursor from
--- under their keys.
+-- under their keys. After `<C-o>` too, insert mode coming back.
 local function typing()
-  return vim.fn.mode():find("^[iRc]") ~= nil
+  local mode = vim.fn.mode(1)
+  return mode:find("^[iRc]") ~= nil or mode:find("^ni") ~= nil
 end
 
--- How often a question held while the user types looks whether they
--- stopped, in milliseconds.
+-- Whether a question put up now would be missed, or answered with a key
+-- meant for something else: while typing, after an operator (`d`), under
+-- a message waiting for a key, in the command-line window, which lets no
+-- other be opened, or over a question of something else's, which it
+-- would dismiss.
+local function occupied()
+  local win = require("common.confirm").win
+  return typing()
+    or vim.fn.mode(1):find("^no") ~= nil
+    or vim.fn.mode():find("^r") ~= nil
+    or vim.fn.getcmdwintype() ~= ""
+    or (win ~= nil and vim.api.nvim_win_is_valid(win))
+end
+
+-- How often a question held back looks whether it can be asked, in
+-- milliseconds.
 local POLL = 50
 
 -- How long no key is pressed before a question is put up, in
@@ -332,10 +356,34 @@ local function after_quiet(go)
   arm()
 end
 
+-- A function saying for how many milliseconds nothing has been typed:
+-- no key, nor a paste, which is none but changes the buffer. Counted
+-- from now. `stop()` ends the watch.
+local function watch_typing()
+  local ns = vim.api.nvim_create_namespace("relay.permission.typing")
+  local since, seen = vim.uv.now(), nil
+  vim.on_key(function(_, typed)
+    if typed ~= "" then
+      since = vim.uv.now()
+    end
+  end, ns)
+  return function()
+    local buf = vim.api.nvim_get_current_buf()
+    local now = buf .. ":" .. vim.api.nvim_buf_get_changedtick(buf)
+    if now ~= seen then
+      seen, since = now, vim.uv.now()
+    end
+    return vim.uv.now() - since
+  end, function()
+    vim.on_key(nil, ns)
+  end
+end
+
 -- The next question asked, the first of those that belong in this tab:
 -- one from a conversation in another waits for the user to go there,
--- and any waits while the user types, until they stop, then for a
--- pause in their keys.
+-- and any waits while the user types or is otherwise `occupied`, until
+-- they stop, then for a pause in their keys. Left in insert mode with
+-- nothing typed for `ask.typing_idle`, they are taken out of it.
 local deferred = false
 local function advance()
   -- Held while the user typed, who has gone to another tab since: back
@@ -355,12 +403,13 @@ local function advance()
   end
   mark()
   if current and not current.started then
-    if typing() then
+    if occupied() then
+      current.quiet = nil
       if not deferred then
         deferred = true
         -- Said where the answers, which say it too, are not in sight:
         -- a message, not taking the cursor.
-        if not require("relay.answer").shown_here() then
+        if typing() and not require("relay.answer").shown_here() then
           require("common.notify")
             .new("relay")
             .info(("%s waits for you: asked once you stop typing"):format(current.agent or "the agent"))
@@ -371,15 +420,29 @@ local function advance()
         -- nvim thinking insert mode was left already, so no ModeChanged
         -- either.
         local timer = assert(vim.uv.new_timer())
+        local idle, stop = watch_typing()
         timer:start(
           POLL,
           POLL,
           vim.schedule_wrap(function()
-            if timer:is_closing() or typing() then
+            if timer:is_closing() then
+              return
+            end
+            local limit = config.ask.typing_idle
+            local still = limit and idle() >= limit
+            if occupied() then
+              if still and current and not current.started and here(current) then
+                M.stop_typing()
+              end
               return
             end
             timer:close()
+            stop()
             deferred = false
+            -- That was the pause in their keys.
+            if still and current then
+              current.quiet = true
+            end
             advance()
           end)
         )
@@ -393,8 +456,15 @@ local function advance()
         advance()
       end)
     end
-    current.started = true
-    current.run()
+    local item = current
+    item.started = true
+    -- One that cannot be put up is refused: left as the current one, it
+    -- would keep every other from being asked.
+    local ok, err = pcall(item.run)
+    if not ok then
+      require("common.notify").new("relay").error("could not ask: " .. tostring(err))
+      item.withdraw("The editor could not ask the user about this.")
+    end
   end
 end
 
@@ -403,10 +473,14 @@ function M.deferred()
   return deferred and current ~= nil and not current.started
 end
 
-vim.api.nvim_create_autocmd("TabEnter", {
+-- The tab of one that waits gone to, or closed from another, or its
+-- answers shown in this one.
+vim.api.nvim_create_autocmd({ "TabEnter", "TabClosed", "BufWinEnter" }, {
   group = vim.api.nvim_create_augroup("relay.permission", { clear = true }),
-  callback = function()
-    vim.schedule(advance)
+  callback = function(args)
+    if args.event == "TabEnter" or #queue > 0 then
+      vim.schedule(advance)
+    end
   end,
 })
 
@@ -446,9 +520,43 @@ function M.stop_typing()
   end
 end
 
+-- Loads `buf`, past the swap file another nvim left for it (one that
+-- crashed): `bufload` fails on it, with no SwapExists to say otherwise.
+-- The user is told, for what they may have to recover.
+local function load(buf)
+  if vim.api.nvim_buf_is_loaded(buf) then
+    return
+  end
+  local was = vim.o.shortmess
+  vim.opt.shortmess:append("A")
+  local ok, err = pcall(vim.fn.bufload, buf)
+  vim.o.shortmess = was
+  if not ok then
+    error(err, 0)
+  end
+  -- Its own is then the next name free, `.swo`.
+  local swap = vim.fn.swapname(buf)
+  if swap ~= "" and not swap:find("%.swp$") then
+    local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t")
+    require("common.notify").new("relay").warn(name .. " has another swap file: see :recover")
+  end
+end
+
+-- An edit, in the diff review.
 local function review(req, c, item, answer)
+  -- A buffer made for a file that is not there yet goes once it is
+  -- answered: nvim would ask about the file, found written behind it.
+  local ours = vim.fn.bufexists(c.path) == 0 and not vim.uv.fs_stat(c.path)
   local buf = vim.fn.bufadd(c.path)
-  vim.fn.bufload(buf)
+  load(buf)
+  -- As it is on disk, which the edit is made on: read again during the
+  -- review, it would pass for changed by the user.
+  require("relay.thread").refresh()
+  local function tidy()
+    if ours and vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) == 0 then
+      pcall(vim.api.nvim_buf_delete, buf, {})
+    end
+  end
   if vim.bo[buf].modified then
     require("common.notify")
       .new("relay")
@@ -459,10 +567,25 @@ local function review(req, c, item, answer)
   local diff = vim.text and vim.text.diff or vim.diff
   local hunks = diff(c.old, c.new, { result_type = "indices" })
   local first = hunks[1] and math.max(1, hunks[1][3]) or 1
+  local th = req.session and require("relay.history").holding(req.session)
+  -- What the user says of the edit while they review it: to claude at
+  -- once, which reads it as soon as the edit is accepted or not; to an
+  -- agent that would have to be stopped for it, once it is done.
+  local function comment(text, sent)
+    local name = vim.fn.fnamemodify(c.path, ":.")
+    require("relay").say(th, require("relay.prompt").comment(sent, name), text, {
+      now = req.session.steer ~= nil,
+      edits = req.edits,
+      comment = true,
+      tab = item.tab,
+    })
+  end
   local state = require("relay.review").open(buf, new, first, {
     guard = M.GUARD,
+    on_comment = th and th:busy() and comment or nil,
     title = ("relay: %s wants to edit this file"):format(req.agent or "the agent"),
     on_accept = function(lines)
+      tidy()
       local text, input = updated(req, c, lines)
       -- An ACP agent is allowed or not, its edit not rewritten.
       if req.diff then
@@ -475,18 +598,19 @@ local function review(req, c, item, answer)
       end
       answer(true, input)
     end,
-    -- `q` refuses it; `r` refuses it, saying what to change instead.
+    -- `q` refuses it; `R` refuses it, saying what to change instead.
     on_reject = function()
+      tidy()
       answer(false, "The user refused this edit.")
     end,
     -- What to change, as a message typed while the agent waits: the
     -- refusal, and its other questions', with it as why.
-    on_reply = function(text)
-      local th = req.session and require("relay.history").holding(req.session)
+    on_reply = function(text, sent)
+      tidy()
       if th and th.held and th:busy() then
-        return require("relay").say(th, text)
+        return require("relay").say(th, sent, text)
       end
-      answer(false, "The user refused this edit, and says: " .. text)
+      answer(false, "The user refused this edit, and says: " .. sent)
     end,
   })
   item.dismiss = function()
@@ -494,13 +618,18 @@ local function review(req, c, item, answer)
   end
 end
 
--- The buffer of `path` where it has changes not yet saved.
+-- The buffer of `path`, through a link or not, where it has changes not
+-- yet saved.
 local function unsaved(path)
-  local want = vim.fs.normalize(vim.fn.fnamemodify(path, ":p"))
+  local function real(name)
+    name = vim.fs.normalize(vim.fn.fnamemodify(name, ":p"))
+    return vim.uv.fs_realpath(name) or name
+  end
+  local want = real(path)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].modified then
       local name = vim.api.nvim_buf_get_name(b)
-      if name ~= "" and vim.fs.normalize(vim.fn.fnamemodify(name, ":p")) == want then
+      if name ~= "" and real(name) == want then
         return b
       end
     end
@@ -510,7 +639,7 @@ end
 -- An edit of a file with unsaved changes: refused; those changes
 -- saved and the edit refused so that the agent makes it again on them;
 -- or those changes dropped and `go()` on with it, as the user says.
-local function overwrite(req, c, buf, answer, go)
+local function overwrite(req, c, buf, item, answer, go)
   local name = vim.fn.fnamemodify(c.path, ":.")
   vim.ui.select({
     "Refuse the edit",
@@ -522,6 +651,10 @@ local function overwrite(req, c, buf, answer, go)
       name
     ),
   }, function(_, choice)
+    -- The turn stopped meanwhile: nothing to make way for.
+    if item.withdrawn then
+      return
+    end
     if choice == 2 then
       local ok, err = pcall(vim.api.nvim_buf_call, buf, function()
         vim.cmd("silent write")
@@ -550,25 +683,49 @@ local function overwrite(req, c, buf, answer, go)
   end)
 end
 
--- Anything else, in a question.
-local function confirm(req, granted, item, answer)
-  local t = require("relay.tools").describe(req, { whole = true })
-  -- The call, a command in its colours, as long as it is: wrapped over
-  -- as many lines as it takes rather than cut.
-  local detail = { { t.call, "RelayToolCall" } }
-  if t.code then
-    detail = { { t.call:sub(1, t.code.from), "RelayToolCall" } }
-    local command = t.call:sub(t.code.from + 1)
-    vim.list_extend(
-      detail,
-      require("relay.highlight").segments(command, t.code.lang, "RelayCommand")
-    )
+-- Asks `question` as `common.confirm` does, for `item`: dismissed by
+-- another question taking its place, not by the user, it is asked
+-- again after that one.
+local function ask(item, question, cb, opts)
+  local c = require("common.confirm")
+  local win
+  win = c.ask(question, function(choice)
+    if choice == nil and c.win and c.win ~= win and not item.withdrawn then
+      item.started, item.quiet, item.dismiss = nil, nil, nil
+      return advance()
+    end
+    cb(choice)
+  end, opts)
+  item.dismiss = function()
+    if c.win and c.win == win then
+      c.cancel()
+    end
   end
+end
+
+-- The call asked about, as long as it is, as the lines of a question
+-- that wraps them rather than cut them; a command in its colours, each
+-- one it chains on a line of its own, under what it may do.
+local function detail(req)
+  local t = require("relay.tools").describe(req, { whole = true })
+  if not t.code then
+    return { { { t.call, "RelayToolCall" } } }
+  end
+  local risk = require("relay.risk")
+  local command = t.call:sub(t.code.from + 1)
+  local commands = risk.commands(command)
+  local segs = require("relay.highlight").segments(command, t.code.lang, "RelayCommand")
+  segs = require("relay.shell").broken(command, risk.paint(commands, segs))
+  local call = { t.call:sub(1, t.code.from), "RelayToolCall" }
+  return { { risk.verdict(commands) }, "", vim.list_extend({ call }, segs) }
+end
+
+-- Anything but an edit, in a question.
+local function confirm(req, granted, item, answer)
   local question = req.description and req.description ~= "" and req.description
     or "May it run this?"
   local key, what = grant(req)
-  local c = require("common.confirm")
-  c.ask(question, function(choice)
+  ask(item, question, function(choice)
     if choice == 3 then
       granted[key] = true
     end
@@ -582,16 +739,11 @@ local function confirm(req, granted, item, answer)
     end
   end, {
     title = (" %s wants to run "):format(req.agent or "the agent"),
-    detail = { detail },
+    detail = detail(req),
     wrap = true,
     choices = { "&Deny", "Allow &once", ("&Always allow %s here"):format(what) },
     guard = M.GUARD,
   })
-  item.dismiss = function()
-    if c.win then
-      c.cancel()
-    end
-  end
 end
 
 local REFUSED_READ_ONLY =
@@ -613,9 +765,8 @@ end
 -- A call read-only mode refuses: whether to switch to ask mode for it,
 -- `yes()` if so, refused if not.
 local function offer_ask(req, item, answer, yes)
-  local t = require("relay.tools").describe(req, { whole = true })
-  local c = require("common.confirm")
-  c.ask(
+  ask(
+    item,
     "The conversation is read-only. Switch to ask mode, and be asked about this?",
     function(choice)
       if choice == 2 then
@@ -626,17 +777,12 @@ local function offer_ask(req, item, answer, yes)
     end,
     {
       title = (" %s wants to run "):format(req.agent or "the agent"),
-      detail = { { { t.call, "RelayToolCall" } } },
+      detail = detail(req),
       wrap = true,
       choices = { "&Keep read-only", "&Switch to ask mode" },
       guard = M.GUARD,
     }
   )
-  item.dismiss = function()
-    if c.win then
-      c.cancel()
-    end
-  end
 end
 
 --- Decides on `req` -- `{ name, kind, title, input, description, diff,
@@ -665,6 +811,13 @@ function M.decide(req, granted, reply)
     reply(true)
     return function() end
   end
+  -- Nothing to ask: not held for the user to stop typing, or come to
+  -- its tab.
+  if c and mode == "acceptEdits" and not unsaved(c.path) then
+    require("relay.lsp").wrote(c.path)
+    reply(true)
+    return function() end
+  end
 
   local item = { tab = tab_of(req), session = req.session, agent = req.agent }
   local answered = false
@@ -673,6 +826,9 @@ function M.decide(req, granted, reply)
       return
     end
     answered = true
+    if ok and c then
+      require("relay.lsp").wrote(c.path)
+    end
     reply(ok, arg)
     done(item)
   end
@@ -700,7 +856,7 @@ function M.decide(req, granted, reply)
     end
     local buf = c and unsaved(c.path)
     if buf then
-      return overwrite(req, c, buf, answer, go)
+      return overwrite(req, c, buf, item, answer, go)
     end
     go()
   end
@@ -715,6 +871,7 @@ function M.decide(req, granted, reply)
         table.remove(queue, i)
       end
     end
+    item.withdrawn = true
     answer(false, why)
     mark()
     if item.dismiss then

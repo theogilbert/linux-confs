@@ -225,6 +225,39 @@ function M.about_again(ctx, diff)
   return table.concat(earlier_diff({ M.about(ctx) }, diff), "\n")
 end
 
+-- The most lines of a proposal quoted back to the agent that wrote it.
+local PLACED = 20
+
+--- `text`, what the user says about the edit proposed to file `name`,
+--- with where in the proposal they were (`at`, from `relay.review`):
+--- the lines they selected, which it is about, or the line the cursor
+--- was on, which it may be. Quoted, since a proposal not written has no
+--- lines for the agent to look up.
+function M.placed(text, name, at)
+  local where = ("%s of %s as you propose it"):format(range_name({ at.first, at.last }), name)
+  where = at.selected and ("This is about %s"):format(where)
+    or ("The user's cursor was on %s; this may be about the whole edit"):format(where)
+  local quoted = vim.list_slice(at.text, 1, PLACED)
+  if vim.trim(table.concat(quoted)) == "" then
+    return ("%s\n\n(%s.)"):format(text, where)
+  end
+  if #at.text > PLACED then
+    table.insert(quoted, "...")
+  end
+  return ("%s\n\n(%s:)\n```\n%s\n```"):format(text, where, table.concat(quoted, "\n"))
+end
+
+--- `said`, a comment on the edit of file `name` the user is reviewing.
+function M.comment(said, name)
+  return table.concat({
+    ("A comment from the user on your edit of %s, sent while they review it;"):format(name),
+    "whether they accept the edit comes apart from this. If it was accepted, keep it and",
+    "make a small further one if the comment needs it, before you go on to anything else",
+    "(a commit, for one). If it was refused, do not make it again for this alone. Follow",
+    "the comment in what you do next.",
+  }, " ") .. "\n\n" .. said
+end
+
 -- An edit asked of an agent in a conversation: it makes it with its
 -- own edit tool, and the user reviews it as a diff. `known`, optional:
 -- what the conversation has of the file (`relay.known`).

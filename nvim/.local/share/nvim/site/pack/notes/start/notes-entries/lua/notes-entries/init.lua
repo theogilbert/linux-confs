@@ -9,6 +9,7 @@ local M = {}
 
 ---@class notes-entries.Entry
 ---@field lnum   integer  -- 1-indexed
+---@field last   integer  -- line its text ends on
 ---@field date   string   -- YYYY-MM-DD
 ---@field indent string   -- leading whitespace, tabs expanded
 ---@field marker string   -- "-" or ">"
@@ -59,12 +60,13 @@ function M.collect(lines)
                 local indent, marker, text = parse_entry(line)
                 if indent and date and text ~= "" then
                     indent = indent:gsub("\t", "    ")
-                    last = { lnum = lnum, date = date, indent = indent, marker = marker, text = text }
+                    last = { lnum = lnum, last = lnum, date = date, indent = indent, marker = marker, text = text }
                     table.insert(entries, last)
                 elseif indent then
                     last = nil
                 elseif last and width(line:match("^%s*")) > width(last.indent) then
                     last.text = last.text .. " " .. vim.trim(line)
+                    last.last = lnum
                 else
                     last = nil
                 end
@@ -105,6 +107,82 @@ function M.reload_cmd(path, limit)
         "| head -n " .. count,
         [[| awk 'NR==FNR{top[$0]=1;next}{k=$0;gsub(/\033\[[0-9;]*m/,"",k)} k in top' -]], file .. "; fi",
     }, " ")
+end
+
+---Returns the parts of `lines`, the lines of an entry, that the fzf query
+---`query` matches, as { line index, start, end } with 0-indexed, end-exclusive
+---byte columns. A term found nowhere as typed matches letter by letter,
+---unless it is in `date`.
+---@param lines string[]
+---@param query string
+---@param date string
+---@return integer[][]
+function M.matches(lines, query, date)
+    local found = {}
+    -- As in fzf: `\ ` is a space within a term, `!term` excludes, `|` is "or",
+    -- `'`, `^` and `$` anchor, and an upper case letter makes case matter.
+    for term in query:gsub("\\ ", "\0"):gmatch("[^ ]+") do
+        local exact = term:match("^['^]") or term:match(".%$$")
+        local word = term:gsub("%z", " "):gsub("^['^]+", ""):gsub("(.)['$]$", "%1")
+        if term:sub(1, 1) ~= "!" and term ~= "|" and word ~= "" then
+            local fold = word == word:lower()
+            local hit = date:find(word, 1, true) ~= nil
+            for i, line in ipairs(lines) do
+                local text = fold and line:lower() or line
+                local from, to = text:find(word, 1, true)
+                while from do
+                    hit = true
+                    table.insert(found, { i, from - 1, to })
+                    from, to = text:find(word, to + 1, true)
+                end
+            end
+            for i, line in ipairs((hit or exact) and {} or lines) do
+                local chars = vim.fn.matchfuzzypos({ line }, word)[2][1]
+                if chars then
+                    for _, c in ipairs(chars) do
+                        table.insert(found, { i, vim.fn.byteidx(line, c), vim.fn.byteidx(line, c + 1) })
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return found
+end
+
+---Returns fzf-lua's buffer previewer, made to highlight in the previewed
+---entry what the query matches.
+---@param entries notes-entries.Entry[]
+---@return table
+local function previewer(entries)
+    local by_lnum = {}
+    for _, e in ipairs(entries) do by_lnum[e.lnum] = e end
+    local ns = vim.api.nvim_create_namespace("notes-entries.matches")
+    local Previewer = require("fzf-lua.previewer.builtin").buffer_or_file:extend()
+
+    function Previewer:new(o, opts)
+        Previewer.super.new(self, o, opts)
+        setmetatable(self, Previewer)
+        return self
+    end
+
+    -- Called on each change of entry or query.
+    function Previewer:set_cursor_hl(entry)
+        Previewer.super.set_cursor_hl(self, entry)
+        local buf, e = self.preview_bufnr, by_lnum[entry.line]
+        vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+        if not e then return end
+        local lines = vim.api.nvim_buf_get_lines(buf, e.lnum - 1, e.last, false)
+        for _, m in ipairs(M.matches(lines, require("fzf-lua").get_info().query or "", e.date)) do
+            vim.api.nvim_buf_set_extmark(buf, ns, e.lnum + m[1] - 2, m[2], {
+                end_col = m[3],
+                hl_group = self.win.hls.search,
+                priority = 200, -- above treesitter
+            })
+        end
+    end
+
+    return Previewer
 end
 
 ---Opens an fzf-lua picker on the entries of the current buffer, newest
@@ -148,7 +226,7 @@ function M.search(opts)
 
     fzf.fzf_exec(contents, vim.tbl_deep_extend("force", {
         prompt = "Entries> ",
-        previewer = "builtin",
+        previewer = previewer(entries),
         winopts = { title = " Notes entries " },
         fzf_opts = {
             ["--delimiter"] = "[\t]",

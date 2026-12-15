@@ -100,6 +100,37 @@ describe("notes-entries", function()
         assert.are.same({ "c", "d", "e", "a", "b" }, vim.tbl_map(function(x) return x.text end, result))
     end)
 
+    describe("matches", function()
+        ---@param lines string[]
+        ---@param query string
+        local function matched(lines, query)
+            return vim.tbl_map(function(m) return m[1] .. ":" .. lines[m[1]]:sub(m[2] + 1, m[3]) end,
+                entries.matches(lines, query, "2026-10-08"))
+        end
+
+        it("should find each word of the query on every line of the entry", function()
+            assert.are.same({ "1:Call", "2:call", "2:marc" }, matched({ "- Call", "  call marc" }, "call marc"))
+        end)
+
+        it("should respect case when the word has an upper case letter", function()
+            assert.are.same({ "1:SR" }, matched({ "- sr SR" }, "SR"))
+        end)
+
+        it("should match letter by letter when the word is not there", function()
+            assert.are.same({ "1:c", "1:m", "1:p" }, matched({ "- é camp" }, "cmp"))
+        end)
+
+        it("should handle fzf operators", function()
+            assert.are.same({ "1:one", "1:two", "1:a b" }, matched({ "- one two a b" }, "'one | two$ !a a\\ b"))
+            assert.are.same({}, matched({ "- camp" }, "'cmp"))
+        end)
+
+        it("should find nothing for an empty query or a date", function()
+            assert.are.same({}, matched({ "- 2 0 2 6 - 1 0" }, "2026-10"))
+            assert.are.same({}, matched({ "- a" }, ""))
+        end)
+    end)
+
     describe("reload command", function()
         local path = vim.fn.tempname()
         vim.fn.writefile({

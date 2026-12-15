@@ -141,6 +141,8 @@ function M.search(opts)
     local path = vim.fn.tempname()
     vim.fn.writefile(contents, path)
 
+    local has_freeze = utils.has({ __FZF_VERSION = utils.fzf_version(opts) }, "fzf", { 0, 67 })
+
     fzf.fzf_exec(contents, vim.tbl_deep_extend("force", {
         prompt = "Entries> ",
         previewer = "builtin",
@@ -149,7 +151,8 @@ function M.search(opts)
             ["--delimiter"] = "[\t]",
             ["--with-nth"] = "2..",
             ["--tabstop"] = "1",
-            ["--freeze-left"] = "1",
+            -- Older versions exit at once on this unknown option.
+            ["--freeze-left"] = has_freeze and "1" or nil,
             ["--no-sort"] = true,
         },
         keymap = { fzf = { change = "reload:" .. M.reload_cmd(path, limit) } },

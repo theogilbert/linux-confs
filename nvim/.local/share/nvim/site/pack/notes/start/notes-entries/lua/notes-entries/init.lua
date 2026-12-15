@@ -89,17 +89,20 @@ end
 
 ---Returns a shell command printing the lines of the file `path`: all of them
 ---when the fzf query is empty, otherwise the `limit` lines that best match it,
----in the order of the file. Lines are matched as the picker matches them, on
+---in the order of the file. Without `limit`, as many lines as the picker shows
+---without scrolling. Lines are matched as the picker matches them, on
 ---their fields from the second on, ANSI codes left out.
 ---@param path string
----@param limit integer
+---@param limit integer?
 ---@return string
 function M.reload_cmd(path, limit)
     local file = vim.fn.shellescape(path)
+    -- fzf exports its height, two lines of which are the prompt and separator.
+    local count = limit or "$((${FZF_LINES:-22} - 2))"
     return table.concat({
         "if [ -z {q} ]; then cat " .. file .. "; else",
         "fzf --ansi --delimiter='[\\t]' --with-nth=2.. --filter {q} <" .. file,
-        "| head -n " .. limit,
+        "| head -n " .. count,
         [[| awk 'NR==FNR{top[$0]=1;next}{k=$0;gsub(/\033\[[0-9;]*m/,"",k)} k in top' -]], file .. "; fi",
     }, " ")
 end
@@ -108,10 +111,10 @@ end
 ---first. Typing a query narrows the list to the entries matching it best,
 ---still newest first. Picking an entry jumps to it.
 ---@param opts table? options passed on to fzf-lua's `fzf_exec`, plus `limit`,
----the number of best matches listed (default 20)
+---the number of best matches listed (default: as many as fit in the list)
 function M.search(opts)
     opts = vim.deepcopy(opts or {})
-    local limit = opts.limit or 20
+    local limit = opts.limit
     opts.limit = nil
     local fzf = require("fzf-lua")
     local actions = require("fzf-lua.actions")

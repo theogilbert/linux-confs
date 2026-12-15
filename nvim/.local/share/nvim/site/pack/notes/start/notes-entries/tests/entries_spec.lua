@@ -110,10 +110,11 @@ describe("notes-entries", function()
         }, path)
 
         ---@param query string
-        ---@param limit integer
-        local function run(query, limit)
+        ---@param limit integer?
+        ---@param env table<string, string>?
+        local function run(query, limit, env)
             local cmd = entries.reload_cmd(path, limit):gsub("{q}", vim.fn.shellescape(query))
-            local out = vim.system({ "sh", "-c", cmd }):wait().stdout
+            local out = vim.system({ "sh", "-c", cmd }, { env = env }):wait().stdout
             return vim.tbl_map(function(l) return l:match("^f:(%d+)") end, vim.split(out, "\n", { trimempty = true }))
         end
 
@@ -123,6 +124,10 @@ describe("notes-entries", function()
 
         it("should keep only the best matches, in file order", function()
             assert.are.same({ "2", "4" }, run("SR company", 2))
+        end)
+
+        it("should keep as many matches as the list shows when there is no limit", function()
+            assert.are.same({ "2", "4" }, run("SR company", nil, { FZF_LINES = "4" }))
         end)
 
         it("should not match on the hidden location field", function()

@@ -125,6 +125,20 @@ local function fzf_previewer(slug, version, symbols)
   return Previewer
 end
 
+--- The doc set after `slug`, in name order and round again; nil where
+--- `slug` is the only one built.
+function M.next_docset(slug)
+  local slugs = vim.tbl_keys(store.docsets())
+  table.sort(slugs)
+  for i, s in ipairs(slugs) do
+    if s == slug then
+      local after = slugs[i % #slugs + 1]
+      return after ~= slug and after or nil
+    end
+  end
+  return slugs[1] ~= slug and slugs[1] or nil
+end
+
 --- Opens the picker on a doc set version. `opts.query` fills the
 --- prompt; `opts.symbols` replaces the whole list (a shortlist).
 function M.open(slug, version, opts)
@@ -143,6 +157,26 @@ function M.open(slug, version, opts)
 
   local ok, fzf = pcall(require, "fzf-lua")
   if ok then
+    local actions = {
+      ["default"] = function(selected)
+        local i = selected and selected[1] and tonumber(selected[1]:match("^(%d+)"))
+        choose(i and symbols[i])
+      end,
+    }
+    -- The whole doc set, not a shortlist: the key that searches the
+    -- next one instead, what was typed kept.
+    local key = require("lebor.config").keys.switch
+    local after = not opts.symbols and key and key ~= "" and M.next_docset(slug)
+    if after then
+      local next_index = store.index(after, store.latest(after))
+      actions[key] = {
+        fn = function(_, o)
+          require("lebor").search(o and o.last_query or nil, after)
+        end,
+        -- fzf-lua's header: "<ctrl-t> to search pandas".
+        header = "search " .. (next_index and next_index.name or after),
+      }
+    end
     fzf.fzf_exec(M.lines(index, symbols), {
       prompt = ("%s %s> "):format(index.name, index.release),
       query = opts.query,
@@ -153,12 +187,7 @@ function M.open(slug, version, opts)
         ["--nth"] = "1,2",
         ["--tiebreak"] = "length,begin",
       },
-      actions = {
-        ["default"] = function(selected)
-          local i = selected and selected[1] and tonumber(selected[1]:match("^(%d+)"))
-          choose(i and symbols[i])
-        end,
-      },
+      actions = actions,
     })
     return
   end

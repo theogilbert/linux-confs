@@ -29,6 +29,23 @@ function M.new(ctx, opts)
   return th
 end
 
+-- Whether `b`, a buffer with no changes, was opened before its file was
+-- there (as the review of a new file does) and the file has been
+-- written since: `checktime` asks about that one whatever `autoread`
+-- says. Told by the buffer being empty and the file not; an empty file
+-- is read the once.
+local function created(b)
+  if vim.api.nvim_buf_line_count(b) > 1 or vim.api.nvim_buf_get_lines(b, 0, 1, false)[1] ~= "" then
+    return false
+  end
+  local st = vim.uv.fs_stat(vim.api.nvim_buf_get_name(b))
+  if not st or st.type ~= "file" or (st.size == 0 and vim.b[b].relay_read) then
+    return false
+  end
+  vim.b[b].relay_read = true
+  return true
+end
+
 --- Reads again, without asking, each buffer whose file an agent may
 --- have changed: those with no changes of their own (the rest are
 --- asked about before an edit, `relay.permission`).
@@ -42,7 +59,13 @@ function M.refresh()
       and not vim.bo[b].modified
       and vim.api.nvim_buf_get_name(b) ~= ""
     then
-      pcall(vim.cmd, "silent! checktime " .. b)
+      if created(b) then
+        pcall(vim.api.nvim_buf_call, b, function()
+          vim.cmd("silent! edit")
+        end)
+      else
+        pcall(vim.cmd, "silent! checktime " .. b)
+      end
     end
   end
   vim.o.autoread = was

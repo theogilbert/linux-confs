@@ -16,6 +16,8 @@ local M = {
     symbol = "gK",
     -- Everywhere: the search picker, a key per doc set.
     search = { python = "<leader>sdp", pandas = "<leader>sda" },
+    -- In the fzf-lua picker: search the next doc set (Python, pandas).
+    switch = "ctrl-t",
     -- Doc pages: copy the upstream link of the section under the cursor.
     link = "gL",
     -- Doc pages: follow the link under the cursor.

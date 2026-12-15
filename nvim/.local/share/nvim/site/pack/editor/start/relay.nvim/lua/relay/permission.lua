@@ -288,6 +288,10 @@ local function typing()
   return vim.fn.mode():find("^[iRc]") ~= nil
 end
 
+-- How often a question held while the user types looks whether they
+-- stopped, in milliseconds.
+local POLL = 50
+
 -- How long no key is pressed before a question is put up, in
 -- milliseconds: keys meant for the code do not answer it.
 M.QUIET = 600
@@ -318,7 +322,13 @@ local function after_quiet(go)
       end)
     )
   end
-  vim.on_key(arm, ns)
+  -- Only the user's: a `:normal` (the answers scrolled as they stream)
+  -- comes here too, with nothing typed.
+  vim.on_key(function(_, typed)
+    if typed ~= "" then
+      arm()
+    end
+  end, ns)
   arm()
 end
 
@@ -355,27 +365,24 @@ local function advance()
             .new("relay")
             .info(("%s waits for you: asked once you stop typing"):format(current.agent or "the agent"))
         end
-        -- Insert mode to the command line (`<C-o>:`) is typing still.
-        -- Not ModeChanged alone: a `:normal` run in another window
-        -- while the user types (the answers scrolled as they stream)
-        -- leaves nvim thinking insert mode was left already, and the
-        -- `<Esc>` that does leave it fires none. Looked at on the next
-        -- tick, InsertLeave and CmdlineLeave coming before the mode
-        -- has changed.
-        local group = vim.api.nvim_create_augroup("relay.permission.typing", { clear = true })
-        vim.api.nvim_create_autocmd({ "ModeChanged", "InsertLeave", "CmdlineLeave" }, {
-          group = group,
-          callback = function()
-            vim.schedule(function()
-              if not deferred or typing() then
-                return
-              end
-              deferred = false
-              vim.api.nvim_clear_autocmds({ group = group })
-              advance()
-            end)
-          end,
-        })
+        -- Looked at until they stop, not told by an event: `<C-c>` fires
+        -- no InsertLeave, and a `:normal` run in another window while
+        -- the user types (the answers scrolled as they stream) leaves
+        -- nvim thinking insert mode was left already, so no ModeChanged
+        -- either.
+        local timer = assert(vim.uv.new_timer())
+        timer:start(
+          POLL,
+          POLL,
+          vim.schedule_wrap(function()
+            if timer:is_closing() or typing() then
+              return
+            end
+            timer:close()
+            deferred = false
+            advance()
+          end)
+        )
       end
       return
     end

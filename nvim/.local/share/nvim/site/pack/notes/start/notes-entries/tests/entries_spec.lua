@@ -143,8 +143,9 @@ describe("notes-entries", function()
         ---@param query string
         ---@param limit integer?
         ---@param env table<string, string>?
-        local function run(query, limit, env)
-            local cmd = entries.reload_cmd(path, limit):gsub("{q}", vim.fn.shellescape(query))
+        ---@param file string?
+        local function run(query, limit, env, file)
+            local cmd = entries.reload_cmd(file or path, limit):gsub("{q}", (vim.fn.shellescape(query):gsub("%%", "%%%%")))
             local out = vim.system({ "sh", "-c", cmd }, { env = env }):wait().stdout
             return vim.tbl_map(function(l) return l:match("^f:(%d+)") end, vim.split(out, "\n", { trimempty = true }))
         end
@@ -159,6 +160,33 @@ describe("notes-entries", function()
 
         it("should keep as many matches as the list shows when there is no limit", function()
             assert.are.same({ "2", "4" }, run("SR company", nil, { FZF_LINES = "4" }))
+        end)
+
+        describe("with looser matches", function()
+            local loose = vim.fn.tempname()
+            vim.fn.writefile({
+                "f:1:1:\t2026-10-10\t- airflow talk with rakesh",
+                "f:2:1:\t2026-10-09\t- airflow worker down",
+                "f:3:1:\t2026-10-08\t- \27[90m>\27[0m Airflow on RKE",
+                "f:4:1:\t2026-10-07\t- rke upgrade for airflow",
+            }, loose)
+
+            it("should list word matches, then partial ones, then letter by letter ones", function()
+                assert.are.same({ "3", "4", "2", "1" }, run("airflow rke", 10, nil, loose))
+            end)
+
+            it("should drop the loosest matches first", function()
+                assert.are.same({ "3", "4" }, run("airflow rke", 2, nil, loose))
+            end)
+
+            it("should respect case when the word has an upper case letter", function()
+                assert.are.same({ "3" }, run("RKE", 10, nil, loose))
+            end)
+
+            it("should handle fzf operators", function()
+                assert.are.same({ "3", "4", "2" }, run("^2026 'rke | nothing !rakesh", 10, nil, loose))
+                assert.are.same({ "2" }, run("airflow\\ worker", 10, nil, loose))
+            end)
         end)
 
         it("should not match on the hidden location field", function()

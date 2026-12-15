@@ -7,6 +7,8 @@
 
 local M = {}
 
+local rank_script = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h") .. "/scripts/rank.awk"
+
 ---@class notes-entries.Entry
 ---@field lnum   integer  -- 1-indexed
 ---@field last   integer  -- line its text ends on
@@ -91,7 +93,8 @@ end
 
 ---Returns a shell command printing the lines of the file `path`: all of them
 ---when the fzf query is empty, otherwise the `limit` lines that best match it,
----in the order of the file. Without `limit`, as many lines as the picker shows
+---the closest matches first (see scripts/rank.awk), in the order of the file
+---among equally close ones. Without `limit`, as many lines as the picker shows
 ---without scrolling. Lines are matched as the picker matches them, on
 ---their fields from the second on, ANSI codes left out.
 ---@param path string
@@ -104,8 +107,8 @@ function M.reload_cmd(path, limit)
     return table.concat({
         "if [ -z {q} ]; then cat " .. file .. "; else",
         "fzf --ansi --delimiter='[\\t]' --with-nth=2.. --filter {q} <" .. file,
-        "| head -n " .. count,
-        [[| awk 'NR==FNR{top[$0]=1;next}{k=$0;gsub(/\033\[[0-9;]*m/,"",k)} k in top' -]], file .. "; fi",
+        "| QUERY={q} awk -v limit=" .. count .. " -f " .. vim.fn.shellescape(rank_script) .. " -",
+        file .. "; fi",
     }, " ")
 end
 
@@ -186,8 +189,8 @@ local function previewer(entries)
 end
 
 ---Opens an fzf-lua picker on the entries of the current buffer, newest
----first. Typing a query narrows the list to the entries matching it best,
----still newest first. Picking an entry jumps to it.
+---first. Typing a query narrows the list to the entries matching it best, the
+---closest matches first, newest first among equally close ones. Picking an entry jumps to it.
 ---@param opts table? options passed on to fzf-lua's `fzf_exec`, plus `limit`,
 ---the number of best matches listed (default: as many as fit in the list)
 function M.search(opts)
@@ -218,7 +221,7 @@ function M.search(opts)
 
     -- fzf ranks matches by score alone, or keeps the input order with
     -- --no-sort: on each query change, reload with the best matches only,
-    -- in date order, for fzf to filter (to the same lines) and highlight.
+    -- ordered by rank.awk, for fzf to filter (to the same lines) and highlight.
     local path = vim.fn.tempname()
     vim.fn.writefile(contents, path)
 

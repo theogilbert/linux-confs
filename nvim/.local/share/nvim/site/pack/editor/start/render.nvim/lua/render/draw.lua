@@ -55,7 +55,8 @@
 --
 -- Each line carries `row`, the line of the source its block began on,
 -- and a heading's first line `heading`, its words -- which is what a
--- reader needs to put the cursor back and to follow `#a-heading`.
+-- reader needs to put the cursor back and to follow `#a-heading`. A
+-- line of a fence's box carries `code`, its borders being a table's.
 
 local M = {}
 
@@ -189,6 +190,26 @@ local RULE = {
   head = { "├", "┼", "┤" },
   bottom = { "└", "┴", "┘" },
 }
+
+--- `runs` with each tab as the spaces it reaches the next stop with: a
+--- tab behind a border would stop somewhere else than it did at the
+--- start of a line, and is not one width to measure.
+local function untabbed(runs)
+  local stop = vim.go.tabstop
+  local out, col = {}, 0
+  for _, run in ipairs(runs) do
+    local text = ""
+    for plain, tab in run[1]:gmatch("([^\t]*)(\t?)") do
+      text, col = text .. plain, col + vim.fn.strdisplaywidth(plain)
+      if tab ~= "" then
+        local gap = stop - col % stop
+        text, col = text .. (" "):rep(gap), col + gap
+      end
+    end
+    table.insert(out, { text, run[2] })
+  end
+  return out
+end
 
 --- `blocks` (`render.markdown.blocks`) as lines of chunks. See the top
 --- of this file for `opts`.
@@ -497,6 +518,75 @@ function M.blocks(blocks, opts)
     emit(rule("bottom"))
   end
 
+  --- A fence, as a box around its code: the borders say where the code
+  --- starts and stops, which is all the backticks were for, and the top
+  --- one carries the language. Nothing is rendered inside it: code that
+  --- says `:tada:` says `:tada:`, and code that says `[a](b)` says
+  --- `[a](b)`. In the colours of its language where there is a painter
+  --- for it.
+  local function coded(lead, block, hl)
+    -- A fence set in under a list item has its box set in as far, and
+    -- that much of the indent is not the code's.
+    local indent = block.fence:match("^%s*")
+    local inset = (" "):rep(vim.fn.strdisplaywidth(indent))
+    local lines = {}
+    for k, l in ipairs(block.lines) do
+      lines[k] = l:sub(math.min(#l:match("^%s*"), #indent) + 1)
+    end
+    local colours = opts.paint and block.lang and opts.paint(lines, block.lang) or {}
+
+    -- A border and a space on either side of the code.
+    local room = code and math.max(code - vim.fn.strdisplaywidth(lead) - #inset - 4, 1)
+    local name = block.lang or ""
+    if room and vim.fn.strdisplaywidth(name) + 2 > room then
+      name = room > 2 and M.fit(name, room - 2) or ""
+    end
+    local width = name ~= "" and vim.fn.strdisplaywidth(name) + 2 or 1
+    local laid = {}
+    for k, l in ipairs(lines) do
+      local runs = untabbed(colours[k] or { { l } })
+      local text = ""
+      for _, run in ipairs(runs) do
+        text = text .. run[1]
+      end
+      laid[k] = M.pieces(text, runs, room)
+      for _, piece in ipairs(laid[k]) do
+        width = math.max(width, vim.fn.strdisplaywidth(piece.text))
+      end
+    end
+
+    local function put(...)
+      local line = front(lead)
+      if inset ~= "" then
+        table.insert(line, { inset })
+      end
+      vim.list_extend(line, { ... })
+      line.code = true
+      emit(line)
+      return line
+    end
+
+    local first = row
+    local title = name ~= "" and ("─ " .. name .. " ") or ""
+    local rest = width + 2 - vim.fn.strdisplaywidth(title)
+    put({ RULE.top[1] .. title .. ("─"):rep(rest) .. RULE.top[3], groups.meta })
+    for k, pieces in ipairs(laid) do
+      row = first + k
+      for _, piece in ipairs(pieces) do
+        local line = put({ "│", groups.meta }, { " ", hl })
+        for _, run in ipairs(piece.runs) do
+          table.insert(line, { run[1], run[2] or hl })
+        end
+        local slack = width - vim.fn.strdisplaywidth(piece.text)
+        table.insert(line, { (" "):rep(slack + 1), hl })
+        table.insert(line, { "│", groups.meta })
+      end
+    end
+    -- Closed even where the fence is not yet, on the last line it has.
+    row = first + #lines + (block.close and 1 or 0)
+    put({ RULE.bottom[1] .. ("─"):rep(width + 2) .. RULE.bottom[3], groups.meta })
+  end
+
   --- Whether `line` is blank: nothing on it past what stands in front
   --- of every line.
   local function blank(line, lead)
@@ -571,23 +661,7 @@ function M.blocks(blocks, opts)
       if custom then
         row = block.row
       elseif block.kind == "code" then
-        -- Somebody else's fence, drawn as they typed it -- the fence
-        -- lines included, because they are the only thing saying where
-        -- their code starts and stops. Nothing rendered inside it: code
-        -- that says `:tada:` says `:tada:`, and code that says `[a](b)`
-        -- says `[a](b)`. In the colours of its language where there is
-        -- a painter for it.
-        local first = row
-        body(left, block.fence, groups.meta, nil, nil, code)
-        local colours = opts.paint and block.lang and opts.paint(block.lines, block.lang) or {}
-        for k, l in ipairs(block.lines) do
-          row = first + k
-          body(left, l, hl, nil, colours[k], code)
-        end
-        if block.close then
-          row = first + #block.lines + 1
-          body(left, block.close, groups.meta, nil, nil, code)
-        end
+        coded(left, block, hl)
       elseif block.kind == "definition" then
         -- Where a name goes, said for the links that use it: nothing to
         -- read on its own.

@@ -16,7 +16,7 @@ CONTENTS                                                     *render-contents*
 `<leader>rv` in a markdown buffer puts the page in the window in the
 file's place: headings without their hashes, bold as bold, links as their
 words, tables ruled, lists with bullets, `:tada:` as the picture, fences
-in the colours of their language. `<leader>rv` again and the file is
+boxed and in the colours of their language. `<leader>rv` again and the file is
 back, with the cursor on the line you were reading.
 
 Markdown today; CSV, JSON and the rest are a reader each, behind the same
@@ -55,7 +55,8 @@ two spaces at the end of a line) stays a break.
 
 Code and tables are never folded: a fence means what it means by its
 columns, and a ruled table cannot wrap. The reader is 'nowrap' and
-scrolls sideways instead.
+scrolls sideways instead. A fence is drawn as a box around its code, the
+language in the top border.
 
 Headings are told apart by what a page has besides size, since a terminal
 has no bigger type: a title on a band across the page, a section under a
@@ -248,7 +249,8 @@ RenderCode              A code span, on a chip mixed from |hl-Normal|,
 RenderLink              A link: `DiagnosticInfo`, underlined.
 RenderImage             A picture's words, italic, over the link's colour.
 RenderMath              A formula: `Constant`.
-RenderMeta              The rules of a table, a fence's lines: `Comment`.
+RenderMeta              The rules of a table, the box around a fence:
+                        `Comment`.
 RenderCitation          What was quoted, and its bar: `Comment`.
 RenderTableHead         A table's head: |hl-Title|.
 RenderOk                A ticked task: `DiagnosticOk`.

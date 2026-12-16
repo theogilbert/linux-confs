@@ -29,7 +29,7 @@ function M.render(lines, opts)
   read.join = opts.join ~= false
   read.definitions = markdown.definitions(lines)
   local syntax = require("render.syntax")
-  return draw.blocks(markdown.blocks(lines, read), {
+  local out = draw.blocks(markdown.blocks(lines, read), {
     width = opts.width,
     -- A window scrolls sideways; a fence folded at its edge is not the
     -- code any more.
@@ -44,6 +44,15 @@ function M.render(lines, opts)
       return syntax.paint(code, syntax.of_fence(word))
     end or nil,
   })
+  if opts.state then
+    -- The lines that are a fence's box: ruled as a table is, and not one.
+    local code = {}
+    for i, line in ipairs(out) do
+      code[i] = line.code
+    end
+    opts.state.code = code
+  end
+  return out
 end
 
 -- What a drawn table's cells are fenced with, its rules included, so
@@ -133,14 +142,16 @@ end
 
 --- `H` and `L` from cell to cell on a table, and what they always were
 --- off one.
-function M.keys(_)
+function M.keys(ctx)
   local k = config.keys
   local function step(dir, key)
     return function()
       local win = vim.api.nvim_get_current_win()
       local count = vim.v.count
       for _ = 1, math.max(count, 1) do
-        if not M.cell(win, dir) then
+        local row = vim.api.nvim_win_get_cursor(win)[1]
+        local code = ctx.state.code
+        if code and code[row] or not M.cell(win, dir) then
           local native = vim.keycode(key)
           vim.cmd("normal! " .. (count > 0 and count or "") .. native)
           return

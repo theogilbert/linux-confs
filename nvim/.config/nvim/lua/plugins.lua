@@ -5,26 +5,52 @@
 -- plugin manager to pull in updates behind my back.
 
 local mini_ai = require('mini.ai')
+local AI_LINES = 500
+
+-- mini.ai runs the textobjects query over the whole file, then ignores what is
+-- further than `n_lines` from the cursor: query only that part.
+local function ai_treesitter(captures)
+    local spec = mini_ai.gen_spec.treesitter(captures, {})
+    return function(...)
+        local lang = vim.treesitter.language.get_lang(vim.bo.filetype) or vim.bo.filetype
+        local ok, query = pcall(vim.treesitter.query.get, lang, "textobjects")
+        if not ok or not query then
+            return spec(...)
+        end
+        local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+        local iter_matches = query.iter_matches
+        query.iter_matches = function(self, node, source, _, _, opts)
+            return iter_matches(self, node, source, math.max(row - AI_LINES, 0), row + AI_LINES + 1, opts)
+        end
+        local found, regions = pcall(spec, ...)
+        query.iter_matches = nil -- back to the method of the class
+        if not found then
+            error(regions, 0)
+        end
+        return regions
+    end
+end
+
 mini_ai.setup({
-    n_lines = 500,
+    n_lines = AI_LINES,
     search_method = 'cover_or_nearest',
     custom_textobjects = {
-        c = mini_ai.gen_spec.treesitter({
+        c = ai_treesitter({
             a = "@call.outer",
             i = "@call.outer",
-        }, {}),
-        f = mini_ai.gen_spec.treesitter({
+        }),
+        f = ai_treesitter({
             a = "@function.outer",
             i = "@function.inner",
-        }, {}),
-        C = mini_ai.gen_spec.treesitter({
+        }),
+        C = ai_treesitter({
             a = "@class.outer",
             i = "@class.inner",
-        }, {}),
-        B = mini_ai.gen_spec.treesitter({
+        }),
+        B = ai_treesitter({
             a = "@block.outer",
             i = "@block.inner",
-        }, {}),
+        }),
         e = {
         {
             "%u[%l%d]+%f[^%l%d]",

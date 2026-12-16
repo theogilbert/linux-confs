@@ -80,6 +80,7 @@ require("mini.surround").setup({
 })
 
 require('gitsigns').setup()
+require("gitsigns-visible")
 
 -- nvim-cmp has a big configuration. To improve explorability of this file, cmp's config
 -- has been moved to cmp-plugins.lua

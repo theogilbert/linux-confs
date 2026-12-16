@@ -799,7 +799,20 @@ end
 -- difftastic's JSON output is gated behind this even though it is not in
 -- the visible --help option list; it only shows up in the error message
 -- when omitted.
-local difft_cache = {}
+-- The last `DIFFT_KEPT` answers: every pause in the typing is another
+-- pair of whole texts, and an editor stays up for days.
+local difft_cache, difft_keys = {}, {}
+local DIFFT_KEPT = 64
+
+local function difft_keep(ck, result)
+  if difft_cache[ck] == nil then
+    table.insert(difft_keys, ck)
+    if #difft_keys > DIFFT_KEPT then
+      difft_cache[table.remove(difft_keys, 1)] = nil
+    end
+  end
+  difft_cache[ck] = result
+end
 
 local function write_temp(text, ext)
   local path = vim.fn.tempname() .. (ext ~= "" and ("." .. ext) or "")
@@ -2326,7 +2339,7 @@ local function struct_compute(old_text, new_text, opts, cb)
         prose = textual(data.language), fallback = M.fallback_of(data.language),
         pieces = data.pieces }
     end
-    difft_cache[ck] = result
+    difft_keep(ck, result)
     cb(result)
   end
 

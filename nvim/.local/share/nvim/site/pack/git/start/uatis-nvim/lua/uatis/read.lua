@@ -180,26 +180,42 @@ function M.leave(left, stops, idx, f, target)
   return out
 end
 
+--- The marks each of `stops` is read by: per stop, the fingerprints of
+--- the chunks it stands on. What `stops_read` works out from the stops
+--- and the chunks alone, for a caller that counts on every redraw and
+--- knows when neither has changed.
+function M.stands(f, stops)
+  local out = {}
+  for i, s in ipairs(stops or {}) do
+    out[i] = vim.tbl_map(M.fingerprint, M.covering(f, s))
+  end
+  return out
+end
+
 --- How many of `stops` are behind the reader, and how many there are:
 --- `{ done, total }`, or nil with nothing to step. A stop is read when
 --- it has been left this session, or when every chunk it stands on is
 --- marked -- which is what `x` in the list does, and what a mark kept
 --- from the last session says.
-function M.stops_read(pane, f, stops)
+---
+--- `stands` is `M.stands(f, stops)`, where the caller has kept it.
+function M.stops_read(pane, f, stops, stands)
+  stands = stands or M.stands(f, stops)
+  local set = (pane.read or {})[f.path] or {}
   local left = (pane.left or {})[f.path] or {}
   local done, total = 0, 0
-  for _, s in ipairs(stops or {}) do
+  for i, s in ipairs(stops or {}) do
     total = total + 1
     local all = left[s.key] == true
     -- A stop standing on no chunk has no mark to have been read by: it
     -- is read once it has been left, and not before. Counted the other
     -- way, the old end of a move -- where git, not seeing a move, may
     -- have put no chunk -- was read before the reader had moved.
-    local under = M.covering(f, s)
+    local under = stands[i]
     if not all and #under > 0 then
       all = true
-      for _, c in ipairs(under) do
-        if not M.chunk_read(pane, f, c) then
+      for _, fp in ipairs(under) do
+        if not set[fp] then
           all = false
           break
         end

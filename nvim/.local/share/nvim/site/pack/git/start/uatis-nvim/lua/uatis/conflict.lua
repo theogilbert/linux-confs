@@ -146,9 +146,17 @@ end
 --- one -- so its blocks matched the buffer's by content only some of
 --- the time.
 local function projected_base(c, b)
-  local ours, rows = ours_projection(c)
   local base = c.base_lines
-  local base_row = line_map(ours, base)
+  -- One diff for every block of the text as it stands, not one each.
+  local tick = vim.api.nvim_buf_get_changedtick(c.bufnr)
+  local at = c.projection
+  if not at or at.tick ~= tick or at.blocks ~= c.blocks or at.base ~= base then
+    local ours, rows = ours_projection(c)
+    at = { tick = tick, blocks = c.blocks, base = base, rows = rows,
+      base_row = line_map(ours, base) }
+    c.projection = at
+  end
+  local rows, base_row = at.rows, at.base_row
   local lo, hi = 1, #base
   local above = b.top - 1
   while above >= 1 and not rows[above] do

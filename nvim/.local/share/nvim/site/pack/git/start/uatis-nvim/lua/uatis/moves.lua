@@ -86,11 +86,16 @@ end
 --- stayed, which is what descending into a node that is NOT wholly
 --- inside is for.
 local function candidates(text, lines, lang, rows)
+  -- Too large to be parsed for its colours is too large for this.
+  if #text > config.syntax.max_bytes then
+    return {}
+  end
   local ok, parser = pcall(vim.treesitter.get_string_parser, text, lang)
   if not ok or not parser then
     return {}
   end
-  local ok2, trees = pcall(parser.parse, parser, true)
+  -- The file's own tree: what is injected into it is not looked at.
+  local ok2, trees = pcall(parser.parse, parser)
   if not ok2 or not trees or not trees[1] then
     return {}
   end
@@ -180,6 +185,19 @@ local function likeness(a, b)
   return 2 * (#a - changed) / (#a + #b)
 end
 
+--- The old side's, kept for the last text asked about: it is the same
+--- after every edit to the new one.
+local kept = {}
+local function old_candidates(text, lines, lang, rows)
+  local at = vim.tbl_keys(rows)
+  table.sort(at)
+  local asked = lang .. ":" .. config.diff.move.min_lines .. ":" .. table.concat(at, ",")
+  if kept.text ~= text or kept.asked ~= asked then
+    kept = { text = text, asked = asked, out = candidates(text, lines, lang, rows) }
+  end
+  return kept.out
+end
+
 local function slice(lines, first, last)
   return vim.list_slice(lines, first, last)
 end
@@ -212,7 +230,7 @@ function M.find(result, old_text, new_text, lang)
   if next(gone) == nil or next(came) == nil then
     return nil
   end
-  local olds = candidates(old_text, old_lines, lang, gone)
+  local olds = old_candidates(old_text, old_lines, lang, gone)
   if #olds == 0 then
     return nil
   end

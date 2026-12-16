@@ -862,7 +862,18 @@ function M.read_chunks(view)
   if not f then
     return nil
   end
-  return read.stops_read(p, f, require("uatis.view").stops(view))
+  -- The winbar is drawn at every key. Which stops there are and what
+  -- each stands on is worked out again only for another render or a
+  -- re-read list; the marks are looked up every time.
+  local at = view.counted
+  if not at or at.renders ~= view.renders or at.f ~= f or at.chunks ~= f.chunks
+    or at.hunks ~= view.hunks or at.moves ~= view.moves then
+    local stops = require("uatis.view").stops(view)
+    at = { renders = view.renders, f = f, chunks = f.chunks, hunks = view.hunks,
+      moves = view.moves, stops = stops, stands = read.stands(f, stops) }
+    view.counted = at
+  end
+  return read.stops_read(p, f, at.stops, at.stands)
 end
 
 M.view_winbar_text = view_winbar_text

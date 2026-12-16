@@ -55,8 +55,49 @@ local function cands(text, lang, rows)
   return found[k]
 end
 
+--- Finds the definitions of `files`, one text at a time with the editor
+--- let in between two, and calls `cb` once `pair` has nothing left to
+--- parse. Stops, `cb` uncalled, once `stale()`. A timer rather than
+--- `vim.schedule`, which runs before any key waiting to be read.
+local function prepare(files, stale, cb)
+  local asks = {}
+  for _, x in ipairs(files) do
+    if x.old_text then
+      table.insert(asks, { x.old_text, x.lang, x.gone })
+    end
+    if x.new_text then
+      table.insert(asks, { x.new_text, x.lang, x.came })
+    end
+  end
+  local i = 0
+  local function step()
+    if stale() then
+      return
+    end
+    local started = vim.uv.hrtime()
+    while i < #asks and vim.uv.hrtime() - started < 10 * 1e6 do
+      i = i + 1
+      cands(unpack(asks[i]))
+    end
+    if i == #asks then
+      cb()
+    else
+      vim.defer_fn(step, 1)
+    end
+  end
+  step()
+end
+
+-- A path's language, once per path: `vim.filetype.match` tries every
+-- pattern Neovim knows, and the list is read again at every `]f`.
+local langs = {}
+
 local function lang_for(path)
-  return require("uatis.syntax").lang_of(vim.filetype.match({ filename = path }))
+  if langs[path] == nil then
+    local lang = require("uatis.syntax").lang_of(vim.filetype.match({ filename = path }))
+    langs[path] = lang or false
+  end
+  return langs[path] or nil
 end
 
 --- The new row where old row `r` of `f` would hang: the top of the git
@@ -155,12 +196,11 @@ function M.build(pane)
     files[i] = nil
   end
 
-  local pending = 1
-  local function settle()
-    pending = pending - 1
-    if pending > 0 or pane.across_gen ~= gen or pane.across_key ~= key(pane) then
-      return
-    end
+  local function stale()
+    return pane.across_gen ~= gen or pane.across_key ~= key(pane)
+  end
+
+  local function finish()
     local list = M.pair(files)
     local sig = signature(list)
     if sig == pane.across_sig then
@@ -179,6 +219,14 @@ function M.build(pane)
       if touched[v.relpath] then
         view_mod.redraw(v)
       end
+    end
+  end
+
+  local pending = 1
+  local function settle()
+    pending = pending - 1
+    if pending == 0 then
+      prepare(files, stale, finish)
     end
   end
 

@@ -75,8 +75,8 @@ M.lang_of = lang_of
 --- when the text cannot be parsed -- no parser for the filetype, or a
 --- file big enough that parsing it costs more than the colour is worth.
 ---
---- Only the rows asked for are filled in, and the query is bounded to the
---- range they span. A before-image covers a handful of lines out of a
+--- Only the rows asked for are filled in, and the query is bounded to
+--- them. A before-image covers a handful of lines out of a
 --- file that may be thousands long, and paying per column for the rest of
 --- it would make the colour cost more than it is worth.
 function M.spans(text, filetype, rows)
@@ -91,15 +91,31 @@ function M.spans(text, filetype, rows)
   if not parser then
     return nil
   end
+  -- The old side is asked about the same rows after every pause in the
+  -- typing; only an edit that removes others asks anything new.
+  local asked = table.concat(rows, ",")
+  if cache.asked == asked then
+    return cache.spans
+  end
 
   -- Per-row, per-column group. Later captures win, which is the rule the
   -- real highlighter follows: a query lists general patterns before the
   -- specific ones that refine them.
-  local cover, first, last = {}, math.huge, 0
+  local lines = vim.split(text, "\n", { plain = true })
+  local cover = {}
   for _, row in ipairs(rows) do
     cover[row] = cover[row] or {}
-    first = math.min(first, row)
-    last = math.max(last, row)
+  end
+  -- The rows in runs, each queried on its own: a line removed at the top
+  -- of a file and one at the bottom are not worth reading all of it.
+  local runs_of = {}
+  for _, row in ipairs(vim.fn.sort(vim.tbl_keys(cover), "n")) do
+    local run = runs_of[#runs_of]
+    if run and row - run[2] <= 5 then
+      run[2] = row
+    else
+      table.insert(runs_of, { row, row })
+    end
   end
 
   local ok = pcall(function()
@@ -109,21 +125,23 @@ function M.spans(text, filetype, rows)
       if not query then
         return
       end
-      for id, node, meta in query:iter_captures(tree:root(), text, first - 1, last) do
-        local name = query.captures[id]
-        if not IGNORED[name] then
-          local range = meta.range or { node:range() }
-          local sr, sc, er, ec = range[1], range[2], range[3], range[4]
-          local group = "@" .. name .. "." .. l
-          for row = sr + 1, er + 1 do
-            local cols = cover[row]
-            if cols then
-              local from = (row == sr + 1) and sc or 0
-              local to = (row == er + 1) and ec or math.huge
-              -- A capture can end at column 0 of the row after the one it
-              -- covers; that row gets nothing from it.
-              for col = from, math.min(to, #text) - 1 do
-                cols[col] = group
+      for _, run in ipairs(runs_of) do
+        for id, node, meta in query:iter_captures(tree:root(), text, run[1] - 1, run[2]) do
+          local name = query.captures[id]
+          if not IGNORED[name] then
+            local range = meta.range or { node:range() }
+            local sr, sc, er, ec = range[1], range[2], range[3], range[4]
+            local group = "@" .. name .. "." .. l
+            for row = math.max(sr + 1, run[1]), math.min(er + 1, run[2]) do
+              local cols = cover[row]
+              if cols then
+                local from = (row == sr + 1) and sc or 0
+                local to = (row == er + 1) and ec or math.huge
+                -- A capture can end at column 0 of the row after the one it
+                -- covers; that row gets nothing from it.
+                for col = from, math.min(to, #(lines[row] or "")) - 1 do
+                  cols[col] = group
+                end
               end
             end
           end
@@ -155,6 +173,7 @@ function M.spans(text, filetype, rows)
     end
     spans[row] = runs
   end
+  cache.asked, cache.spans = asked, spans
   return spans
 end
 

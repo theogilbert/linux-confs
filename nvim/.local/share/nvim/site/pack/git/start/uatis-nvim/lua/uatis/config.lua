@@ -395,7 +395,8 @@ return {
   },
 
   syntax = {
-    -- Above this, the old side is not parsed and the before-image keeps
+    -- Above this, a file is not searched for definitions that moved, and
+    -- the old side is not parsed: the before-image keeps
     -- one flat colour.
     max_bytes = 1024 * 1024,
   },

@@ -468,10 +468,19 @@ without asking the forge anything.
                     |nemeton-checklist-window|
     ]               another page of them, under the ones on the screen
     +               open one of your own, for the branch you are on
+    m               merge it without opening it, after asking; again to
+                    take back one waiting on its pipeline
     r               refetch
     o               open it on GitLab
     q               close
     g?              all of the above, in a float
+
+`m` asks the forge how the merge request stands before it asks you, since
+a row may be last time's, and the question says whether it merges now or
+when its pipeline succeeds, Cancel being the first answer. What is merged
+is the head the forge named then; where that is not the one you last had
+its review open on here, the question names both. A draft is refused
+without asking. The row says `merged` where it stands, until `r`.
 
 The window is up before the answer is: it opens on the keypress on the
 rows the forge listed last time, or saying that it is fetching where
@@ -858,6 +867,11 @@ waits for the forge.
     d               what the row under the cursor says it is for, in a
                     pane under the list that follows the cursor; `d`
                     again closes it
+    a               everything that has happened to it, newest first, in
+                    the same pane: the activity window's rows
+                    |nemeton-activity-window|, whichever project it is
+                    of; `a` again closes it, `d` turns it over
+    <C-d> <C-u>     scroll that pane, from the list
     o               open it on GitLab
     r               ask again
     q               close

@@ -1220,6 +1220,10 @@ return {
       -- the one key here that writes rather than reads should not look
       -- like the ones that read.
       create = "+",
+      -- Merge the row under the cursor when its pipeline succeeds, or
+      -- take that back. Asks first, as the same letter does in the
+      -- merge request's own window.
+      merge = "m",
       refresh = "r",
       browser = "o",
       quit = "q",
@@ -1551,6 +1555,9 @@ return {
       filter = "f", -- which ways in and which states, ticked in a float
       sort = "s", -- what the rows are in order of, and which way round
       description = "d", -- what it says, under the list
+      activity = "a", -- everything that has happened to it, in the same pane
+      scroll_down = "<C-d>", -- the pane, scrolled from the list
+      scroll_up = "<C-u>",
       browser = "o", -- open it on GitLab
       refresh = "r",
       quit = "q",

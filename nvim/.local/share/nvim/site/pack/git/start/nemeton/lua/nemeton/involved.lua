@@ -16,6 +16,7 @@
 -- review open and no repository, and opens one of the repository you
 -- are in here and anything else on the forge.
 
+local activity = require("nemeton.activity")
 local checklist = require("nemeton.checklist")
 local config = require("nemeton.config")
 local detail = require("nemeton.detail")
@@ -460,11 +461,16 @@ local function valid()
   return M.win ~= nil and vim.api.nvim_win_is_valid(M.win)
 end
 
--- The description of the row under the cursor, in a pane under the
--- list -- as the queue of this repository has it (`d` there). Nothing
--- to fetch: every way in is a list of merge requests, and the forge's
--- list carries each one's description whole.
-M.preview = { win = nil, buf = nil }
+-- The description of the row under the cursor, or what has happened to
+-- it, in a pane under the list -- as the queue of this repository has
+-- them (`d` and `a` there). The description is nothing to fetch: every
+-- way in is a list of merge requests, and the forge's list carries each
+-- one's description whole. `mode` is "description" or "activity".
+M.preview = { win = nil, buf = nil, mode = nil }
+-- Forge-wide id -> `{ events }`, `{ err }`, or `{}` while the forge is
+-- being asked. The events rather than the lines: an age is drawn
+-- against now. Until `r`, or the next opening.
+local activities = {}
 -- The list's height with no pane under it, to give back on closing it.
 local full_height = nil
 
@@ -609,34 +615,99 @@ local function draw()
   update_preview()
 end
 
+--- Asks what has happened to `mr`, once, and draws the pane again when
+--- the forge has answered.
+local function ask_activity(mr)
+  local one = {}
+  activities[mr.id] = one
+  detail.happened(glab.elsewhere(where, mr), mr.iid, function(events, err)
+    one.events, one.err = events, err
+    -- Unless `r` has forgotten it since.
+    if activities[mr.id] == one then
+      update_preview()
+    end
+  end)
+end
+
+--- What has happened to the merge request of `e`, as lines and
+--- highlights: "…" until the forge has said.
+local function activity_lines(e)
+  local one = activities[e.mr.id]
+  if not one then
+    -- Held down, `j` walks the list faster than the forge answers, and
+    -- each row is five calls: only the one the cursor stopped on.
+    vim.defer_fn(function()
+      local now = preview_open() and M.preview.mode == "activity" and current()
+      if now and now.mr.id == e.mr.id and not activities[e.mr.id] then
+        ask_activity(now.mr)
+      end
+    end, 80)
+  elseif one.events then
+    local lines, hls = activity.lines(one.events)
+    return lines, hls
+  elseif one.err then
+    return vim.split("could not read the activity: " .. tostring(one.err), "\n"), {}
+  end
+  return { "…" }, {}
+end
+
 --- What the pane says of the row under the cursor.
 update_preview = function()
   if not preview_open() then
     return
   end
-  local e = rows[vim.api.nvim_win_get_cursor(M.win)[1]]
+  local e, mode = current(), M.preview.mode
   local lines, hls = { "" }, {}
-  if e then
+  if e and mode == "activity" then
+    lines, hls = activity_lines(e)
+  elseif e then
     lines, hls = threads.flatten(detail.description_chunks(e.mr), 0)
   end
+  -- The list is redrawn as each call lands: what is being read stays
+  -- where it was scrolled to, and another row starts at its top.
+  local showing = e and mode .. e.mr.id or nil
+  local view = { topline = 1, lnum = 1, col = 0 }
+  if showing == M.preview.showing then
+    view = vim.api.nvim_win_call(M.preview.win, vim.fn.winsaveview)
+  end
+  M.preview.showing = showing
   vim.bo[M.preview.buf].modifiable = true
   vim.api.nvim_buf_set_lines(M.preview.buf, 0, -1, false, lines)
   vim.bo[M.preview.buf].modifiable = false
   vim.api.nvim_buf_clear_namespace(M.preview.buf, marks.ui_ns, 0, -1)
   marks.paint(M.preview.buf, hls)
-  vim.api.nvim_win_set_cursor(M.preview.win, { 1, 0 })
+  vim.api.nvim_win_call(M.preview.win, function()
+    vim.fn.winrestview(view)
+  end)
   vim.api.nvim_win_set_config(M.preview.win, {
-    title = e and (" %s · description "):format(M.reference(e.mr)) or " description ",
+    title = e and (" %s · %s "):format(M.reference(e.mr), mode) or (" %s "):format(mode),
     title_pos = "center",
   })
 end
 
---- Opens the pane under the list, or closes it again: the list gives
---- up the lower half of its height to it, and has it back after.
-function M.toggle_description()
+--- Half a pane down, or up, from the list: the pane cannot be gone
+--- into, and an activity is longer than it.
+function M.scroll_preview(down)
+  if not preview_open() then
+    return
+  end
+  vim.api.nvim_win_call(M.preview.win, function()
+    vim.cmd("normal! " .. vim.keycode(down and "<C-d>" or "<C-u>"))
+  end)
+end
+
+--- Opens the pane under the list on `mode`, turns it over to that, or
+--- closes it where it shows that already: the list gives up the lower
+--- half of its height to it, and has it back after.
+function M.toggle_preview(mode)
   if preview_open() then
-    close_preview()
-    return false
+    if M.preview.mode == mode then
+      close_preview()
+      return nil
+    end
+    M.preview.mode = mode
+    update_preview()
+    return mode
   end
   if not valid() then
     return nil
@@ -668,8 +739,9 @@ function M.toggle_description()
   })
   require("nemeton.win").wrap(M.preview.buf)
   vim.wo[M.preview.win].linebreak = true
+  M.preview.mode = mode
   update_preview()
-  return true
+  return mode
 end
 
 --- What `snapshot.write_involved` keeps: the rows, your part in each,
@@ -949,6 +1021,7 @@ end
 local function show()
   back = win.came_from()
   filter, query = nil, ""
+  activities = {}
 
   local width = math.min(vim.o.columns - 4, 140)
   local height = math.max(4, math.floor(vim.o.lines * 0.6))
@@ -969,6 +1042,7 @@ local function show()
     { k.filter, "filter" },
     { k.sort, "sort" },
     { k.description, "description" },
+    { k.activity, "activity" },
     { k.browser, follow.browse_hint() },
   }, k.help)
 
@@ -1000,8 +1074,31 @@ local function show()
     },
     {
       k.description,
-      M.toggle_description,
+      function()
+        M.toggle_preview("description")
+      end,
       "what the row under the cursor says it is for, in a pane under the list",
+    },
+    {
+      k.activity,
+      function()
+        M.toggle_preview("activity")
+      end,
+      "everything that has happened to it, newest first, in the same pane",
+    },
+    {
+      k.scroll_down,
+      function()
+        M.scroll_preview(true)
+      end,
+      "scroll the pane down",
+    },
+    {
+      k.scroll_up,
+      function()
+        M.scroll_preview(false)
+      end,
+      "scroll the pane up",
     },
     {
       k.browser,
@@ -1013,7 +1110,14 @@ local function show()
       end,
       "open it on GitLab",
     },
-    { k.refresh, load, "refetch" },
+    {
+      k.refresh,
+      function()
+        activities = {}
+        load()
+      end,
+      "refetch",
+    },
     {
       k.quit,
       function()

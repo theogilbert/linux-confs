@@ -828,9 +828,12 @@ end
 
 --- Everything that has happened to a merge request, as the events
 --- `activity.events` makes of it: the discussions the comments pane
---- reads, and the resource events and edits beside them.
+--- reads, and the resource events and edits beside them. `root` as
+--- `glab.discussions` takes it, and `hear` what to ask for the
+--- discussions instead of it, for a caller that keeps them.
 --- cb(events) or cb(nil, err).
-local function happened(root, iid, cb)
+function M.happened(root, iid, cb, hear)
+  local discussions = nil
   local extra, failed, left = nil, nil, 2
   local function done()
     left = left - 1
@@ -841,10 +844,13 @@ local function happened(root, iid, cb)
       cb(nil, failed)
       return
     end
-    cb(require("nemeton.activity").events(heard[iid], extra))
+    cb(require("nemeton.activity").events(discussions, extra))
   end
-  talk_of(root, iid, function(parsed, err)
-    if not parsed then
+  hear = hear or glab.discussions
+  hear(root, iid, function(data, err)
+    if type(data) == "table" then
+      discussions = data
+    else
       failed = err or "no answer"
     end
     done()
@@ -889,12 +895,16 @@ function M.fetch(root, mr, mode, cb, opts)
       draw(kept)
       return
     end
-    happened(root, mr.iid, function(events, err)
+    M.happened(root, mr.iid, function(events, err)
       if not events then
         cb(nil, err)
         return
       end
       draw(remember(mr.iid, mode, events))
+    end, function(_, iid, heard_it)
+      talk_of(root, iid, function(parsed, err)
+        heard_it(parsed and heard[iid], err)
+      end)
     end)
     return
   end

@@ -678,6 +678,52 @@ end
 
 M.noteable = noteable
 
+--- Where a call that belongs to no project is sent: `{ root = ... }`,
+--- the forge of that repository, or `{ host = ... }`, a forge named
+--- outright -- as the run options that say so.
+---
+--- A named host is asked from a directory that is no repository of
+--- anybody's, so that no remote has a say in which forge answers --
+--- glab reads one wherever it runs, and refuses some calls where the
+--- remote and GITLAB_HOST disagree. And without the
+--- token prompt where the configured token was not sent: a token typed
+--- there would be kept as the one for every call, and sent to the
+--- forge the rest of them go to.
+local function at(where)
+  if where.root then
+    return { cwd = where.root }
+  end
+  local e = env()
+  return {
+    cwd = vim.fn.fnamemodify("/", ":p"),
+    host = where.host,
+    no_prompt = not (e and e.GITLAB_HOST == where.host),
+  }
+end
+
+--- The project of `mr`, whichever it is, to pass as the `root` of a read
+--- that takes one: by the id and the path the merge request carries,
+--- since a row of a list across the forge is of no repository here.
+--- `where` as `at` takes it.
+function M.elsewhere(where, mr)
+  local full = type(mr.references) == "table" and mr.references.full
+  return {
+    where = where,
+    id = mr.project_id,
+    path = full and full:match("^(.+)!%d+$") or nil,
+  }
+end
+
+--- How a read names its project in the endpoint, and the run options it
+--- goes out with: glab's placeholder in a repository, and the id of one
+--- `M.elsewhere` names.
+local function addressed(root)
+  if type(root) == "table" then
+    return ("%d"):format(root.id), at(root.where)
+  end
+  return ":fullpath", { cwd = root }
+end
+
 function M.available()
   return vim.fn.executable(config.glab.bin) == 1
 end
@@ -933,12 +979,16 @@ end
 --- Paginated because a long review is hundreds of notes and the default
 --- page is twenty; a thread silently missing from the gutter is worse
 --- than a slow fetch.
+---
+--- `root` is the repository's, or `M.elsewhere`'s answer for a merge
+--- request of another project.
 function M.discussions(root, iid, cb)
+  local project_, opts = addressed(root)
   json({
     "api",
     "--paginate",
-    ("projects/:fullpath/%s/discussions?per_page=100"):format(noteable(iid)),
-  }, { cwd = root }, cb)
+    ("projects/%s/%s/discussions?per_page=100"):format(project_, noteable(iid)),
+  }, opts, cb)
 end
 
 --- Every push the merge request has had, oldest first: GitLab's
@@ -977,7 +1027,9 @@ end
 ---
 --- Four calls at once, answered as one table once all four are in;
 --- a call that fails is that list empty, not the window refused.
+--- `root` as `M.discussions` takes it.
 function M.mr_activity(root, iid, cb)
+  local project_, opts = addressed(root)
   local out, left = { labels = {}, states = {}, edits = {}, descriptions = {} }, 4
   local function done()
     left = left - 1
@@ -986,19 +1038,24 @@ function M.mr_activity(root, iid, cb)
     end
   end
   for _, kind in ipairs({ "labels", "states" }) do
-    json({
-      "api",
-      "--paginate",
-      ("projects/:fullpath/merge_requests/%d/resource_%s_events?per_page=100"):format(
-        iid,
-        kind == "labels" and "label" or "state"
-      ),
-    }, { cwd = root }, function(data)
-      out[kind] = type(data) == "table" and data or {}
-      done()
-    end)
+    json(
+      {
+        "api",
+        "--paginate",
+        ("projects/%s/merge_requests/%d/resource_%s_events?per_page=100"):format(
+          project_,
+          iid,
+          kind == "labels" and "label" or "state"
+        ),
+      },
+      opts,
+      function(data)
+        out[kind] = type(data) == "table" and data or {}
+        done()
+      end
+    )
   end
-  M.project_path(root, function(path)
+  local function with_path(path)
     if not path then
       done()
       done()
@@ -1008,7 +1065,7 @@ function M.mr_activity(root, iid, cb)
       '{ project(fullPath: "%s") { mergeRequest(iid: "%d") { notes(filter: ONLY_ACTIVITY, last: 100) '
       .. "{ nodes { id systemNoteMetadata { descriptionVersion { description } } } } } } }"
     ):format(path, iid)
-    json({ "api", "graphql", "--raw-field", "query=" .. versions }, { cwd = root }, function(data)
+    json({ "api", "graphql", "--raw-field", "query=" .. versions }, opts, function(data)
       local notes = vim.tbl_get(data or {}, "data", "project", "mergeRequest", "notes", "nodes")
       for _, note in ipairs(notes or {}) do
         local text = vim.tbl_get(note, "systemNoteMetadata", "descriptionVersion", "description")
@@ -1023,7 +1080,7 @@ function M.mr_activity(root, iid, cb)
       '{ project(fullPath: "%s") { mergeRequest(iid: "%d") { discussions { nodes { notes { nodes '
       .. "{ id lastEditedAt lastEditedBy { username } } } } } } } }"
     ):format(path, iid)
-    json({ "api", "graphql", "--raw-field", "query=" .. query }, { cwd = root }, function(data)
+    json({ "api", "graphql", "--raw-field", "query=" .. query }, opts, function(data)
       local mr = vim.tbl_get(data or {}, "data", "project", "mergeRequest")
       for _, d in ipairs(vim.tbl_get(mr or {}, "discussions", "nodes") or {}) do
         for _, note in ipairs(vim.tbl_get(d, "notes", "nodes") or {}) do
@@ -1036,7 +1093,12 @@ function M.mr_activity(root, iid, cb)
       end
       done()
     end)
-  end)
+  end
+  if type(root) == "table" then
+    with_path(root.path)
+  else
+    M.project_path(root, with_path)
+  end
 end
 
 --- Who has approved the merge request, and how many more it needs.
@@ -1292,8 +1354,8 @@ local function trimmed(position)
     return nil
   end
   local out = vim.deepcopy(position)
-  for _, at in ipairs({ "start", "end" }) do
-    local side = out.line_range[at]
+  for _, edge in ipairs({ "start", "end" }) do
+    local side = out.line_range[edge]
     if type(side) ~= "table" or not side.line_code then
       -- A range end with no line code names no line once its numbers
       -- are gone, and a comment anchored to nothing is worse than one
@@ -2142,29 +2204,6 @@ function M.home_host(cb)
     default_host = first:match("^%S+$") or ""
     cb(default_host ~= "" and default_host or nil)
   end)
-end
-
---- Where a call that belongs to no project is sent: `{ root = ... }`,
---- the forge of that repository, or `{ host = ... }`, a forge named
---- outright -- as the run options that say so.
----
---- A named host is asked from a directory that is no repository of
---- anybody's, so that no remote has a say in which forge answers --
---- glab reads one wherever it runs, and refuses some calls where the
---- remote and GITLAB_HOST disagree. And without the
---- token prompt where the configured token was not sent: a token typed
---- there would be kept as the one for every call, and sent to the
---- forge the rest of them go to.
-local function at(where)
-  if where.root then
-    return { cwd = where.root }
-  end
-  local e = env()
-  return {
-    cwd = vim.fn.fnamemodify("/", ":p"),
-    host = where.host,
-    no_prompt = not (e and e.GITLAB_HOST == where.host),
-  }
 end
 
 --- Your to-do list on the forge: what is pending, newest first.

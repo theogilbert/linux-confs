@@ -880,6 +880,29 @@ function M.toggle_preview(mode)
   return mode
 end
 
+--- Merges the row under the cursor, after asking, or takes back a merge
+--- waiting on its pipeline. The row then says what became of it where it
+--- stands: one that vanished on the answer would leave the cursor on
+--- another, under the key that merges.
+local function merge()
+  local row, mine = current(), M.buf
+  if not row then
+    return
+  end
+  require("nemeton").merge_listed(session.root(), row.iid, function(mr)
+    if M.buf ~= mine then
+      return
+    end
+    -- By number: the rows may have been replaced while it was asked.
+    for i, one in ipairs(rows) do
+      if one.iid == mr.iid then
+        one.state = mr.state
+        redraw_row(i)
+      end
+    end
+  end)
+end
+
 -- Where the cursor was when the list was opened, so that closing it
 -- puts the cursor back rather than in the top left window.
 local back = function() end
@@ -1001,6 +1024,7 @@ local function open_window()
       end,
       "open a merge request for this branch",
     },
+    { keys.merge, merge, "merge it when its pipeline succeeds, or take that back, after asking" },
     {
       keys.browser,
       function()

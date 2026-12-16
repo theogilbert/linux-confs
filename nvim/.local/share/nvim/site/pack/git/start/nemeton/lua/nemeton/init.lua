@@ -1014,11 +1014,12 @@ M.approve = with_session(function(want, cb)
   end)
 end)
 
---- Merges it when its pipeline succeeds -- or, where that is already
---- set, takes it back. Asked about first either way: `m` in a window
---- of prose is one stray keypress from a merge nobody meant.
-M.merge = with_session(function(cb)
-  local mr = session.current
+--- Merges `mr` when its pipeline succeeds -- or, where that is already
+--- set, takes it back. Asked about first either way. `mr` is a review,
+--- or as much of one as this reads, and is kept up with the answer;
+--- `sent` the head to merge; `ask(when)` the question, given when the
+--- merge would happen; `cb()` once the forge has done it.
+local function merge(mr, sent, ask, cb)
   if mr.state ~= "opened" then
     session.notify(("!%d is %s"):format(mr.iid, mr.state or "not open"), vim.log.levels.WARN)
     return
@@ -1058,25 +1059,7 @@ M.merge = with_session(function(cb)
     "running",
     "scheduled",
   }, pipeline.status)
-  -- The sha sent is the head the forge last told this editor of, and
-  -- any refresh moves it -- the jobs window asks on opening -- so a
-  -- push since the checkout is a head nobody here has read, and the
-  -- sha guard would wave it through. Said in the question, where it
-  -- can still be answered no.
-  local sent = (mr.diff_refs or {}).head_sha
-  local here = session.head_now(mr.root)
-  local when = waits and "when its pipeline succeeds" or "now"
-  local question = ("Merge !%d into %s %s"):format(mr.iid, mr.target_branch or "?", when)
-  if sent and here and sent ~= here then
-    question = ("!%d is at %s, not the %s checked out here. Merge it into %s %s"):format(
-      mr.iid,
-      sent:sub(1, 8),
-      here:sub(1, 8),
-      mr.target_branch or "?",
-      when
-    )
-  end
-  confirm(question, function(yes)
+  confirm(ask(waits and "when its pipeline succeeds" or "now"), function(yes)
     if not yes then
       return
     end
@@ -1095,7 +1078,94 @@ M.merge = with_session(function(cb)
       end
     end)
   end, "Merge")
+end
+
+--- Merges the open review, after asking: `m` in a window of prose is
+--- one stray keypress from a merge nobody meant.
+M.merge = with_session(function(cb)
+  local mr = session.current
+  -- The sha sent is the head the forge last told this editor of, and
+  -- any refresh moves it -- the jobs window asks on opening -- so a
+  -- push since the checkout is a head nobody here has read, and the
+  -- sha guard would wave it through. Said in the question, where it
+  -- can still be answered no.
+  local sent = (mr.diff_refs or {}).head_sha
+  merge(mr, sent, function(when)
+    local here = session.head_now(mr.root)
+    if sent and here and sent ~= here then
+      return ("!%d is at %s, not the %s checked out here. Merge it into %s %s"):format(
+        mr.iid,
+        sent:sub(1, 8),
+        here:sub(1, 8),
+        mr.target_branch or "?",
+        when
+      )
+    end
+    return ("Merge !%d into %s %s"):format(mr.iid, mr.target_branch or "?", when)
+  end, cb)
 end)
+
+--- Merges `iid` of the repository at `root` with no review of it open,
+--- for the queue. `cb(mr)` with how it now stands, once that is known to
+--- differ from a row that offered it.
+---
+--- Asked of the forge before the question: a row may be last time's, and
+--- what the question says -- which pipeline it waits on, that it is
+--- still open -- has to be so now. The head is then the latest one, which
+--- the sha guard would wave through whoever pushed it, so a push since
+--- you last had its review open here is named in the question.
+function M.merge_listed(root, iid, cb)
+  glab.mr_get(root, iid, function(data, err)
+    if not data then
+      session.notify(("could not read !%d: %s"):format(iid, tostring(err)), vim.log.levels.ERROR)
+      return
+    end
+    local mr = {
+      root = root,
+      iid = iid,
+      title = data.title,
+      source_branch = data.source_branch,
+      target_branch = data.target_branch,
+      state = data.state,
+      merge_when_pipeline_succeeds = data.merge_when_pipeline_succeeds,
+      head_pipeline = data.head_pipeline,
+      diff_refs = data.diff_refs,
+    }
+    if mr.state == "opened" and (data.draft or data.work_in_progress) then
+      session.notify(("!%d is a draft, which cannot be merged"):format(iid), vim.log.levels.WARN)
+      return
+    end
+    if mr.state ~= "opened" then
+      cb(mr)
+    end
+    local sent = (mr.diff_refs or {}).head_sha or data.sha
+    merge(mr, sent, function(when)
+      local question = ('Merge !%d "%s" into %s %s'):format(
+        iid,
+        mr.title or "",
+        mr.target_branch or "?",
+        when
+      )
+      local was = (require("nemeton.seen").visited(root)[iid] or {}).sha
+      if was and sent and was ~= sent then
+        question = ("!%d was at %s when you last had it open, and is at %s now. "):format(
+          iid,
+          was:sub(1, 8),
+          sent:sub(1, 8)
+        ) .. question
+      end
+      return question
+    end, function()
+      -- The review of it, where that is open behind the list.
+      local open = session.current
+      if open and open.root == root and open.iid == iid then
+        open.state = mr.state
+        open.merge_when_pipeline_succeeds = mr.merge_when_pipeline_succeeds
+      end
+      cb(mr)
+    end)
+  end)
+end
 
 --- Closes it, or reopens it where it is closed. Asked about first: a
 --- close is a notification to everybody watching the merge request.

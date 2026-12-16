@@ -384,20 +384,46 @@ function M.switch_version(version, win)
   M.open({ slug = ctx.slug, version = version, page = page })
 end
 
+--- Closes the doc page in the current window, and the doc tab where that
+--- was its only window, going back to the tab used before it.
+function M.close()
+  local tab = vim.api.nvim_get_current_tabpage()
+  local wins = vim.tbl_filter(function(w)
+    return vim.api.nvim_win_get_config(w).relative == ""
+  end, vim.api.nvim_tabpage_list_wins(tab))
+  if #wins > 1 then
+    vim.cmd("close")
+  elseif #vim.api.nvim_list_tabpages() > 1 then
+    local before = vim.api.nvim_list_tabpages()[vim.fn.tabpagenr("#")]
+    vim.cmd("tabclose")
+    if before and vim.api.nvim_tabpage_is_valid(before) then
+      vim.api.nvim_set_current_tabpage(before)
+    end
+  else
+    -- The last window there is: an empty buffer in place of the page.
+    vim.cmd("enew")
+    vim.t[tab].lebor = nil
+  end
+end
+
 --- The page keys, on a page buffer or its reader.
 function M.bind(buf)
   local keys = config.keys
   local function map(lhs, fn, desc)
     if lhs and lhs ~= "" then
-      vim.keymap.set("n", lhs, fn, { buffer = buf, desc = "lebor: " .. desc })
+      vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true, desc = "lebor: " .. desc })
     end
   end
-  local follow = keys.follow
-  for _, lhs in ipairs(type(follow) == "table" and follow or { follow }) do
-    map(lhs, function()
-      M.follow()
-    end, "follow the link under the cursor")
+  local function map_all(lhs, fn, desc)
+    for _, l in ipairs(type(lhs) == "table" and lhs or { lhs }) do
+      map(l, fn, desc)
+    end
   end
+  map_all(keys.follow, function()
+    M.follow()
+  end, "follow the link under the cursor")
+  -- Over the reader's own `q`, which goes back to the page's source.
+  map_all(keys.close, M.close, "close the doc page")
   map(keys.link, function()
     M.link()
   end, "copy the upstream link of this section")

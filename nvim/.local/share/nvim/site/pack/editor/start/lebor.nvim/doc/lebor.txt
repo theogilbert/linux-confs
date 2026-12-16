@@ -112,6 +112,11 @@ gL                      Copy the docs.python.org link of the innermost
                         Outside any of them (the breadcrumb, the page's
                         introduction), the page's link.
 
+                                                             *lebor-close*
+q  <Esc>                Close the page, and the doc tab with it, going back
+                        to the tab used before. In a split, only the
+                        window is closed.
+
 The keys work the same in the reader and in the plain buffer.
 
 ==============================================================================
@@ -151,6 +156,7 @@ overlays what it is given onto the defaults: >lua
         },
         link = "gL",                  -- doc pages
         follow = { "<C-]>", "<CR>" }, -- doc pages
+        close = { "q", "<Esc>" },     -- doc pages
       },
     })
 <

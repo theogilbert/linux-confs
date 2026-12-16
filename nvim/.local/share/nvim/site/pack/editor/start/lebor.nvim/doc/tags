@@ -1,6 +1,7 @@
 :Lebor	lebor.txt	/*:Lebor*
 lebor-api	lebor.txt	/*lebor-api*
 lebor-build	lebor.txt	/*lebor-build*
+lebor-close	lebor.txt	/*lebor-close*
 lebor-commands	lebor.txt	/*lebor-commands*
 lebor-contents	lebor.txt	/*lebor-contents*
 lebor-files	lebor.txt	/*lebor-files*

@@ -661,6 +661,14 @@ function M.place(inline, map)
   end
 end
 
+-- A file's lines as the diff takes them, kept for as long as the list
+-- is: every push a file has threads from is compared with the same one.
+local joined = setmetatable({}, { __mode = "k" })
+local function text_of(lines)
+  joined[lines] = joined[lines] or (table.concat(lines, "\n") .. "\n")
+  return joined[lines]
+end
+
 --- `line -> row, changed`: where a line of the file a thread was
 --- written against is in the file in front of you.
 ---
@@ -679,11 +687,7 @@ end
 --- Pure: two lists of strings in, a function out.
 function M.shift(old, new)
   local diff = vim.text and vim.text.diff or vim.diff
-  local hunks = diff(
-    table.concat(old, "\n") .. "\n",
-    table.concat(new, "\n") .. "\n",
-    { result_type = "indices" }
-  ) or {}
+  local hunks = diff(text_of(old), text_of(new), { result_type = "indices" }) or {}
   return function(line)
     local offset = 0
     for _, h in ipairs(hunks) do

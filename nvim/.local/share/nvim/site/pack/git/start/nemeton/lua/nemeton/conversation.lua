@@ -72,22 +72,25 @@ function M.reader(root, width)
   -- file windows open at all, which is half of why it exists. Without
   -- it a suggestion here is the green half of a diff: what the code
   -- would become, and no sign of what it is now.
-  local on_disk = {}
+  local read = {}
   local function file_lines(path)
+    -- Once per file, however many threads are on it, and `false` for a
+    -- file that is not there to read -- a thread on something the
+    -- branch has since deleted. One table per file, which is also what
+    -- `session.quoted` and `syntax` know it by.
+    if read[path] ~= nil then
+      return read[path] or nil
+    end
     local full = root .. "/" .. path
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
       if vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_name(b) == full then
-        return vim.api.nvim_buf_get_lines(b, 0, -1, false)
+        read[path] = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+        return read[path]
       end
     end
-    -- Once per file, however many suggestions are in it, and `false`
-    -- for a file that is not there to read -- a thread on something the
-    -- branch has since deleted.
-    if on_disk[path] == nil then
-      local ok, lines = pcall(vim.fn.readfile, full)
-      on_disk[path] = (ok and lines) or false
-    end
-    return on_disk[path] or nil
+    local ok, lines = pcall(vim.fn.readfile, full)
+    read[path] = (ok and lines) or false
+    return read[path] or nil
   end
 
   local function replaced_in(t)

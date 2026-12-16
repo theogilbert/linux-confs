@@ -623,12 +623,26 @@ function M.row(thread)
     return marks.rows(bufnr)[thread.line] or thread.line
   end
   local sha = thread.side == "old" and (mr.diff_refs or {}).head_sha or thread.head_sha
-  local old = sha and blob_now(mr.root, sha, thread.path)
-  local ok, now = pcall(vim.fn.readfile, full)
-  if not (old and ok) then
+  if not sha then
     return thread.line
   end
-  return (threads.shift(old, now)(thread.line))
+  -- One reading and one diff for all the threads of a push on a file,
+  -- until the file is written again.
+  local stat = vim.uv.fs_stat(full)
+  local stamp = stat and ("%d.%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size)
+  mr.disk_shifts = mr.disk_shifts or {}
+  local key = sha .. ":" .. thread.path
+  local at = mr.disk_shifts[key]
+  if not (at and at.stamp == stamp) then
+    local old = blob_now(mr.root, sha, thread.path)
+    local ok, now = pcall(vim.fn.readfile, full)
+    if not (old and ok) then
+      return thread.line
+    end
+    at = { stamp = stamp, shift = threads.shift(old, now) }
+    mr.disk_shifts[key] = at
+  end
+  return (at.shift(thread.line))
 end
 
 --- The revision a thread is read against: the head the merge request
@@ -682,7 +696,16 @@ end
 --- now`, by the diff between the two. A line the diff pairs off
 --- unchanged is there, at the number it has on the other side; one the
 --- diff takes away, edited or removed, is not in the map at all.
+---
+--- Kept for as long as both tables are: a list of threads asks it once
+--- per thread, and the threads of one push on one file are one diff.
+local survivors = setmetatable({}, { __mode = "k" })
 local function survived(old, now)
+  local of_now = survivors[now] or setmetatable({}, { __mode = "k" })
+  survivors[now] = of_now
+  if of_now[old] then
+    return of_now[old]
+  end
   local ok, hunks =
     pcall(vim.diff, table.concat(old, "\n") .. "\n", table.concat(now, "\n") .. "\n", {
       result_type = "indices",
@@ -705,6 +728,7 @@ local function survived(old, now)
   while a <= #old do
     at[a], a, b = b, a + 1, b + 1
   end
+  of_now[old] = at
   return at
 end
 

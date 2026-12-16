@@ -177,13 +177,21 @@ end
 local trees, trees_n = {}, 0
 local FEW = 8
 
+-- A list of lines as one string, kept for as long as the list is: the
+-- threads on a file each ask about the same one.
+local joined_of = setmetatable({}, { __mode = "k" })
+local function joined(lines)
+  joined_of[lines] = joined_of[lines] or table.concat(lines, "\n")
+  return joined_of[lines]
+end
+
 --- The tree of a source, which is a buffer number or a list of lines.
 local function tree_of(source, lang)
   if type(source) == "number" then
     local ok, parser = pcall(vim.treesitter.get_parser, source, lang)
     return ok and parser and (parser:parse() or {})[1] or nil
   end
-  local src = table.concat(source, "\n")
+  local src = joined(source)
   local key = lang .. "\0" .. src
   if trees[key] == nil then
     local ok, parser = pcall(vim.treesitter.get_string_parser, src, lang)
@@ -298,7 +306,7 @@ function M.paint_rows(source, rows, lang)
     for _, row in ipairs(rows) do
       at[row] = {}
     end
-    local src = type(source) == "number" and source or table.concat(source, "\n")
+    local src = type(source) == "number" and source or joined(source)
     for id, node in query:iter_captures(tree:root(), src, first - 1, last) do
       local name = query.captures[id]
       if not NOT_A_COLOUR[name] then

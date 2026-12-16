@@ -18,17 +18,56 @@ local function get_session_path()
     return get_session_dir() .. session_signature .. '.vim'
 end
 
-local function reload_all_file_buffers()
+-- Files restored by a session get no filetype nor LSP until they are reloaded.
+-- Reload the ones on screen, and those of another tab when it is first entered.
+local function reload_file_buffers()
+    local pending = {}
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-      if vim.api.nvim_buf_is_loaded(buf) then
-        local name = vim.api.nvim_buf_get_name(buf)
-        if name ~= "" then
-          vim.api.nvim_buf_call(buf, function()
-            vim.cmd("e!")
-          end)
+        if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) ~= "" then
+            pending[buf] = true
         end
-      end
     end
+
+    local function reload(buf)
+        pending[buf] = nil
+        -- it may have been edited or dropped since the session was loaded
+        if vim.api.nvim_buf_is_loaded(buf) and not vim.bo[buf].modified then
+            vim.api.nvim_buf_call(buf, function()
+                vim.cmd("e!")
+            end)
+        end
+    end
+
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        local buf = vim.api.nvim_win_get_buf(win)
+        if pending[buf] then
+            reload(buf)
+        end
+    end
+
+    vim.api.nvim_create_autocmd("BufEnter", {
+        group = vim.api.nvim_create_augroup("session-reload", {}),
+        nested = true,
+        callback = function(args)
+            if pending[args.buf] then
+                reload(args.buf)
+            end
+            return next(pending) == nil
+        end,
+    })
+    vim.api.nvim_create_autocmd("TabEnter", {
+        group = "session-reload",
+        nested = true,
+        callback = function()
+            for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+                local buf = vim.api.nvim_win_get_buf(win)
+                if pending[buf] then
+                    reload(buf)
+                end
+            end
+            return next(pending) == nil
+        end,
+    })
 end
 
 function M.save_session()
@@ -59,7 +98,7 @@ function M.try_load_session()
         vim.notify("Failed to load session: " .. err, vim.log.levels.ERROR)
     end
     vim.defer_fn(function()
-        reload_all_file_buffers()
+        reload_file_buffers()
     end, 50)
 end
 

@@ -39,6 +39,9 @@ local spin_ns = vim.api.nvim_create_namespace("relay.answer.spinner")
 local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 -- How often it turns, in milliseconds.
 local SPIN_MS = 100
+-- A turn drawn in this many milliseconds is drawn for every token; a
+-- slower one now and then, never later than `LATEST_MS`.
+local QUICK_MS, LATEST_MS = 4, 250
 
 -- A question is grey until its answer is in, then plain text: the way
 -- Claude Code shows a prompt it has not got to yet. `default`, so a
@@ -1565,6 +1568,16 @@ function clear_of_draft(win)
   end)
 end
 
+-- A line is one line, whatever an agent or a tool put in it: a
+-- newline left in one is a space, its columns kept.
+local function one_line(lines)
+  for i, l in ipairs(lines) do
+    if l:find("[\r\n]") then
+      lines[i] = l:gsub("[\r\n]", " ")
+    end
+  end
+end
+
 -- The buffer is read-only but to relay: what is in it is answers. `lv`
 -- is the levels of the new lines, by offset from `from`.
 local function write(buf, from, to, lines, lv)
@@ -1588,13 +1601,7 @@ local function write(buf, from, to, lines, lv)
   for _, w in ipairs(wins) do
     drop_folds(w, from, stop)
   end
-  -- A line is one line, whatever an agent or a tool put in it: a
-  -- newline left in one is a space, its columns kept.
-  for i, l in ipairs(lines) do
-    if l:find("[\r\n]") then
-      lines[i] = l:gsub("[\r\n]", " ")
-    end
-  end
+  one_line(lines)
   vim.bo[buf].modifiable = true
   local ok, err = pcall(vim.api.nvim_buf_set_lines, buf, from, to, false, lines)
   vim.bo[buf].modifiable = false
@@ -2769,27 +2776,105 @@ function M.start(question, about)
     })
   end
 
+  -- What `render` last put in the region, `{ lines, hls, folds }`.
+  local drawn
+  -- How many of `lines` are as they stand in the buffer already, with
+  -- the same highlights and folds over them: the turn so far, under
+  -- which the new token or tool comes. Never all of them, and never
+  -- part of a fold or of what was drawn from markdown, which are made
+  -- whole.
+  local function standing(lines, hls, new_folds)
+    if not drawn or #drawn.lines ~= count then
+      return 0
+    end
+    local same = 0
+    local most = math.min(#lines, #drawn.lines) - 1
+    while same < most and lines[same + 1] == drawn.lines[same + 1] do
+      same = same + 1
+    end
+    local function alike(a, b)
+      return a ~= nil
+        and b ~= nil
+        and a.row == b.row
+        and a.col == b.col
+        and a.end_col == b.end_col
+        and a.hl == b.hl
+        and a.line == b.line
+        and a.priority == b.priority
+        and a.rendered == b.rendered
+        and (a.virt and a.virt[1][1]) == (b.virt and b.virt[1][1])
+    end
+    local differ = false
+    for i = 1, math.max(#hls, #drawn.hls) do
+      local a, b = hls[i], drawn.hls[i]
+      differ = differ or not alike(a, b)
+      for _, h in pairs({ a, b }) do
+        if differ or h.rendered and h.row + h.rendered > same then
+          same = math.min(same, h.row)
+        end
+      end
+    end
+    differ = false
+    for i = 1, math.max(#new_folds, #drawn.folds) do
+      local a, b = new_folds[i], drawn.folds[i]
+      differ = differ or not (a and b and a.from == b.from and a.to == b.to and a.level == b.level)
+      for _, f in pairs({ a, b }) do
+        if differ or f.to >= same then
+          same = math.min(same, f.from)
+        end
+      end
+    end
+    return same
+  end
+
   -- The items in place of the answer so far, the waiting line under
   -- them while it is still waited on.
   -- What is drawn under a finished answer (`done`), and whether it was
   -- stopped (`fail`): put back each time it is drawn.
   local foot, stopped
-  -- `keep`: the cursor left where it is, drawn again rather than
-  -- coming in (the pane resized).
-  local function render(still, keep)
-    local row = region()
-    if not row then
-      return
-    end
-    local lines, hls, new_folds = compose(not still)
-    if still then
-      table.insert(lines, waiting())
-    end
-    local win = window()
+  -- Whether the window is still at the end of it, asked before what is
+  -- in it changes.
+  local function still_followed(win, row)
     if placed and win ~= -1 then
       local cursor = vim.api.nvim_win_get_cursor(win)[1]
       follow = cursor == placed or cursor >= row + count
     end
+  end
+  local function keep_at_end(win, row)
+    if not follow or win == -1 then
+      return
+    end
+    placed = row + count
+    vim.api.nvim_win_set_cursor(win, { placed, 0 })
+    -- Scrolled to the end, not only kept in view: a fold closed under
+    -- the window's top (thinking done, a tool's output) would leave
+    -- the end near the top and the pane under it empty.
+    vim.api.nvim_win_call(win, function()
+      vim.cmd("normal! zb")
+    end)
+  end
+  -- What the last draw took, in milliseconds, and whether one is due
+  -- (`render_soon`).
+  local cost, late = 0, false
+  -- Turns the spinner for as long as it is waited on.
+  local timer
+  -- `keep`: the cursor left where it is, drawn again rather than
+  -- coming in (the pane resized).
+  local function render(still, keep)
+    late = false
+    local row = region()
+    if not row then
+      return
+    end
+    local started = vim.uv.hrtime()
+    local lines, hls, new_folds = compose(not still)
+    if still then
+      table.insert(lines, waiting())
+    end
+    one_line(lines)
+    local same = standing(lines, hls, new_folds)
+    local win = window()
+    still_followed(win, row)
     -- Which folds are open, to open them again once rewritten.
     if win ~= -1 then
       vim.api.nvim_win_call(win, function()
@@ -2803,28 +2888,35 @@ function M.start(question, about)
     end
     local lv = {}
     for _, f in ipairs(new_folds) do
-      lv[f.from] = ">" .. f.level
-      for r = f.from + 1, f.to do
-        lv[r] = tostring(f.level)
+      if f.from >= same then
+        lv[f.from - same] = ">" .. f.level
+        for r = f.from + 1, f.to do
+          lv[r - same] = tostring(f.level)
+        end
       end
     end
-    write(buf, row, row + count, lines, lv)
+    -- Before the lines they are on go, which would leave them on the one
+    -- under the answer.
+    vim.api.nvim_buf_clear_namespace(buf, drawn_ns, row + same, row + count)
+    vim.api.nvim_buf_clear_namespace(buf, rendered_ns, row + same, row + count)
+    write(buf, row + same, row + count, vim.list_slice(lines, same + 1), lv)
     count = #lines
     folds = new_folds
+    drawn = { lines = lines, hls = hls, folds = new_folds }
     if win ~= -1 then
       vim.api.nvim_win_call(win, function()
         -- The outer before those in them, which open only where it is.
         for _, f in ipairs(folds) do
-          if f.state.open and (not f.parent or f.parent.open) then
+          if f.from >= same and f.state.open and (not f.parent or f.parent.open) then
             vim.cmd(("silent! %dfoldopen"):format(row + f.from + 1))
           end
         end
       end)
     end
-    vim.api.nvim_buf_clear_namespace(buf, drawn_ns, row, row + count)
-    vim.api.nvim_buf_clear_namespace(buf, rendered_ns, row, row + count)
     for _, h in ipairs(hls) do
-      if h.rendered then
+      if h.row < same then -- luacheck: ignore 542
+        -- As it was.
+      elseif h.rendered then
         pcall(vim.api.nvim_buf_set_extmark, buf, rendered_ns, row + h.row, 0, {
           end_row = row + h.row + h.rendered,
         })
@@ -2884,19 +2976,56 @@ function M.start(question, about)
       end
     end
     unparsed(buf)
-    if follow and not keep and win ~= -1 then
-      placed = row + count
-      vim.api.nvim_win_set_cursor(win, { placed, 0 })
-      -- Scrolled to the end, not only kept in view: a fold closed under
-      -- the window's top (thinking done, a tool's output) would leave
-      -- the end near the top and the pane under it empty.
-      vim.api.nvim_win_call(win, function()
-        vim.cmd("normal! zb")
-      end)
+    if not keep then
+      keep_at_end(win, row)
     end
     shade()
+    cost = (vim.uv.hrtime() - started) / 1e6
   end
   render(true)
+
+  -- `render(true)` for what comes many times a second. At once while
+  -- that is quick; a long turn, slower to draw, is drawn at most so
+  -- often that drawing takes a fifth of the time.
+  local function render_soon()
+    if cost <= QUICK_MS then
+      render(true)
+    elseif not late then
+      late = true
+      vim.defer_fn(function()
+        if late and timer and vim.api.nvim_buf_is_valid(buf) then
+          render(true)
+        end
+      end, math.min(math.floor(cost * 4), LATEST_MS))
+    end
+  end
+
+  -- The waiting line alone, its seconds counted up.
+  local function render_wait()
+    local row = region()
+    if not row or not drawn or not wait_mark or #drawn.lines ~= count then
+      return render(true)
+    end
+    local text = { waiting() }
+    one_line(text)
+    local win = window()
+    still_followed(win, row)
+    local w = row + count - 1
+    vim.bo[buf].modifiable = true
+    vim.api.nvim_buf_set_lines(buf, w, w + 1, false, text)
+    vim.bo[buf].modifiable = false
+    drawn.lines[count] = text[1]
+    wait_mark = vim.api.nvim_buf_set_extmark(buf, ns, w, 0, {
+      id = wait_mark,
+      end_row = w + 1,
+      hl_group = held and "RelayWaitingUser" or "RelayWaiting",
+      hl_eol = true,
+      priority = 200,
+    })
+    spin(w)
+    keep_at_end(win, row)
+    shade()
+  end
 
   -- Shown, unless put back from before (`M.replay` shows it once).
   if not about.restored and not about.tab then
@@ -2908,7 +3037,7 @@ function M.start(question, about)
   -- The spinner turns, so the wait is seen to be going on, and the
   -- seconds count up, so a slow one is seen to be slow: the line drawn
   -- again only when the second changes, the spinner alone otherwise.
-  local timer = vim.uv.new_timer()
+  timer = vim.uv.new_timer()
   local shown_secs = 0
   local function stop()
     if timer then
@@ -2931,7 +3060,7 @@ function M.start(question, about)
       local secs = math.floor((vim.uv.now() - began) / 1000)
       if secs ~= shown_secs or not wait_mark then
         shown_secs = secs
-        render(true)
+        render_wait()
       else
         spin(vim.api.nvim_buf_get_extmark_by_id(buf, ns, wait_mark, {})[1])
       end
@@ -2997,7 +3126,7 @@ function M.start(question, about)
     if activity == "thinking" then
       activity = nil
     end
-    render(true)
+    render_soon()
   end
 
   -- A message sent while it answers, taken in by the agent: quoted in
@@ -3040,7 +3169,7 @@ function M.start(question, about)
       change = tools.change(call),
     })
     activity = t.doing
-    render(true)
+    render_soon()
   end
 
   -- Asked whether a tool may run (`yes`), or answered.
@@ -3084,7 +3213,7 @@ function M.start(question, about)
     end
     tail.text = tail.text .. chunk
     activity = "thinking"
-    render(true)
+    render_soon()
   end
 
   function section.tool_done(id, result)
@@ -3108,7 +3237,7 @@ function M.start(question, about)
       end
     end
     activity = nil
-    render(true)
+    render_soon()
   end
 
   local function settle()

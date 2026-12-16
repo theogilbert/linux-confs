@@ -100,6 +100,18 @@ function M.update()
     end
 end
 
+-- Finding the scope parses the edited buffer: while typing, wait for a pause.
+local TYPING_DELAY_MS = 100
+local timer = assert(vim.uv.new_timer())
+
+local function update_after_typing()
+    timer:start(TYPING_DELAY_MS, 0, vim.schedule_wrap(function()
+        if enabled then
+            M.update()
+        end
+    end))
+end
+
 function M.is_enabled()
     return enabled
 end
@@ -113,7 +125,11 @@ function M.enable()
             if ev.event:find("^TextChanged") then
                 shown[ev.buf] = nil
             end
-            M.update()
+            if ev.event:find("I$") then
+                update_after_typing()
+            else
+                M.update()
+            end
         end,
     })
     vim.api.nvim_create_autocmd("BufLeave", {

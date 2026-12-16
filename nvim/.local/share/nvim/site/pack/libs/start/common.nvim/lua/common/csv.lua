@@ -9,12 +9,17 @@
 
 local M = {}
 
+-- Lines between calls of `opts.pause`.
+local CHUNK = 1000
+
 --- The records of `lines`, each `{ cells = { ... }, row = n }`, `row`
 --- the 1-based line the record starts on. A line with nothing on it
 --- (outside a quoted field) is no record. A trailing `\r` is dropped,
 --- so a file written on Windows reads the same.
 ---
 --- `opts.sep` -- the delimiter, "," by default: one character.
+--- `opts.pause` -- called every so many lines, for a large file parsed a
+--- slice at a time.
 function M.parse(lines, opts)
   opts = opts or {}
   local sep = opts.sep or ","
@@ -63,11 +68,32 @@ function M.parse(lines, opts)
     end
   end
 
+  -- A line with no quote in it, which is most of a large file, is split
+  -- at its delimiters rather than read a character at a time.
+  local function split(n, line)
+    local out, at = {}, 1
+    while true do
+      local stop = line:find(sep, at, true)
+      if not stop then
+        break
+      end
+      out[#out + 1] = line:sub(at, stop - 1)
+      at = stop + 1
+    end
+    out[#out + 1] = line:sub(at)
+    table.insert(records, { cells = out, row = n })
+  end
+
   for n, line in ipairs(lines) do
+    if opts.pause and n % CHUNK == 0 then
+      opts.pause()
+    end
     if line:sub(-1) == "\r" then
       line = line:sub(1, -2)
     end
-    if quoted or line ~= "" then
+    if not quoted and line ~= "" and not line:find('"', 1, true) then
+      split(n, line)
+    elseif quoted or line ~= "" then
       read(n, line)
     end
   end

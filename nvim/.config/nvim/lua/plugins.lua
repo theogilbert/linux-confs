@@ -162,6 +162,24 @@ vim.api.nvim_create_autocmd("User", {
 
 -- Dotfiles hidden by default (toggle with H).
 -- Git-ignored files are shown (toggle with I), their names colored (see highlights.lua).
+-- nvim-tree runs git once per directory to find its repository: a directory
+-- without a .git of its own is in the same one as its parent.
+do
+    local git_utils = require("nvim-tree.git.utils")
+    local get_toplevel = git_utils.get_toplevel
+    local known = {} -- directory -> { toplevel, git_dir }
+    git_utils.get_toplevel = function(dir)
+        local parent = known[vim.fs.dirname(dir)]
+        if parent and not vim.uv.fs_stat(dir .. "/.git") then
+            known[dir] = parent
+            return parent[1], parent[2]
+        end
+        local toplevel, git_dir = get_toplevel(dir)
+        known[dir] = toplevel and { toplevel, git_dir } or nil
+        return toplevel, git_dir
+    end
+end
+
 require("nvim-tree").setup({
     -- Default mappings, plus fold-style zo/zc/zO/zC/zR/zM on directories.
     on_attach = function(bufnr)

@@ -219,7 +219,7 @@ local function merge_sections(sections_matches)
     local sections_by_id = {}
 
     for _, section in ipairs(sections_matches) do
-        local node_id = section.node:id()
+        local node_id = section.node_id
         if sections_by_id[node_id] == nil then
             sections_by_id[node_id] = section
         else
@@ -252,26 +252,21 @@ local function merge_sections(sections_matches)
     return sections
 end
 
-local function is_descendant(child, parent_candidate)
-    local node = child.node
-    local parent_id = parent_candidate.node:id()
-
-    if node == nil then
-        return false
+-- The ids of the nodes a section is in. Read once per section: the stack it is
+-- looked up against holds every section without a parent, so walking up the tree
+-- for each candidate takes seconds in a large file.
+local function ancestor_ids(section)
+    local ids = {}
+    local node = section.node and section.node:parent()
+    while node ~= nil do
+        ids[node:id()] = true
+        node = node:parent()
     end
-
-    while node:parent() ~= nil do
-        local parent = node:parent()
-        if parent:id() == parent_id then
-            return true
-        end
-        node = parent
-    end
-
-    return false
+    return ids
 end
 
 local function find_parent_section(child, section_stack)
+    local ancestors = ancestor_ids(child)
     for i = #section_stack, 1, -1 do
         local candidate = section_stack[i]
         if child.level ~= nil and candidate.level ~= nil then
@@ -280,7 +275,7 @@ local function find_parent_section(child, section_stack)
             if candidate.level < child.level then
                 return i
             end
-        elseif is_descendant(child, candidate) then
+        elseif ancestors[candidate.node_id] then
             return i
         end
     end
@@ -312,7 +307,6 @@ local function cleanup_internal_data_from_sections(sections)
         if sections[i].parameters ~= nil then
             sections[i].parameters = sorted_parameter_names(sections[i].parameters)
         end
-        sections[i].node_id = sections[i].node:id()
         sections[i].node = nil
         sections[i].level = nil
         sections[i].header_end = nil
@@ -386,6 +380,7 @@ M.parse_sections = function(buf_id)
     local all_sections = {}
     for _, match, meta in queries:iter_matches(root, buf_id, 0, -1) do
         local new_section = build_section(match, meta, queries.info, buf_id)
+        new_section.node_id = new_section.node:id()
         table.insert(all_sections, new_section)
 
         local parent_section_idx = find_parent_section(new_section, sections_stack)

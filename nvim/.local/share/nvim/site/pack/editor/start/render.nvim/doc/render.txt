@@ -45,8 +45,9 @@ file's name and the key back to it, above the page rather than over it.
 
 It is kept in step with the file: every change to the file and every
 change of the window's width draws it again, so the reader in one split
-and the file in another is a preview as you type. Shown in two windows at
-once, it is drawn for the narrower.
+and the file in another is a preview as you type. A page slow to draw --
+that of a file of thousands of lines -- waits for a pause in the typing.
+Shown in two windows at once, it is drawn for the narrower.
 
 Prose is wrapped to the window, or to |render-width| where the window is
 wider. The lines of a paragraph are put back together first, so a file

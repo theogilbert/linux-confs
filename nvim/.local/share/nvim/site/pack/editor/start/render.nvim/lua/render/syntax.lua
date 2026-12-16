@@ -25,9 +25,18 @@ local NOT_A_COLOUR = { spell = true, nospell = true, conceal = true }
 -- The same block is painted again on every redraw of the view it is
 -- in -- a resize, a save -- and a parse per redraw of a file with a
 -- dozen fences in it is a dozen parses too many. Bounded rather than
--- kept: an editor stays up for days.
-local painted, painted_n = {}, 0
-local MOST = 256
+-- kept: an editor stays up for days. The last `MOST` blocks and the
+-- ones before them, so a page with more fences than fit does not lose
+-- the ones it is about to ask for again.
+local painted, painted_n, before = {}, 0, {}
+local MOST = 2048
+
+local function keep(key, answer)
+  if painted_n >= MOST then
+    painted, painted_n, before = {}, 0, painted
+  end
+  painted[key], painted_n = answer, painted_n + 1
+end
 
 --- Whether a language can be parsed here at all.
 ---
@@ -92,6 +101,9 @@ function M.paint(lines, lang)
   local key = lang .. "\0" .. src
   if painted[key] ~= nil then
     return painted[key] or nil
+  elseif before[key] ~= nil then
+    keep(key, before[key])
+    return painted[key] or nil
   end
 
   local ok, chunks = pcall(function()
@@ -146,10 +158,7 @@ function M.paint(lines, lang)
   end)
 
   local answer = (ok and chunks) or false
-  if painted_n >= MOST then
-    painted, painted_n = {}, 0
-  end
-  painted[key], painted_n = answer, painted_n + 1
+  keep(key, answer)
   return answer or nil
 end
 

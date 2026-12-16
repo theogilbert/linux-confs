@@ -11,7 +11,10 @@ local M = {}
 --- most a table may, its cells wrapped to fit (`render.draw`).
 --- `opts.join = false` keeps each line of a paragraph its own, for text
 --- whose line breaks were meant rather than an editor's wrapping.
+--- `opts.pause`, where given, is called between blocks, for a page drawn
+--- a slice at a time (`render.view`).
 function M.render(lines, opts)
+  local pause = opts.pause or function() end
   local c = config.markdown
   local read = {
     links = c.links,
@@ -38,9 +41,11 @@ function M.render(lines, opts)
     glyphs = { bullets = c.bullets, tasks = c.tasks, citation = c.citation },
     headings = c.headings and c.heading or nil,
     inline = function(text)
+      pause()
       return markdown.inline(text, read)
     end,
     paint = c.syntax and function(code, word)
+      pause()
       return syntax.paint(code, syntax.of_fence(word))
     end or nil,
   })

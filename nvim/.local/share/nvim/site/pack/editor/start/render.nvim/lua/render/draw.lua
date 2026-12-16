@@ -747,17 +747,19 @@ end
 --- ...and third, where each of the things the text points at ended up:
 --- `{ row, col, end_col, ref }`, which is what a key that follows a
 --- link looks the cursor up in.
-function M.flatten(rendered, first_row)
+---
+--- `pause`, where given, is called every so many lines.
+function M.flatten(rendered, first_row, pause)
   first_row = first_row or 0
   local lines, hls, refs = {}, {}, {}
   for i, chunks in ipairs(rendered) do
-    local text = ""
+    local parts, col = {}, 0
     for _, chunk in ipairs(chunks) do
       if chunk.ref then
         table.insert(refs, {
           row = first_row + i - 1,
-          col = #text,
-          end_col = #text + #chunk[1],
+          col = col,
+          end_col = col + #chunk[1],
           ref = chunk.ref,
         })
       end
@@ -769,8 +771,8 @@ function M.flatten(rendered, first_row)
         local function over(group)
           table.insert(hls, {
             row = first_row + i - 1,
-            col = #text,
-            end_col = #text + #chunk[1],
+            col = col,
+            end_col = col + #chunk[1],
             hl = group,
           })
         end
@@ -784,9 +786,13 @@ function M.flatten(rendered, first_row)
           over(group)
         end
       end
-      text = text .. chunk[1]
+      parts[#parts + 1] = chunk[1]
+      col = col + #chunk[1]
     end
-    table.insert(lines, text)
+    table.insert(lines, table.concat(parts))
+    if pause and i % 500 == 0 then
+      pause()
+    end
   end
   return lines, hls, refs
 end

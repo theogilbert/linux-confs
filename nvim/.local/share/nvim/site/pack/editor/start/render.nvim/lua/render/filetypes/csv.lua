@@ -74,17 +74,24 @@ end
 --- A reader of files delimited by `sep`, or by whatever they look
 --- delimited by where `sep` is nil.
 function M.reader(sep)
-  local R = {}
+  -- Drawn as wide as its cells, so a resized window changes nothing.
+  local R = { any_width = true }
 
   function R.render(lines, opts)
     local state = opts and opts.state or {}
+    -- Where the table is drawn a slice at a time (`render.view`).
+    local function pause(k)
+      if opts and opts.pause and k % 500 == 0 then
+        opts.pause()
+      end
+    end
     local grid, csv = common()
     if not grid then
       return { { { "render: reading a table needs common.nvim", "ErrorMsg" }, row = 1 } }
     end
     local c = config.csv
     local delimiter = sep or c.delimiter or csv.sniff(lines)
-    local records = csv.parse(lines, { sep = delimiter })
+    local records = csv.parse(lines, { sep = delimiter, pause = opts and opts.pause })
     if #records == 0 then
       state.widths = nil
       return { { { "(no rows)", "RenderMeta" }, row = 1 } }
@@ -113,6 +120,7 @@ function M.reader(sep)
         row[j] = grid.escape(r.cells[index[n]] or "")
       end
       rows[k + 1] = row
+      pause(k)
     end
     local laid = grid.layout(rows, { header = 1, left_align = c.left_align })
 
@@ -142,6 +150,7 @@ function M.reader(sep)
     table.insert(out, { { laid.text[2], "RenderMeta" }, row = header and header.row or first })
     for k, r in ipairs(data) do
       table.insert(out, line_of(rows[k + 1], nil, r.row))
+      pause(k)
     end
     state.bottom = #out
     state.widths = laid.widths
@@ -218,5 +227,6 @@ end
 
 local csv = M.reader(nil)
 M.render, M.drawn, M.keys = csv.render, csv.drawn, csv.keys
+M.any_width = csv.any_width
 
 return M

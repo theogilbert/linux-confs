@@ -23,7 +23,10 @@ M.ns = vim.api.nvim_create_namespace("render")
 M.signs_ns = vim.api.nvim_create_namespace("render_signs")
 
 -- source buffer -> { buf, tick, width, rows, refs, headings, hovered,
--- state }, `state` being the reader's own (`ctx.state`)
+-- state, drawn, cost, timer,
+-- job }, `state` being the reader's own
+-- (`ctx.state`), `drawn` what is in its buffer and `cost` the
+-- milliseconds its last draw took, `job` the draw under way
 local views = {}
 -- reader buffer -> source buffer
 local sources = {}
@@ -75,9 +78,91 @@ local function room(win)
   return vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
 end
 
+--- Where in `hls` each of `count` lines has its highlights: line `i`'s
+--- are those from `first[i]` up to `first[i + 1]`.
+local function by_line(hls, count)
+  local first, at = {}, 1
+  for i = 1, count + 1 do
+    while hls[at] and hls[at].row < i - 1 do
+      at = at + 1
+    end
+    first[i] = at
+  end
+  return first
+end
+
+--- Puts `lines` and their highlights into the reader, touching only the
+--- lines between the first and the last that are not as they were: a
+--- word typed into a long file is a paragraph of its page.
+local function write(view, lines, hls)
+  if #lines == 0 then
+    lines = { "" }
+  end
+  local buf = view.buf
+  local new = { lines = lines, hls = hls, first = by_line(hls, #lines) }
+  local old = view.drawn
+  -- Emptied by something other than this, or never drawn.
+  local count = vim.api.nvim_buf_line_count(buf)
+  if not old or #old.lines ~= count then
+    old = { lines = {}, hls = {}, first = { 1 } }
+  end
+
+  local function same(i, j)
+    if old.lines[i] ~= lines[j] then
+      return false
+    end
+    local a, b = old.first[i], new.first[j]
+    local n = old.first[i + 1] - a
+    if new.first[j + 1] - b ~= n then
+      return false
+    end
+    for k = 0, n - 1 do
+      local x, y = old.hls[a + k], hls[b + k]
+      if x.col ~= y.col or x.end_col ~= y.end_col or x.hl ~= y.hl then
+        return false
+      end
+    end
+    return true
+  end
+  local least = math.min(#old.lines, #lines)
+  local top, bottom = 0, 0
+  while top < least and same(top + 1, top + 1) do
+    top = top + 1
+  end
+  while bottom < least - top and same(#old.lines - bottom, #lines - bottom) do
+    bottom = bottom + 1
+  end
+
+  view.drawn = new
+  if top == #lines and #lines == count then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(buf, M.ns, top, count - bottom)
+  vim.bo[buf].modifiable = true
+  local changed = vim.list_slice(lines, top + 1, #lines - bottom)
+  vim.api.nvim_buf_set_lines(buf, top, count - bottom, false, changed)
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].modified = false
+  for k = new.first[top + 1], new.first[#lines - bottom + 1] - 1 do
+    local h = hls[k]
+    vim.api.nvim_buf_set_extmark(buf, M.ns, h.row, h.col, {
+      end_col = h.end_col,
+      hl_group = h.hl,
+    })
+  end
+end
+
+-- How long a slow page is drawn for at a time before what was typed
+-- meanwhile is let in.
+local SLICE_MS = 10
+
 --- Draws the reader of `src` for a window `width` columns wide, unless
 --- it is already drawn from this text at this width.
-local function paint(src, width)
+---
+--- `sliced` draws it a slice at a time rather than in one go, the old
+--- page staying up until the new one is whole. Given up where the file
+--- changes or the page is asked for again meanwhile.
+local function paint(src, width, sliced)
   local view = views[src]
   local tick = vim.api.nvim_buf_get_changedtick(src)
   -- An empty reader is drawn whatever the tick says: something other
@@ -87,50 +172,104 @@ local function paint(src, width)
   -- Keyed on the width drawn at, not the window's: a window wider than
   -- `config.width` is drawn the same whatever its width, and a page is
   -- not drawn twice because a sign column came and went.
+  local reader = reader_for(src) or require("render.filetypes.markdown")
   local limit = config.width and math.min(width, config.width) or width
+  if reader.any_width then
+    limit = 0
+  end
   if view.tick == tick and view.width == limit and not empty then
+    view.job = nil
     return
   end
-  view.tick, view.width = tick, limit
-  local reader = reader_for(src) or require("render.filetypes.markdown")
-  local rendered = reader.render(vim.api.nvim_buf_get_lines(src, 0, -1, false), {
-    width = limit,
-    path = vim.api.nvim_buf_get_name(src),
-    state = view.state,
-  })
-  local lines, hls, refs = draw.flatten(rendered)
-  local rows, headings = {}, {}
-  for i, line in ipairs(rendered) do
-    rows[i] = line.row or (rows[i - 1] or 1)
-    if line.heading then
-      headings[markdown.anchor(headings, line.heading)] = i
-    end
+  if sliced and view.job and view.job.tick == tick and view.job.width == limit then
+    return
   end
-  view.rows, view.refs, view.headings = rows, refs, headings
+  local job = { tick = tick, width = limit }
+  view.job = job
+  if empty then
+    view.drawn = nil
+  end
+  local text = vim.api.nvim_buf_get_lines(src, 0, -1, false)
+  local cost = 0
 
-  local buf = view.buf
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, #lines > 0 and lines or { "" })
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].modified = false
-  vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
-  for _, h in ipairs(hls) do
-    vim.api.nvim_buf_set_extmark(buf, M.ns, h.row, h.col, {
-      end_col = h.end_col,
-      hl_group = h.hl,
+  -- Only where it is this that resumes it: whoever opens a reader may be
+  -- in a coroutine of their own.
+  local pause = sliced and coroutine.yield or nil
+
+  local function build()
+    local rendered = reader.render(text, {
+      width = reader.any_width and width or limit,
+      path = vim.api.nvim_buf_get_name(src),
+      state = view.state,
+      pause = pause,
+    })
+    local page = { rows = {}, headings = {} }
+    page.lines, page.hls, page.refs = draw.flatten(rendered, nil, pause)
+    for i, line in ipairs(rendered) do
+      page.rows[i] = line.row or (page.rows[i - 1] or 1)
+      if line.heading then
+        page.headings[markdown.anchor(page.headings, line.heading)] = i
+      end
+    end
+    return page
+  end
+
+  local function finish(page)
+    view.job = nil
+    view.tick, view.width = tick, limit
+    view.rows, view.refs, view.headings = page.rows, page.refs, page.headings
+    local buf = view.buf
+    write(view, page.lines, page.hls)
+    M.signs(src)
+    if reader.drawn then
+      reader.drawn(context(src))
+    end
+    -- For whoever keeps something of their own in step with the page --
+    -- an outline, marks -- whose rows have just moved under them.
+    vim.api.nvim_exec_autocmds("User", {
+      pattern = "RenderDrawn",
+      modeline = false,
+      data = { buf = buf, source = src },
     })
   end
-  M.signs(src)
-  if reader.drawn then
-    reader.drawn(context(src))
+
+  if not sliced then
+    local started = vim.uv.hrtime()
+    finish(build())
+    view.cost = (vim.uv.hrtime() - started) / 1e6
+    return
   end
-  -- For whoever keeps something of their own in step with the page --
-  -- an outline, marks -- whose rows have just moved under them.
-  vim.api.nvim_exec_autocmds("User", {
-    pattern = "RenderDrawn",
-    modeline = false,
-    data = { buf = buf, source = src },
-  })
+
+  local co = coroutine.create(build)
+  local function step()
+    if views[src] ~= view or view.job ~= job or not vim.api.nvim_buf_is_valid(view.buf) then
+      return
+    end
+    if vim.api.nvim_buf_get_changedtick(src) ~= tick then
+      view.job = nil
+      return
+    end
+    local started = vim.uv.hrtime()
+    local ok, page
+    repeat
+      ok, page = coroutine.resume(co)
+    until coroutine.status(co) == "dead" or (vim.uv.hrtime() - started) / 1e6 > SLICE_MS
+    if not ok then
+      view.job = nil
+      error(page, 0)
+    end
+    local done = coroutine.status(co) == "dead"
+    if done then
+      finish(page)
+    end
+    cost = cost + (vim.uv.hrtime() - started) / 1e6
+    if done then
+      view.cost = cost
+    else
+      vim.defer_fn(step, 1)
+    end
+  end
+  step()
 end
 
 -- What gitsigns marks each kind of hunk with, where its own config
@@ -212,6 +351,9 @@ function M.signs(src)
     end
   end
 
+  if #found == 0 then
+    return
+  end
   local into = {}
   for i, from in ipairs(view.rows) do
     into[from] = into[from] or {}
@@ -257,18 +399,59 @@ vim.api.nvim_create_autocmd("DiagnosticChanged", {
 --- Draws the reader of `src` again, if it is in a window. One buffer
 --- in two windows is one set of lines, so it is drawn for the narrower
 --- of them: prose that fits the narrow one fits the wide one too.
-local function repaint(src)
+--- `sliced` as `paint` takes it.
+local function repaint(src, sliced)
   local view = views[src]
   if not (view and vim.api.nvim_buf_is_valid(view.buf)) then
     return
+  end
+  if not view.rows then
+    -- As many lines as the file has, before the window is measured: its
+    -- number column is as wide as the count of lines, and a page drawn
+    -- while there is one is drawn again for the narrower text.
+    local blank = {}
+    for i = 1, vim.api.nvim_buf_line_count(src) do
+      blank[i] = ""
+    end
+    vim.bo[view.buf].modifiable = true
+    vim.api.nvim_buf_set_lines(view.buf, 0, -1, false, blank)
+    vim.bo[view.buf].modifiable = false
   end
   local narrowest
   for _, win in ipairs(vim.fn.win_findbuf(view.buf)) do
     narrowest = math.min(narrowest or math.huge, room(win))
   end
   if narrowest then
-    paint(src, narrowest)
+    paint(src, narrowest, sliced)
   end
+end
+
+-- A page drawn faster than this is drawn at every key. A slower one
+-- waits for a pause in the typing, longer the longer it takes: a large
+-- file is not to be typed into at the speed its page is drawn.
+local QUICK_MS = 15
+local PAUSE_MS, LONGEST_PAUSE_MS = 150, 500
+
+local function repaint_soon(src)
+  local view = views[src]
+  if not view then
+    return
+  end
+  if (view.cost or 0) <= QUICK_MS then
+    repaint(src)
+    return
+  end
+  view.timer = view.timer or assert(vim.uv.new_timer())
+  local pause = math.min(math.max(PAUSE_MS, view.cost), LONGEST_PAUSE_MS)
+  view.timer:start(
+    math.floor(pause),
+    0,
+    vim.schedule_wrap(function()
+      if views[src] == view then
+        repaint(src, true)
+      end
+    end)
+  )
 end
 
 --- Draws the reader of `src` again even where neither the file nor the
@@ -357,7 +540,7 @@ local function ensure(src)
     group = group,
     buffer = src,
     callback = function()
-      repaint(src)
+      repaint_soon(src)
     end,
   })
   -- The file goes, the reader goes with it.
@@ -370,6 +553,10 @@ local function ensure(src)
       views[src] = nil
       if view then
         sources[view.buf] = nil
+        if view.timer then
+          view.timer:stop()
+          view.timer:close()
+        end
         vim.schedule(function()
           if vim.api.nvim_buf_is_valid(view.buf) then
             vim.api.nvim_buf_delete(view.buf, { force = true })
@@ -399,7 +586,7 @@ vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
       local src = sources[vim.api.nvim_win_get_buf(win)]
       if src and not seen[src] then
         seen[src] = true
-        repaint(src)
+        repaint_soon(src)
       end
     end
   end,

@@ -294,7 +294,22 @@ vim.lsp.config("yamlls", {
 })
 vim.lsp.enable("yamlls")
 
-vim.lsp.config("ts_ls", { cmd = { "typescript-language-server", "--stdio" } })
+local ts_root_dir = vim.lsp.config.ts_ls.root_dir
+vim.lsp.config("ts_ls", {
+    cmd = { "typescript-language-server", "--stdio" },
+    -- It runs the typescript of the project, and fails with an error to dismiss
+    -- in one that has none installed: do not start it there.
+    root_dir = function(bufnr, on_dir)
+        ts_root_dir(bufnr, function(root)
+            local from = root or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
+            for _, path in ipairs({ "node_modules/typescript", ".yarn/sdks/typescript" }) do
+                if #vim.fs.find(path, { path = from, upward = true }) > 0 then
+                    return on_dir(root)
+                end
+            end
+        end)
+    end,
+})
 vim.lsp.enable("ts_ls")
 
 M.sort_imports = function()

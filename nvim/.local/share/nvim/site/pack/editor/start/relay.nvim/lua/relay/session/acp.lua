@@ -318,25 +318,18 @@ function Session:permission(id, params)
     end
     self:write({ id = id, result = { outcome = { outcome = "cancelled" } } })
   end
-  local release = self.turn and require("relay.session").hold(self.turn) or function() end
-  local withdraw = require("relay.permission").decide(
-    {
-      name = call.name,
-      kind = call.kind,
-      title = call.title,
-      input = call.input,
-      diff = diff,
-      agent = self.name,
-      mode = self.info.mode,
-      edits = self.turn and self.turn.edits or nil,
-      session = self,
-    },
-    self.granted,
-    function(ok, why)
-      release()
-      reply(ok, why)
-    end
-  )
+  local withdraw = require("relay.permission").decide({
+    name = call.name,
+    kind = call.kind,
+    title = call.title,
+    input = call.input,
+    diff = diff,
+    agent = self.name,
+    mode = self.info.mode,
+    edits = self.turn and self.turn.edits or nil,
+    turn = self.turn,
+    session = self,
+  }, self.granted, reply)
   if self.turn then
     table.insert(self.turn.asking, withdraw)
   end

@@ -5,7 +5,8 @@
 --   "other"   may change something, or is not known
 --   "read"    known to change nothing, with the options it is given
 --
--- A hint for the user, who decides: nothing is ever allowed by it. What
+-- A hint for the user, who decides. But for a turn they may allow all
+-- that only reads (`relay.permission`), which then runs unasked: what
 -- cannot be told is "other", never "read".
 local M = {}
 
@@ -55,6 +56,13 @@ local ALONE = set("done fi esac }")
 
 -- Variables that change only how a command's output reads.
 local HARMLESS = set("LC_ALL LANG LC_CTYPE TZ NO_COLOR COLUMNS CLICOLOR TERM")
+
+-- Whether a variable set by the command may change what the programs
+-- after it do: those of the environment (`PATH`), upper case by custom,
+-- and zsh's own name for it.
+local function steers(name)
+  return not HARMLESS[name] and (name == name:upper() or name == "path")
+end
 
 -- By program, the first word after it that is not an option: what
 -- deletes or sends away, and what only reads.
@@ -122,7 +130,7 @@ local function git(words)
   if GIT_DANGER[sub] then
     level = "danger"
   elseif GIT_READ[sub] then
-    level = any(words, n + 1, "^%-%-output", "^%-%-ext%-diff") and "other" or "read"
+    level = any(words, n + 1, "^%-%-output", "^%-%-ext") and "other" or "read"
   elseif sub == "branch" or sub == "tag" then
     if any(words, n + 1, "^%-[dDfM]$", "^%-%-delete$", "^%-%-force$") then
       level = "danger"
@@ -204,14 +212,38 @@ end
 
 -- Options with which a program that reads writes, or runs another.
 local WRITES = {
-  sort = { "^%-%a*o", "^%-%-output", "^%-%-compress%-program" },
-  tree = { "^%-o" },
-  date = { "^%-%a*s", "^%-%-set", "^%d%d%d%d%d%d%d%d" },
-  file = { "^%-C", "^%-%-compile" },
+  -- A long option may be cut short.
+  sort = { "^%-%a*o", "^%-%-o", "^%-%-co" },
+  tree = { "^%-%a*o" },
+  date = { "^%-%a*s", "^%-%-s", "^%d%d%d%d%d%d%d%d" },
+  file = { "^%-%a*C", "^%-%-c" },
+  printf = { "^%-v" },
   rg = { "^%-%-pre", "^%-%-hostname%-bin" },
-  -- Its program can write and run others, a `>` or `|` among the signs.
-  awk = { "^%-[filE]", "^%-%-", "system", "getline", "[>|@]" },
+  -- Its program can write and run others, a `>` or `|` among the signs;
+  -- one with a variable in it is not known.
+  awk = { "^%-[filE]", "^%-%-", "system", "getline", "[>|@\1]" },
 }
+
+-- Whether `name` has options with which it does more than read.
+local function optioned(name)
+  return WRITES[name] ~= nil or name == "git" or name == "find" or name == "sed" or name == "uniq"
+end
+
+-- Whether one of `words` after the first may stand for an option that
+-- is not seen: a variable or a brace expansion (`{-o,f}`).
+local function veiled(words)
+  for i = 2, #words do
+    local w = words[i]
+    if
+      w.loose
+      or w.text:find("^[$\1]")
+      or (w.brace and (w.text:find("{.*,") or w.text:find("{.*%.%.")))
+    then
+      return true
+    end
+  end
+  return false
+end
 
 local function find(words)
   local level = "read"
@@ -272,6 +304,8 @@ level_of = function(words)
         return "danger", words[i]
       end
     end
+    -- What xargs adds may be an option.
+    sure = sure and not (name == "xargs" and optioned(vim.fs.basename(words[n].text)))
     if DANGER[name] then
       level = "danger"
     elseif level == "read" and not sure then
@@ -301,7 +335,8 @@ level_of = function(words)
     return level, nil, inner
   end
   if name == "git" then
-    return git(words)
+    local level, word = git(words)
+    return level == "read" and veiled(words) and "other" or level, word
   end
   if DANGER[name] or name:find("^mkfs") then
     return "danger"
@@ -321,14 +356,11 @@ level_of = function(words)
   if not READ[name] or not known then
     return "other"
   end
-  -- What an unquoted variable adds is not known.
-  if (name == "find" or name == "sed" or WRITES[name]) and any(words, 2, "^%$") then
+  if name == "find" or name == "sed" then
+    local level = (name == "find" and find or sed)(words)
+    return level == "read" and veiled(words) and "other" or level
+  elseif optioned(name) and name ~= "printf" and veiled(words) then
     return "other"
-  end
-  if name == "find" then
-    return find(words)
-  elseif name == "sed" then
-    return sed(words)
   elseif WRITES[name] and any(words, 2, unpack(WRITES[name])) then
     return "other"
   elseif name == "uniq" then
@@ -409,6 +441,8 @@ function M.commands(text)
   -- Commands up to `closer`, gone past; to the end without one.
   parse = function(closer)
     local words, word, assigned = {}, nil, false
+    -- A variable set that may change what comes after (`steers`).
+    local steered
     -- What the next word is for, when not for the command: "write",
     -- "read" or "doc", and where its redirection starts.
     local target
@@ -437,7 +471,9 @@ function M.commands(text)
       elseif #words == 0 and not w.quoted and (BEFORE[w.text] or ALONE[w.text]) then
         return
       elseif #words == 0 and w.text:find("^[%a_][%w_]*%+?=") then
-        assigned = assigned or not HARMLESS[w.text:match("^[%w_]+")]
+        local name = w.text:match("^[%w_]+")
+        assigned = assigned or not HARMLESS[name]
+        steered = steered or steers(name) and name
       else
         table.insert(words, w)
       end
@@ -446,10 +482,17 @@ function M.commands(text)
       end_word()
       local name = words[1] and words[1].text
       -- `for x in a b`, `case x in`: words, run by nothing.
-      if name and not (name == "for" or name == "case" or name == "select") then
+      if name == "for" or name == "select" then
+        local var = words[2] and words[2].text or ""
+        steered = steers(var) and var
+      elseif name and name ~= "case" then
         add(words, assigned)
+        steered = nil
       end
-      words, assigned = {}, false
+      if steered then
+        table.insert(out, { level = "other", label = named(steered) .. "=" })
+      end
+      words, assigned, steered = {}, false, nil
     end
 
     while i <= #text do
@@ -459,9 +502,8 @@ function M.commands(text)
         i = i + 1
         return
       elseif c == "\\" then
-        if text:sub(i + 1, i + 1) == "\n" then
-          end_word()
-        else
+        -- A line gone on with, in the middle of a word too.
+        if text:sub(i + 1, i + 1) ~= "\n" then
           grow(text:sub(i + 1, i + 1), true)
         end
         i = i + 2
@@ -500,6 +542,7 @@ function M.commands(text)
         i = i + 1
       elseif c == "$" or c == "`" or text:find("^[<>]%(", i) then
         grow("$")
+        word.loose = true
         expansion()
       elseif c == "#" and not word then
         i = text:find("\n", i, true) or #text + 1
@@ -561,6 +604,7 @@ function M.commands(text)
         i = i + 1
       else
         grow(c)
+        word.brace = word.brace or c == "{"
         i = i + 1
       end
     end
@@ -599,6 +643,17 @@ function M.verdict(commands)
     return { "● May change things" .. what, GROUPS.other }
   end
   return { "✓ Only reads", GROUPS.read }
+end
+
+--- Whether the command `text` is known to only read, all of it.
+function M.reads(text)
+  local commands = M.commands(text)
+  for _, c in ipairs(commands) do
+    if c.level ~= "read" then
+      return false
+    end
+  end
+  return #commands > 0
 end
 
 --- `segs`, the segments of the text `commands` came from, with what

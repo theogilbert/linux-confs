@@ -26,23 +26,16 @@ function Session:can_use_tool(id, r)
   if not self.turn then
     return reply(false, "No turn is running.")
   end
-  local release = require("relay.session").hold(self.turn)
-  local withdraw = require("relay.permission").decide(
-    {
-      name = r.tool_name,
-      input = r.input,
-      description = r.description,
-      agent = "claude",
-      mode = self.info.mode,
-      edits = self.turn and self.turn.edits or nil,
-      session = self,
-    },
-    self.granted,
-    function(ok, arg)
-      release()
-      reply(ok, arg)
-    end
-  )
+  local withdraw = require("relay.permission").decide({
+    name = r.tool_name,
+    input = r.input,
+    description = r.description,
+    agent = "claude",
+    mode = self.info.mode,
+    edits = self.turn.edits,
+    turn = self.turn,
+    session = self,
+  }, self.granted, reply)
   table.insert(self.turn.asking, withdraw)
 end
 

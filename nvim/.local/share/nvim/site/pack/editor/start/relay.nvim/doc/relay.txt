@@ -306,7 +306,8 @@ still coming.
 
 A message sent to a conversation while it is still answering (a reply,
 |:RelayAsk|, |:RelayEdit|, |:RelaySend|) is queued: it shows under the
-answer as `queued`, and goes once the answer is done or stopped, in
+answer as `queued`, what the agent is doing said under it at the end of
+the pane, and goes once the answer is done or stopped, in
 the order sent. Each one sends the
 conversation again, so it costs.
 
@@ -591,7 +592,14 @@ ask.permissions         The mode a conversation starts in: what else the
                         in the review tab (`<CR>` lets the agent write it,
                         as you left the proposal for claude; `q`
                         refuses), any other tool as a question: deny
-                        (the default), allow once, or always allow that
+                        (the default), deny with a reply (why, typed
+                        under the question and told to the agent;
+                        `<Esc>` goes back to the question), allow once,
+                        allow reads this turn
+                        (offered for a command that only reads: the
+                        others that do, as told below, then run without
+                        asking until this answer is done), or always
+                        allow that
                         program (any agent's command) or tool for the
                         rest of the conversation (a command that chains
                         others,
@@ -607,8 +615,8 @@ ask.permissions         The mode a conversation starts in: what else the
                         (`RelayRiskDanger`, `RelayRiskOther`,
                         `RelayRiskRead`). What is nested (`$(...)`,
                         `xargs`, `sudo`, `bash -c`, `find -exec`)
-                        counts. A hint from the command's text: it
-                        allows nothing by itself. Refusing a
+                        counts. It is told from the command's text
+                        alone. Refusing a
                         tool leaves you typing in the prompt over the
                         answers, to say what to do instead (a tool
                         refused in a tab where the answers are not
@@ -628,9 +636,10 @@ ask.permissions         The mode a conversation starts in: what else the
                         another tab waits for you there, or for its
                         answers to be shown in the tab you are in. In
                         any mode, it
-                        waits for a pause of 0.6s in your keys, and
-                        once up ignores its keys for 0.5s, so that keys
-                        meant for the code do not answer it.
+                        waits until 0.6s after your last key (asked at
+                        once if you were idle), and once up ignores its
+                        keys for 0.5s, so that keys meant for the code
+                        do not answer it.
                         Before an edit to a file with
                         unsaved changes, |vim.ui.select| asks whether to
                         refuse it, save them and have the agent read
@@ -778,7 +787,9 @@ answer.bell                                               *relay-bell*
                         and the answers are out of sight (nvim without
                         focus, or not in its tab), and when the agent
                         asks whether a tool may run while nvim has no
-                        focus. A stopped answer does not ring. tmux
+                        focus. A stopped answer does not ring, nor does
+                        a tool allowed without asking you (an edit in
+                        `acceptEdits` mode). tmux
                         flags the window `!`, and tells nvim of focus
                         only with `set -g focus-events on`. Default
                         true.
@@ -827,8 +838,8 @@ keys.copy               In the answers buffer: copy the code block under
                         the cursor, else the answer's last one above it,
                         else its first, without its fences; on a tool's
                         line, the whole command it ran. To `"` and `+`
-                        where there is a clipboard. Each block's opening
-                        fence ends with a hint of the key
+                        where there is a clipboard. Each block's first
+                        line ends with a hint of the key
                         (`RelayCopyHint`). Default `gy`.
 keys.reply              In the answers buffer: reply to the answer under
                         the cursor, in its thread (|relay-reply|). In

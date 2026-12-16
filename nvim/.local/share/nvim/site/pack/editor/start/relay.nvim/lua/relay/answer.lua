@@ -39,9 +39,10 @@ local spin_ns = vim.api.nvim_create_namespace("relay.answer.spinner")
 local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 -- How often it turns, in milliseconds.
 local SPIN_MS = 100
--- A turn drawn in this many milliseconds is drawn for every token; a
--- slower one now and then, never later than `LATEST_MS`.
-local QUICK_MS, LATEST_MS = 4, 250
+-- What streams is drawn at most this often, in milliseconds: nvim parses
+-- the pane again after each draw, which costs more than the draw. A turn
+-- slow to draw is drawn less often, never later than `LATEST_MS`.
+local DRAW_MS, LATEST_MS = 100, 250
 
 -- A question is grey until its answer is in, then plain text: the way
 -- Claude Code shows a prompt it has not got to yet. `default`, so a
@@ -1309,7 +1310,8 @@ end
 
 -- An answer drawn as it reads, by render.nvim when it is installed:
 -- headings without hashes, code in its colours, tables ruled. Lines and
--- highlights, or nil to keep the markdown as it was written.
+-- highlights, and the lines as render.nvim gave them (see `boxed`), or
+-- nil to keep the markdown as it was written.
 local drawn_ns = vim.api.nvim_create_namespace("relay.answer.drawn")
 local stopped_ns = vim.api.nvim_create_namespace("relay.answer.stopped")
 
@@ -1364,11 +1366,12 @@ local function draw(text, buf)
   local info = win ~= -1 and vim.fn.getwininfo(win)[1] or nil
   local width = win ~= -1 and vim.api.nvim_win_get_width(win) - (info and info.textoff or 0) - 1
     or 80
+  local chunks
   local ok2, lines, hls = pcall(function()
     -- Prose to a width that reads; a table to the pane's, its cells
     -- wrapped rather than the pane wrapping its rows. An agent's line
     -- breaks meant, not an editor's wrapping: kept.
-    local chunks = md.render(
+    chunks = md.render(
       vim.split(text, "\n", { plain = true }),
       { width = math.min(width, 100), tables = width, join = false }
     )
@@ -1377,7 +1380,7 @@ local function draw(text, buf)
   if not ok2 or type(lines) ~= "table" then
     return nil
   end
-  return lines, hls
+  return lines, hls, chunks
 end
 
 -- The fenced blocks in `lines`, an answer's: `{ from, to, text }`,
@@ -1407,6 +1410,35 @@ local function fenced(lines)
   return vim.tbl_map(function(b)
     return { from = b.from, to = b.to, text = table.concat(b.body, "\n") }
   end, out)
+end
+
+-- The fenced blocks of `source` as `fenced` gives them, at the rows
+-- render.nvim drew them on: boxes, with no fence left to find them by.
+-- `chunks` are its lines, those of a box with `code`, each with the
+-- `row` of the source it came from (from 1). The text is the source's,
+-- without the box's borders and padding. nil where no line has `code`:
+-- no block, or a render.nvim from before the boxes, which kept the
+-- fences.
+local function boxed(source, chunks)
+  local at = {}
+  for _, b in ipairs(fenced(source)) do
+    at[b.from + 1] = b
+  end
+  local out, box, stop, any = {}, nil, nil, false
+  for i, line in ipairs(chunks) do
+    if line.code then
+      any = true
+      local b = at[line.row]
+      if b then
+        at[line.row] = nil
+        box, stop = { from = i - 1, to = i - 1, text = b.text }, b.to + 1
+        table.insert(out, box)
+      elseif box and line.row <= stop then
+        box.to = i - 1
+      end
+    end
+  end
+  return any and out or nil
 end
 
 -- `gy` on an answer: the code block under the cursor, else the last
@@ -1495,24 +1527,38 @@ local function drop_folds(win, from, stop)
   end)
 end
 
+-- The waiting line of the answer with messages queued under it, by
+-- buffer: `{ row, line }`, the last row of those and the line as
+-- segments.
+local statuses = {}
+
 -- Empty lines under the last answer, as many as the question being
--- typed takes, scrolled into view where the pane is at its end.
+-- typed takes, scrolled into view where the pane is at its end. The
+-- waiting line (`statuses`) is above them, in the same mark: which of
+-- two on one row comes first is not for us to say.
 local function make_room(buf)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, room_ns, 0, -1)
-  local draft = drafting()
-  local rows = draft and draft.height and draft.height() or 0
-  if rows == 0 then
-    return
-  end
-  local blank = {}
-  for i = 1, rows do
-    blank[i] = { { " ", "Normal" } }
-  end
   local last = vim.api.nvim_buf_line_count(buf) - 1
-  vim.api.nvim_buf_set_extmark(buf, room_ns, last, 0, { virt_lines = blank })
+  local under = {}
+  local status = statuses[buf]
+  if status then
+    local said = { { { "" } }, status.line }
+    if status.row == last then
+      under = said
+    elseif status.row < last then
+      vim.api.nvim_buf_set_extmark(buf, room_ns, status.row, 0, { virt_lines = said })
+    end
+  end
+  local draft = drafting()
+  for _ = 1, draft and draft.height and draft.height() or 0 do
+    table.insert(under, { { " ", "Normal" } })
+  end
+  if #under > 0 then
+    vim.api.nvim_buf_set_extmark(buf, room_ns, last, 0, { virt_lines = under })
+  end
 end
 
 -- The room as tall as the question typed in the tab gone to.
@@ -2299,7 +2345,12 @@ function M.start(question, about)
   local planned = about.waiting
   -- Whether it waits on the user, asked whether a tool may run.
   local held = false
+  -- Whether it is a message waiting for the answer above to be done.
+  local queued = false
   local function waiting()
+    if queued then
+      return about.waiting
+    end
     if held then
       -- Put off while the user types (`relay.permission`): asked once
       -- they leave insert mode or the command line.
@@ -2363,7 +2414,7 @@ function M.start(question, about)
   -- The spinner on the waiting line at `w`, or none while it waits on
   -- the user: that line is orange and still, to be seen as asking.
   local function spin(w)
-    if held or not w then
+    if held or queued or not w then
       if spin_mark then
         vim.api.nvim_buf_del_extmark(buf, spin_ns, spin_mark)
         spin_mark = nil
@@ -2380,6 +2431,41 @@ function M.start(question, about)
   local function region()
     local row = vim.api.nvim_buf_get_extmark_by_id(buf, ns, anchor, {})[1]
     return row and row + 1
+  end
+
+  -- The last row of the messages queued right under it, or nil where
+  -- there are none: what it waits for is then said under them, at the
+  -- end of the pane, and the pane is kept at that end.
+  local function queued_under()
+    local at = vim.api.nvim_buf_get_extmark_by_id(buf, quote_ns, quote, {})[1]
+    if not at or queued then
+      return nil
+    end
+    local last
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, quote_ns, { at + 1, 0 }, -1, {})) do
+      local s = sections[mark_key(buf, m[1])]
+      if not (s and s.queued) then
+        break
+      end
+      last = s.tail()
+    end
+    return last
+  end
+  local status_row
+  -- The waiting line under row `at`, or none.
+  local function put_status(at)
+    if not at then
+      if status_row then
+        status_row, statuses[buf] = nil, nil
+        make_room(buf)
+      end
+      return
+    end
+    local line = held and { { waiting(), "RelayWaitingUser" } }
+      or { { SPINNER[frame] .. " " .. waiting(), "RelayWaiting" } }
+    status_row = at
+    statuses[buf] = { row = at, line = line }
+    make_room(buf)
   end
 
   -- The answer as it comes: text, and the tools called between, in the
@@ -2520,18 +2606,19 @@ function M.start(question, about)
             table.insert(lines, "")
           end
           local base = #lines
-          local drawn, drawn_hls
+          local source = vim.split(text, "\n", { plain = true })
+          local drawn, drawn_hls, chunks
           if final then
-            drawn, drawn_hls = draw(text, buf)
+            drawn, drawn_hls, chunks = draw(text, buf)
           end
-          vim.list_extend(lines, drawn or vim.split(text, "\n", { plain = true }))
+          vim.list_extend(lines, drawn or source)
           if drawn then
             table.insert(hls, { row = base, rendered = #drawn })
           end
           for _, h in ipairs(drawn_hls or {}) do
             mark(base + h.row, h.col, h.end_col, h.hl)
           end
-          for _, b in ipairs(fenced(vim.list_slice(lines, base + 1))) do
+          for _, b in ipairs(chunks and boxed(source, chunks) or fenced(drawn or source)) do
             b.from, b.to, b.what = base + b.from, base + b.to, "the code block"
             table.insert(row_code, b)
             for r = b.from, b.to do
@@ -2837,14 +2924,16 @@ function M.start(question, about)
   local function still_followed(win, row)
     if placed and win ~= -1 then
       local cursor = vim.api.nvim_win_get_cursor(win)[1]
-      follow = cursor == placed or cursor >= row + count
+      local last = queued_under()
+      follow = cursor == placed or cursor >= (last and last + 1 or row + count)
     end
   end
   local function keep_at_end(win, row)
     if not follow or win == -1 then
       return
     end
-    placed = row + count
+    local last = queued_under()
+    placed = last and last + 1 or row + count
     vim.api.nvim_win_set_cursor(win, { placed, 0 })
     -- Scrolled to the end, not only kept in view: a fold closed under
     -- the window's top (thinking done, a tool's output) would leave
@@ -2856,6 +2945,8 @@ function M.start(question, about)
   -- What the last draw took, in milliseconds, and whether one is due
   -- (`render_soon`).
   local cost, late = 0, false
+  -- When `render_soon` last drew, in milliseconds.
+  local soon_at = -math.huge
   -- Turns the spinner for as long as it is waited on.
   local timer
   -- `keep`: the cursor left where it is, drawn again rather than
@@ -2869,7 +2960,7 @@ function M.start(question, about)
     local started = vim.uv.hrtime()
     local lines, hls, new_folds = compose(not still)
     if still then
-      table.insert(lines, waiting())
+      table.insert(lines, queued_under() and "" or waiting())
     end
     one_line(lines)
     local same = standing(lines, hls, new_folds)
@@ -2947,13 +3038,16 @@ function M.start(question, about)
         hl_eol = true,
         priority = 200,
       })
-      spin(w)
+      local last = queued_under()
+      spin(not last and w or nil)
+      put_status(last)
     else
       if wait_mark then
         vim.api.nvim_buf_del_extmark(buf, ns, wait_mark)
         wait_mark = nil
       end
       spin(nil)
+      put_status(nil)
     end
     if foot then
       vim.api.nvim_buf_set_extmark(buf, drawn_ns, row + count - 1, 0, {
@@ -2984,30 +3078,43 @@ function M.start(question, about)
   end
   render(true)
 
-  -- `render(true)` for what comes many times a second. At once while
-  -- that is quick; a long turn, slower to draw, is drawn at most so
-  -- often that drawing takes a fifth of the time.
+  -- `render(true)` for what comes many times a second: at once after a
+  -- pause, else with what else comes until the next draw is due, so that
+  -- drawing takes a fifth of the time at most.
   local function render_soon()
-    if cost <= QUICK_MS then
-      render(true)
-    elseif not late then
-      late = true
-      vim.defer_fn(function()
-        if late and timer and vim.api.nvim_buf_is_valid(buf) then
-          render(true)
-        end
-      end, math.min(math.floor(cost * 4), LATEST_MS))
+    if late then
+      return
     end
+    local every = math.max(DRAW_MS, math.min(math.floor(cost * 4), LATEST_MS))
+    local left = math.ceil(soon_at + every - vim.uv.now())
+    if left <= 0 then
+      soon_at = vim.uv.now()
+      return render(true)
+    end
+    late = true
+    vim.defer_fn(function()
+      if late and timer and vim.api.nvim_buf_is_valid(buf) then
+        soon_at = vim.uv.now()
+        render(true)
+      end
+    end, left)
   end
 
-  -- The waiting line alone, its seconds counted up.
+  -- The waiting line alone, its seconds counted up where it has some.
   local function render_wait()
     local row = region()
     if not row or not drawn or not wait_mark or #drawn.lines ~= count then
       return render(true)
     end
-    local text = { waiting() }
+    local last = queued_under()
+    put_status(last)
+    local text = { last and "" or waiting() }
     one_line(text)
+    -- The same while it waits for the user: written again, nvim would
+    -- parse the pane again for nothing.
+    if text[1] == drawn.lines[count] then
+      return
+    end
     local win = window()
     still_followed(win, row)
     local w = row + count - 1
@@ -3022,7 +3129,7 @@ function M.start(question, about)
       hl_eol = true,
       priority = 200,
     })
-    spin(w)
+    spin(not last and w or nil)
     keep_at_end(win, row)
     shade()
   end
@@ -3058,9 +3165,12 @@ function M.start(question, about)
       end
       frame = frame % #SPINNER + 1
       local secs = math.floor((vim.uv.now() - began) / 1000)
-      if secs ~= shown_secs or not wait_mark then
+      local last = queued_under()
+      if secs ~= shown_secs or not wait_mark or last ~= status_row then
         shown_secs = secs
         render_wait()
+      elseif last then
+        put_status(last)
       else
         spin(vim.api.nvim_buf_get_extmark_by_id(buf, ns, wait_mark, {})[1])
       end
@@ -3092,10 +3202,13 @@ function M.start(question, about)
     return timer ~= nil and vim.api.nvim_buf_is_valid(buf)
   end
 
-  -- What the line under it says it waits for (`nil`: what it was
-  -- started with), counted from now.
+  -- What the line under it says it waits for, a message queued
+  -- (`nil`: what it was started with, its turn come), counted from
+  -- now.
   function section.wait(text)
     about.waiting = text or planned
+    queued = text ~= nil
+    section.queued = queued
     began = vim.uv.now()
     shown_secs = 0
     if timer and vim.api.nvim_buf_is_valid(buf) then
@@ -3410,6 +3523,7 @@ function M.start(question, about)
     if not vim.api.nvim_buf_is_valid(buf) then
       return
     end
+    put_status(nil)
     local at = vim.api.nvim_buf_get_extmark_by_id(buf, quote_ns, quote, {})[1]
     if not at then
       return

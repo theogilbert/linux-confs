@@ -70,17 +70,21 @@ local function reads(req)
   return (req.kind and READ_ONLY[req.kind]) or vim.tbl_contains(tools, req.name)
 end
 
+-- The command `req` runs, claude's Bash or an ACP agent's (kind
+-- "execute"); nil for any other tool.
+local function command_of(req)
+  local runs = req.name == "Bash" or req.kind == "execute"
+  return runs and type(req.input.command) == "string" and req.input.command or nil
+end
+
 -- What "allow for this conversation" covers, and how the choice says
 -- it: a command by its program (`npm`), any other tool by its name or
 -- kind. A command that chains or nests others (`;`, `&&`, `|`, `$(`,
 -- a redirection, a second line) only as itself: allowing its first
 -- program would allow whatever comes after it.
 local function grant(req)
-  -- claude's Bash, or an ACP agent's command (kind "execute"): by its
-  -- program, rather than every command it may run.
-  local command_tool = req.name == "Bash" or req.kind == "execute"
-  if command_tool and type(req.input.command) == "string" then
-    local command = req.input.command
+  local command = command_of(req)
+  if command then
     if command:find("[;&|`$<>\n]") then
       return "Bash= " .. vim.trim(command), "this command"
     end
@@ -316,44 +320,37 @@ end
 -- milliseconds.
 local POLL = 50
 
--- How long no key is pressed before a question is put up, in
+-- How long since the user's last key before a question is put up, in
 -- milliseconds: keys meant for the code do not answer it.
 M.QUIET = 600
 
--- `go()` once no key has been pressed for `M.QUIET`. Keys are watched
--- only meanwhile, nothing on them the rest of the time.
-local quiet
+-- When the user last pressed a key, watched from the first conversation
+-- on: a question that comes up while they are idle is asked at once.
+-- Only their keys: a `:normal` (the answers scrolled as they stream)
+-- comes here too, with nothing typed.
+local pressed = vim.uv.now()
+vim.on_key(function(_, typed)
+  if typed ~= "" then
+    pressed = vim.uv.now()
+  end
+end, vim.api.nvim_create_namespace("relay.permission.quiet"))
+
+-- `go()`, on a later tick, once no key has been pressed for `M.QUIET`.
+local quiet = false
 local function after_quiet(go)
   if quiet then
     return
   end
-  local ns = vim.api.nvim_create_namespace("relay.permission.quiet")
-  local timer = assert(vim.uv.new_timer())
-  quiet = timer
-  local function arm()
-    timer:stop()
-    timer:start(
-      M.QUIET,
-      0,
-      vim.schedule_wrap(function()
-        if quiet ~= timer then
-          return
-        end
-        quiet = nil
-        vim.on_key(nil, ns)
-        timer:close()
-        go()
-      end)
-    )
-  end
-  -- Only the user's: a `:normal` (the answers scrolled as they stream)
-  -- comes here too, with nothing typed.
-  vim.on_key(function(_, typed)
-    if typed ~= "" then
-      arm()
+  quiet = true
+  local function look()
+    local left = pressed + M.QUIET - vim.uv.now()
+    if left > 0 then
+      return vim.defer_fn(look, left)
     end
-  end, ns)
-  arm()
+    quiet = false
+    go()
+  end
+  vim.schedule(look)
 end
 
 -- A function saying for how many milliseconds nothing has been typed:
@@ -494,6 +491,10 @@ end
 local function done(item)
   if current == item then
     current = nil
+    -- The key that answered it is no reason to hold the next one.
+    if item.started then
+      pressed = vim.uv.now() - M.QUIET
+    end
   end
   vim.schedule(advance)
 end
@@ -688,8 +689,8 @@ end
 -- again after that one.
 local function ask(item, question, cb, opts)
   local c = require("common.confirm")
-  local win
-  win = c.ask(question, function(choice)
+  local win, buf
+  win, buf = c.ask(question, function(choice)
     if choice == nil and c.win and c.win ~= win and not item.withdrawn then
       item.started, item.quiet, item.dismiss = nil, nil, nil
       return advance()
@@ -701,6 +702,7 @@ local function ask(item, question, cb, opts)
       c.cancel()
     end
   end
+  return win, buf
 end
 
 -- The call asked about, as long as it is, as the lines of a question
@@ -720,30 +722,160 @@ local function detail(req)
   return { { risk.verdict(commands) }, "", vim.list_extend({ call }, segs) }
 end
 
+-- The question in `win` as a still window of its own, without the row of
+-- answers, to have in sight while something is typed under it: it
+-- closes as soon as the cursor leaves it. Taken now; the function shows
+-- it, and returns its window and where a prompt under it goes.
+local function still(win, buf)
+  local at = vim.api.nvim_win_get_config(win)
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -3, false)
+  local marks = vim.api.nvim_buf_get_extmarks(buf, -1, 0, { #lines - 1, -1 }, { details = true })
+  return function()
+    local copy = vim.api.nvim_create_buf(false, true)
+    vim.bo[copy].bufhidden = "wipe"
+    vim.api.nvim_buf_set_lines(copy, 0, -1, false, lines)
+    local ns = vim.api.nvim_create_namespace("relay.permission.still")
+    for _, m in ipairs(marks) do
+      vim.api.nvim_buf_set_extmark(copy, ns, m[2], m[3], {
+        end_row = m[4].end_row,
+        end_col = m[4].end_col,
+        hl_group = m[4].hl_group,
+      })
+    end
+    -- Cut where it would leave the prompt no room to grow.
+    local height = math.max(math.min(#lines, vim.o.lines - at.row - 12), 1)
+    local shown = vim.api.nvim_open_win(copy, false, {
+      relative = "editor",
+      width = at.width,
+      height = height,
+      row = at.row,
+      col = at.col,
+      style = "minimal",
+      border = "rounded",
+      title = at.title,
+      title_pos = at.title and "center" or nil,
+      focusable = false,
+    })
+    vim.wo[shown].wrap = false
+    return shown, { row = at.row + height + 2, col = at.col, width = at.width }
+  end
+end
+
+-- `choices` (`{ long, short }` each) as `common.confirm` takes them: by
+-- their long names where those fit in one row, as it draws them.
+local function labels(choices)
+  local function named(n)
+    return vim.tbl_map(function(c)
+      return c[n]
+    end, choices)
+  end
+  -- A space either side of each and three between, in the window's
+  -- border and margin; the `&`s are not shown.
+  local row = table.concat(named(1), (" "):rep(5)):gsub("&", "")
+  return named(vim.fn.strdisplaywidth(row) + 6 <= vim.o.columns and 1 or 2)
+end
+
 -- Anything but an edit, in a question.
 local function confirm(req, granted, item, answer)
   local question = req.description and req.description ~= "" and req.description
     or "May it run this?"
   local key, what = grant(req)
-  ask(item, question, function(choice)
-    if choice == 3 then
-      granted[key] = true
+  local show
+  -- Why not, typed under the question, which is asked again where that
+  -- is dismissed. Told to the agent as a message typed over the answers
+  -- while it waits would be (`M.refuse`).
+  local function reply()
+    local shown, at = show()
+    local prompt = require("common.prompt")
+    local function close()
+      pcall(vim.api.nvim_win_close, shown, true)
     end
-    if choice == 2 or choice == 3 then
-      answer(true)
-    else
-      answer(false, "The user refused this.")
-      if choice == 1 then
-        return said_no()
+    local function again()
+      close()
+      if not item.withdrawn then
+        item.started, item.dismiss, item.quiet = nil, nil, true
+        vim.schedule(advance)
       end
     end
+    local _, buf = prompt.open({
+      title = ("deny · tell %s why"):format(req.agent or "the agent"),
+      multiline = true,
+      at = at,
+      submit = config.keys.submit,
+      newline = config.keys.newline,
+      normal = config.keys.normal,
+      on_cancel = again,
+    }, function(text)
+      if text == "" then
+        return again()
+      end
+      close()
+      local th = req.session and require("relay.history").holding(req.session)
+      -- A slash would make it a command, sent once the turn is over.
+      if th and th.held and th:busy() and text:sub(1, 1) ~= "/" then
+        require("relay").say(th, text)
+      end
+      answer(false, "The user refused this, and says: " .. text)
+    end)
+    item.dismiss = function()
+      close()
+      if prompt.buf == buf then
+        prompt.cancel()
+      end
+    end
+  end
+  -- Each answer, what it is called where there is little room, and what
+  -- it does.
+  local choices = {
+    {
+      "&Deny",
+      "&Deny",
+      function()
+        answer(false, "The user refused this.")
+        said_no()
+      end,
+    },
+    { "Deny with &reply", "&Reply", reply },
+    {
+      "Allow &once",
+      "&Once",
+      function()
+        answer(true)
+      end,
+    },
+    {
+      ("&Always allow %s here"):format(what),
+      ("&Always %s"):format(what),
+      function()
+        granted[key] = true
+        answer(true)
+      end,
+    },
+  }
+  local command = command_of(req)
+  if req.turn and command and require("relay.risk").reads(command) then
+    table.insert(choices, 4, {
+      "Allow reads this &turn",
+      "Reads this &turn",
+      function()
+        req.turn.reads = true
+        answer(true)
+      end,
+    })
+  end
+  local win, buf = ask(item, question, function(choice)
+    if choice then
+      return choices[choice][3]()
+    end
+    answer(false, "The user refused this.")
   end, {
     title = (" %s wants to run "):format(req.agent or "the agent"),
     detail = detail(req),
     wrap = true,
-    choices = { "&Deny", "Allow &once", ("&Always allow %s here"):format(what) },
+    choices = labels(choices),
     guard = M.GUARD,
   })
+  show = still(win, buf)
 end
 
 local REFUSED_READ_ONLY =
@@ -786,9 +918,10 @@ local function offer_ask(req, item, answer, yes)
 end
 
 --- Decides on `req` -- `{ name, kind, title, input, description, diff,
---- agent, mode, edits, session }`, mode the conversation's, `edits`
---- set in a turn `:RelayEdit` asked for, `session` the agent asking
---- -- and calls `reply(true,
+--- agent, mode, edits, turn, session }`, mode the conversation's,
+--- `edits` set in a turn `:RelayEdit` asked for, `turn` the one running,
+--- held (`relay.session`'s `hold`) only where the user is asked,
+--- `session` the agent asking -- and calls `reply(true,
 --- input)` (input nil for as asked)
 --- or `reply(false, why)`, once. `granted` is the conversation's own
 --- table of what the user allowed for the rest of it. Returns a
@@ -807,7 +940,16 @@ function M.decide(req, granted, reply)
     mode = "ask"
   end
   local key = grant(req)
-  if mode ~= "read" and not c and granted[key] then
+  -- Allowed before by the user: for the conversation, or with all that
+  -- only reads for the turn.
+  local function allowed()
+    if mode == "read" or c then
+      return false
+    end
+    local command = req.turn and req.turn.reads and command_of(req)
+    return granted[key] or command and require("relay.risk").reads(command)
+  end
+  if allowed() then
     reply(true)
     return function() end
   end
@@ -820,12 +962,16 @@ function M.decide(req, granted, reply)
   end
 
   local item = { tab = tab_of(req), session = req.session, agent = req.agent }
+  local release = req.turn and require("relay.session").hold(req.turn)
   local answered = false
   local function answer(ok, arg)
     if answered then
       return
     end
     answered = true
+    if release then
+      release()
+    end
     if ok and c then
       require("relay.lsp").wrote(c.path)
     end
@@ -845,12 +991,13 @@ function M.decide(req, granted, reply)
     if answered then
       return done(item)
     end
+    -- By the answer to one asked before it, perhaps.
+    if allowed() then
+      return answer(true)
+    end
     if mode == "read" then
       return offer_ask(req, item, answer, function()
         mode = "ask"
-        if not c and granted[key] then
-          return answer(true)
-        end
         item.run()
       end)
     end

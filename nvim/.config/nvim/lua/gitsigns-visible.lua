@@ -1,14 +1,20 @@
 -- gitsigns watches the git directory once per buffer, and runs about four git
 -- commands for each of them when it changes. With 40 buffers open, staging a file
 -- in lazygit then froze nvim, and lazygit with it, for most of a second.
--- Refresh only the buffers shown in the current tab, the others once they are shown.
+-- Refresh only the buffers shown in the current tab, the others once they are shown,
+-- and none while in a floating terminal (lazygit): they are once it is left.
 
 local watcher = require("gitsigns.watcher")
 local watch_gitdir = watcher.watch_gitdir
 
 local stale = {} -- buffer -> function refreshing it
 
+local function in_floating_terminal()
+    return vim.bo.buftype == "terminal" and vim.api.nvim_win_get_config(0).relative ~= ""
+end
+
 local function refresh_shown()
+    if in_floating_terminal() then return end
     for buf, refresh in pairs(stale) do
         if vim.fn.bufwinid(buf) ~= -1 then
             stale[buf] = nil
@@ -43,7 +49,7 @@ watcher.watch_gitdir = function(bufnr, gitdir)
 end
 
 local group = vim.api.nvim_create_augroup("gitsigns-visible", { clear = true })
-vim.api.nvim_create_autocmd({ "BufWinEnter", "TabEnter" }, { group = group, callback = refresh_shown })
+vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter", "TabEnter" }, { group = group, callback = refresh_shown })
 vim.api.nvim_create_autocmd("BufWipeout", {
     group = group,
     callback = function(ev) stale[ev.buf] = nil end,

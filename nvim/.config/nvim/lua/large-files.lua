@@ -9,6 +9,13 @@ local function is_large(buf)
     return lines > MAX_LINES or vim.api.nvim_buf_get_offset(buf, lines) > MAX_BYTES
 end
 
+-- A few very long lines, such as minified JSON.
+local function has_long_lines(buf)
+    local lines = vim.api.nvim_buf_line_count(buf)
+    local bytes = vim.api.nvim_buf_get_offset(buf, lines)
+    return bytes > 200 * 1024 and bytes / lines > 1000
+end
+
 -- FileType runs after the ftplugins, some of which set 'foldmethod'.
 -- BufWinEnter covers a buffer that is later shown in another window.
 vim.api.nvim_create_autocmd({ "FileType", "BufWinEnter" }, {
@@ -21,6 +28,12 @@ vim.api.nvim_create_autocmd({ "FileType", "BufWinEnter" }, {
         local method = vim.wo[win].foldmethod
         if (method == "expr" or method == "syntax") and is_large(args.buf) then
             vim.wo[win][0].foldmethod = "manual"
+        end
+        if has_long_lines(args.buf) then
+            -- Keeping lines visible around the cursor measures the long one at
+            -- each key, even when typing on another line.
+            vim.wo[win][0].scrolloff = 0
+            vim.wo[win][0].wrap = false
         end
     end,
 })

@@ -106,6 +106,7 @@ vim.keymap.set(
 )
 vim.keymap.set("n", "<leader>sr", fzflua.oldfiles, { desc = '[S]earch Recent Files ("." for repeat)' })
 vim.keymap.set("n", "<leader>sb", fzflua.buffers, { desc = "[S]earch [B]uffers" })
+vim.keymap.set("n", "<leader><Tab>", function() fzflua.tabs({ previewer = false }) end, { desc = "Jump to tab" })
 
 -- Results arrive with tests last (utilities.lsp_sort); --tiebreak=index keeps
 -- them last on tied scores once a query is typed.

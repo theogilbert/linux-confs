@@ -231,6 +231,8 @@ local function transformation_keymaps(buf)
 	})
 	vim.keymap.set("n", "<leader>tts", function() require("utilities.termcodes").strip(buf) end,
 		{ buffer = buf, desc = "[T]ransformations - [T]erminal codes - [S]trip" })
+	vim.keymap.set("n", "<leader>ttd", function() require("utilities.termcodes").toggle_display(buf) end,
+		{ buffer = buf, desc = "[T]ransformations - [T]erminal codes - Toggle [D]isplay as colours" })
 end
 vim.api.nvim_create_autocmd("FileType", {
 	pattern = { "text", "log" },

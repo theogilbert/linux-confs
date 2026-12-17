@@ -161,7 +161,6 @@ wk.add({
 	{ "<leader>d", group = "[D]ebugger", mode = { "n", "v" } },
 	{ "<leader>dp", group = "[D]ebugger [P]anes" },
 	{ "<leader>l", group = "[L]SP" },
-	{ "<leader>t", group = "[T]ests" },
 	{ "<leader>v", group = "[V]im", mode = { "n", "v" } },
 	{ "<leader>vs", group = "[V]im [S]essions" },
 	{ "<leader>S", group = "[S]cratch files" },

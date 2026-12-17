@@ -106,7 +106,23 @@ vim.keymap.set(
 )
 vim.keymap.set("n", "<leader>sr", fzflua.oldfiles, { desc = '[S]earch Recent Files ("." for repeat)' })
 vim.keymap.set("n", "<leader>sb", fzflua.buffers, { desc = "[S]earch [B]uffers" })
-vim.keymap.set("n", "<leader><Tab>", function() fzflua.tabs({ previewer = false }) end, { desc = "Jump to tab" })
+-- One entry per tab, showing its name only ("N: name"), no preview.
+vim.keymap.set("n", "<leader><Tab>", function()
+    local entries = {}
+    for i = 1, vim.fn.tabpagenr("$") do
+        table.insert(entries, i .. ": " .. tabs.name(i))
+    end
+    fzflua.fzf_exec(entries, {
+        prompt = "Tabs> ",
+        fzf_opts = { ["--tiebreak"] = "index" },
+        actions = {
+            ["default"] = function(selected)
+                local nr = selected[1] and tonumber(selected[1]:match("^(%d+):"))
+                if nr then vim.cmd("tabnext " .. nr) end
+            end,
+        },
+    })
+end, { desc = "Jump to tab" })
 
 -- Results arrive with tests last (utilities.lsp_sort); --tiebreak=index keeps
 -- them last on tied scores once a query is typed.

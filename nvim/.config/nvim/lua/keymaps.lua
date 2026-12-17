@@ -221,6 +221,34 @@ vim.api.nvim_create_autocmd("FileType", {
 	end,
 })
 
+-- Transformations in text files: text, logs, and files with no filetype
+-- (often redirected command output). Tests take `<leader>t` in code files.
+local function transformation_keymaps(buf)
+	local wk = require("which-key")
+	wk.add({
+		{ "<leader>t", group = "[T]ransformations", buffer = buf },
+		{ "<leader>tt", group = "[T]ransformations - [T]erminal codes", buffer = buf },
+	})
+	vim.keymap.set("n", "<leader>tts", function() require("utilities.termcodes").strip(buf) end,
+		{ buffer = buf, desc = "[T]ransformations - [T]erminal codes - [S]trip" })
+end
+vim.api.nvim_create_autocmd("FileType", {
+	pattern = { "text", "log" },
+	callback = function(args) transformation_keymaps(args.buf) end,
+})
+-- No FileType event fires for a file with no filetype: check once it is
+-- read, on the next tick, after filetype detection has had its turn.
+vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
+	callback = function(args)
+		vim.schedule(function()
+			local bo = vim.api.nvim_buf_is_valid(args.buf) and vim.bo[args.buf]
+			if bo and bo.filetype == "" and bo.buftype == "" then
+				transformation_keymaps(args.buf)
+			end
+		end)
+	end,
+})
+
 vim.keymap.set("n", "<leader>Of", require("utilities.focus").toggle, { desc = "Toggle focus mode (dim outside current function)" })
 
 local api = require("nvim-tree.api")

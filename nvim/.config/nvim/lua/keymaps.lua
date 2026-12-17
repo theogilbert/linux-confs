@@ -106,22 +106,20 @@ vim.keymap.set(
 )
 vim.keymap.set("n", "<leader>sr", fzflua.oldfiles, { desc = '[S]earch Recent Files ("." for repeat)' })
 vim.keymap.set("n", "<leader>sb", fzflua.buffers, { desc = "[S]earch [B]uffers" })
--- One entry per tab, showing its name only ("N: name"), no preview.
+-- One row per tab, by name; a digit jumps to its tab (common.menu).
 vim.keymap.set("n", "<leader><Tab>", function()
-    local entries = {}
+    local nrs = {}
     for i = 1, vim.fn.tabpagenr("$") do
-        table.insert(entries, i .. ": " .. tabs.name(i))
+        nrs[i] = i
     end
-    fzflua.fzf_exec(entries, {
-        prompt = "Tabs> ",
-        fzf_opts = { ["--tiebreak"] = "index" },
-        actions = {
-            ["default"] = function(selected)
-                local nr = selected[1] and tonumber(selected[1]:match("^(%d+):"))
-                if nr then vim.cmd("tabnext " .. nr) end
-            end,
-        },
-    })
+    require("common.menu").open(nrs, {
+        title = "Tabs",
+        format = tabs.name,
+        default = vim.fn.tabpagenr(),
+        typing = false,
+    }, function(nr)
+        if nr then vim.cmd("tabnext " .. nr) end
+    end)
 end, { desc = "Jump to tab" })
 
 -- Results arrive with tests last (utilities.lsp_sort); --tiebreak=index keeps

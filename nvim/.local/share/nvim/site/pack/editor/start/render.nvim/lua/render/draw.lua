@@ -18,6 +18,8 @@
 --   code         the same for what means what it means by its columns
 --                -- a fence, a table -- and `false` for never; `width`
 --                when it is left out
+--   fences       the most a fence's box may reach, `lead` included, its
+--                long lines wrapped inside it; `code` when left out
 --   tables       the most a table may reach, `lead` included, where
 --                its cells may wrap: its columns narrowed and the
 --                words in them wrapped onto more lines of the row, and
@@ -536,7 +538,11 @@ function M.blocks(blocks, opts)
     local colours = opts.paint and block.lang and opts.paint(lines, block.lang) or {}
 
     -- A border and a space on either side of the code.
-    local room = code and math.max(code - vim.fn.strdisplaywidth(lead) - #inset - 4, 1)
+    local reach = opts.fences
+    if reach == nil then
+      reach = code
+    end
+    local room = reach and math.max(reach - vim.fn.strdisplaywidth(lead) - #inset - 4, 1)
     local name = block.lang or ""
     if room and vim.fn.strdisplaywidth(name) + 2 > room then
       name = room > 2 and M.fit(name, room - 2) or ""

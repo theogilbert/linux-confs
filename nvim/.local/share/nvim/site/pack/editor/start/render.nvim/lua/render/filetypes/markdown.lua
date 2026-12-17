@@ -34,9 +34,13 @@ function M.render(lines, opts)
   local syntax = require("render.syntax")
   local out = draw.blocks(markdown.blocks(lines, read), {
     width = opts.width,
-    -- A window scrolls sideways; a fence folded at its edge is not the
-    -- code any more.
+    -- A window scrolls sideways; a table folded at its edge is not the
+    -- table any more.
     code = false,
+    -- A box is, though: one that runs off the edge has lost its right
+    -- border, and its code wraps inside it, as a long line does in an
+    -- editor.
+    fences = opts.width,
     tables = opts.tables,
     glyphs = { bullets = c.bullets, tasks = c.tasks, citation = c.citation },
     headings = c.headings and c.heading or nil,

@@ -33,7 +33,8 @@ return {
   -- the answer, and the narrower wins: prose set across a 200-column
   -- editor is prose nobody's eye can get back from the end of a line
   -- to the start of the next. `false` for the window's width alone.
-  -- Code and tables are never folded -- the reader scrolls sideways.
+  -- Tables are never folded -- the reader scrolls sideways -- and a
+  -- fence's box is no wider than this, its long lines wrapped inside.
   width = 80,
 
   -- A winbar on the reader saying it is one: the file's name and the

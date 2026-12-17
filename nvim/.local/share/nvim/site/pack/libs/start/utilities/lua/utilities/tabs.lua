@@ -12,24 +12,29 @@ function M.clear_current_tab_name()
     vim.notify("Tab name cleared")
 end
 
--- Build the tabline string: each tab shows its assigned name
--- (`vim.t.tabname`, read via `gettabvar` since it lives on tabs other than
--- the current one too), falling back to the active buffer's name.
+-- Name of tab number `i`: its assigned name (`vim.t.tabname`, read via
+-- `gettabvar` since it lives on tabs other than the current one too),
+-- falling back to the active buffer's name.
+function M.name(i)
+    local name = vim.fn.gettabvar(i, "tabname", "")
+    if name == "" then
+        local winnr = vim.fn.tabpagewinnr(i)
+        local bufnr = vim.fn.tabpagebuflist(i)[winnr]
+        name = vim.fn.fnamemodify(vim.fn.bufname(bufnr), ":t")
+        if name == "" then
+            name = "[No Name]"
+        end
+    end
+    return name
+end
+
+-- Build the tabline string: each tab shows its name (M.name).
 function M.render()
     local current = vim.fn.tabpagenr()
     local parts = {}
 
     for i = 1, vim.fn.tabpagenr("$") do
-        local name = vim.fn.gettabvar(i, "tabname", "")
-        if name == "" then
-            local winnr = vim.fn.tabpagewinnr(i)
-            local bufnr = vim.fn.tabpagebuflist(i)[winnr]
-            name = vim.fn.fnamemodify(vim.fn.bufname(bufnr), ":t")
-            if name == "" then
-                name = "[No Name]"
-            end
-        end
-
+        local name = M.name(i)
         table.insert(parts, "%" .. i .. "T")
         table.insert(parts, i == current and "%#TabLineSel#" or "%#TabLine#")
         table.insert(parts, " " .. i .. ": " .. name .. " ")

@@ -136,7 +136,14 @@ function M.open()
           -- Same again: what this window says is unsent is on the
           -- screen, and sending it is the one thing that makes that
           -- count a lie.
-          require("nemeton").publish(M.redraw)
+          -- Turning until it has landed, which is seconds: a key that
+          -- shows nothing for that long is a key pressed again.
+          local spin = require("nemeton.spin")
+          local done = spin.busy(M.buf)
+          require("nemeton").publish(function()
+            done()
+            M.redraw()
+          end)
         end,
         "send every comment kept unsent",
       },

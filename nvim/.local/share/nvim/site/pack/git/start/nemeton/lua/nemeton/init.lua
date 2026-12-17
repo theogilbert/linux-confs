@@ -736,6 +736,19 @@ end
 --- says is unsent is what GitLab says is unsent, once this has landed.
 M.publish = with_session(function(cb)
   local mr = session.current
+  -- One at a time. A publish is a round trip of seconds with nothing to
+  -- show for it until it lands, and the key pressed again in that time
+  -- was a second `bulk_publish` of the same drafts -- which the forge
+  -- takes, and posts every comment again. Held until the forge's answer
+  -- has been read back, the settling after a 500 included: the drafts
+  -- are still listed until then, and sending them is what made this.
+  if mr.publishing then
+    session.notify("already publishing — wait for it to land")
+    if cb then
+      cb()
+    end
+    return
+  end
   local n = #session.drafts()
   if n == 0 then
     session.notify("nothing kept unsent")
@@ -744,6 +757,14 @@ M.publish = with_session(function(cb)
     end
     return
   end
+  mr.publishing = true
+  local function done()
+    mr.publishing = nil
+    if cb then
+      cb()
+    end
+  end
+  session.notify(("publishing %d comment%s on !%d…"):format(n, n == 1 and "" or "s", mr.iid))
   local before = session.posted()
   glab.publish_drafts(mr.root, mr.iid, function(ok, err)
     if not ok then
@@ -760,15 +781,18 @@ M.publish = with_session(function(cb)
       if glab.is_server_error(err) then
         vim.defer_fn(function()
           if session.current ~= mr then
+            done()
             return
           end
-          M.settle_publish(mr, n, cb, before)
+          M.settle_publish(mr, n, done, before)
         end, 3000)
+      else
+        done()
       end
       return
     end
     session.notify(("published %d comment%s on !%d"):format(n, n == 1 and "" or "s", mr.iid))
-    session.refresh(cb)
+    session.refresh(done)
   end)
 end)
 

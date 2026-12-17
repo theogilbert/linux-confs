@@ -387,18 +387,10 @@ function M.reply(thread)
     session.notify("that comment has not been sent yet — edit it instead", vim.log.levels.WARN)
     return
   end
-  -- GitLab's Comment button and its Start thread are two different
-  -- things for good: a note posted on its own has no discussion to
-  -- answer into, and the API refuses the reply rather than making one.
-  -- Not on an issue, whose comment a reply turns into a thread -- which
-  -- is what its page offers, and what 19.3 was seen to do.
-  if thread.individual_note and mr.kind ~= "issue" then
-    session.notify(
-      "GitLab does not take replies to a comment posted on its own — start a thread on the merge request instead",
-      vim.log.levels.WARN
-    )
-    return
-  end
+  -- A comment posted on its own is answered too: the forge turns it
+  -- into a thread with the reply in it, on a merge request as on an
+  -- issue, and a kept reply the same once it is published -- which is
+  -- what the page's Reply does, and what 19.3 was seen to do.
   local to = thread.notes[1].author
   compose.open({
     title = ("%s  reply to %s"):format(named(mr), to),

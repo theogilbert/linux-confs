@@ -404,15 +404,8 @@ function M.reply()
     session.notify("no thread here", vim.log.levels.WARN)
     return
   end
-  if thread.individual_note then
-    session.notify(
-      ("GitLab does not take replies to a comment posted on its own — %s starts a thread instead"):format(
-        config.keys.notes.thread
-      ),
-      vim.log.levels.WARN
-    )
-    return
-  end
+  -- A comment posted on its own included: the forge makes it a thread
+  -- with the reply in it. See `edit.reply`.
   write(
     ("!%d  reply to %s"):format(session.current.iid, thread.notes[1].author),
     function(m, body, cb)

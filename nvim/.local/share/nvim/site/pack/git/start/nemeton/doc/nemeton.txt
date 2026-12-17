@@ -1040,7 +1040,7 @@ then the ones that are about no line at all.
     <CR>            read it: beside its code, or in the pane
     r               reply to it
     a               write a comment on the merge request
-    t               write one people can reply to
+    t               start a thread, one that can be resolved
     e               edit the comment under the cursor
     d               delete it, after asking
     I               file an issue to follow the thread up, resolving
@@ -1088,9 +1088,8 @@ What was shut or opened stays that way through `R`, and through the
 window closing for a reply and coming back; a thread a link sends you
 to is opened.
 
-GitLab will not take a reply to a comment that was posted on its own;
-nemeton says so rather than failing the post, and `t` is how you start
-one that can be answered.
+A reply to a comment that was posted on its own turns it into a thread,
+as the page's Reply does, kept or posted alike.
 
 EVERY THREAD                                     *nemeton-conversation-window*
 

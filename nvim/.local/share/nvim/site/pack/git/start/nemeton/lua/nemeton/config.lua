@@ -1266,7 +1266,7 @@ return {
       code = "<CR>", -- read it: beside its code, or in the pane for one on no line
       reply = "r",
       add = "a", -- a comment on the merge request, posted on its own
-      thread = "t", -- one people can reply to
+      thread = "t", -- a thread, one that can be resolved
       edit = "e", -- rewrite one of the comments in this thread
       delete = "d", -- delete one of them, after asking
       issue = "I", -- file an issue to follow the thread up, resolving it

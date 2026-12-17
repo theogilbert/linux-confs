@@ -733,7 +733,7 @@ function M.send(first, last)
 end
 
 -- What the account has left, as one line for a statusline: "claude ·
--- 5h 42% · 7d 13%"; "" until an agent has said.
+-- 3h 42% · 7d 13%"; "" until an agent has said.
 function M.usage()
   return require("relay.usage").line()
 end
@@ -764,24 +764,30 @@ end
 
 --- What `/resume` shows of claude conversation `s` (`{ id, title,
 --- first }`, as `relay.transcript.list` has it): its title, what was
---- asked first and last, and the last answer.
+--- asked first and last, and the last answer, as lines of segments
+--- (`common.pick`) in the answers' colours: the title a title, the
+--- headings dim, the messages as questions are.
 function M.preview(s)
+  -- Where its colours are defined, which `/resume` may come before.
+  require("relay.answer")
   local entries = require("relay.transcript").read(s.id)
   local out = {}
-  local function part(heading, text)
+  local function part(heading, text, group)
     if #out > 0 then
-      table.insert(out, "")
+      table.insert(out, { { "" } })
     end
-    table.insert(out, heading)
-    vim.list_extend(out, vim.split(vim.trim(text), "\n", { plain = true }))
+    table.insert(out, { { heading, "Comment" } })
+    for _, l in ipairs(vim.split(vim.trim(text), "\n", { plain = true })) do
+      table.insert(out, { { l, group } })
+    end
   end
   if s.title then
-    table.insert(out, s.title)
+    table.insert(out, { { s.title, "Title" } })
   end
   local first, last = entries[1], entries[#entries]
-  part("── first message", first and first.question or s.first)
+  part("── first message", first and first.question or s.first, "RelayQuestion")
   if last and last ~= first then
-    part("── last message", last.question)
+    part("── last message", last.question, "RelayQuestion")
   end
   if last and last.answer and last.answer ~= "" then
     part("── last answer", last.answer)

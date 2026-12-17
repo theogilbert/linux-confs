@@ -25,8 +25,9 @@ function M.set(source, meters)
   end
 end
 
--- claude's windows, as its `rate_limit_event` names them.
-local WINDOWS = { { "five_hour", "5h" }, { "seven_day", "7d" } }
+-- claude's windows, as its `rate_limit_event` names them; `hours`: named
+-- by the hours left until it resets rather than by its length.
+local WINDOWS = { { "five_hour", "5h", hours = true }, { "seven_day", "7d" } }
 
 --- claude's `rate_limit_info`, as meters.
 function M.claude(info)
@@ -43,6 +44,7 @@ function M.claude(info)
     if type(window) == "table" and tonumber(window.utilization) then
       table.insert(meters, {
         name = w[2],
+        hours = w.hours,
         used = tonumber(window.utilization),
         resets = tonumber(window.resetsAt),
         state = window.status,
@@ -76,6 +78,16 @@ local function level(m)
   return "ok"
 end
 
+-- A meter's name: the hours left until it resets, rounded up, for one
+-- named so (`3h`), while that is still to come.
+local function name(m)
+  local left = m.hours and m.resets and m.resets - os.time()
+  if left and left > 0 then
+    return ("%dh"):format(math.ceil(left / 3600))
+  end
+  return m.name
+end
+
 --- The meters as `{ text, level }` pieces, by source, in the order
 --- they came; empty before anything has reported.
 function M.pieces()
@@ -85,9 +97,9 @@ function M.pieces()
     for _, m in ipairs(meters) do
       local text
       if m.text then
-        text = ("%s %s"):format(m.name, m.text)
+        text = ("%s %s"):format(name(m), m.text)
       else
-        text = ("%s %d%%"):format(m.name, math.floor(m.used * 100 + 0.5))
+        text = ("%s %d%%"):format(name(m), math.floor(m.used * 100 + 0.5))
         if level(m) ~= "ok" and m.resets then
           text = text .. (" (resets %s)"):format(when(m.resets))
         end
@@ -102,7 +114,7 @@ function M.pieces()
   return out
 end
 
---- One line: "claude · 5h 99% (resets 14:30) · 7d 13%"; "" before
+--- One line: "claude · 3h 99% (resets 14:30) · 7d 13%"; "" before
 --- anything has reported.
 function M.line()
   local sources = {}

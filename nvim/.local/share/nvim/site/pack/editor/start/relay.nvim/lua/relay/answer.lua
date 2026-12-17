@@ -44,9 +44,8 @@ local SPIN_MS = 100
 -- slow to draw is drawn less often, never later than `LATEST_MS`.
 local DRAW_MS, LATEST_MS = 100, 250
 
--- A question is grey until its answer is in, then plain text: the way
--- Claude Code shows a prompt it has not got to yet. `default`, so a
--- colorscheme or the user can set their own.
+-- A question stands out more until its answer is in: in bold, then
+-- plain. `default`, so a colorscheme or the user can set their own.
 -- The reference under it is italic, in the colour of a comment, and the
 -- line that says what is being waited for is a comment.
 local refs_ns = vim.api.nvim_create_namespace("relay.answer.refs")
@@ -64,7 +63,6 @@ hl.define({
   RelayHeaderOther = { link = "TabLine" },
   RelayHeaderWorking = { link = "DiagnosticInfo" },
   RelayHeaderWaiting = { link = "DiagnosticWarn" },
-  RelayQuestionPending = { link = "Comment" },
   -- The prompt in fork mode: what it sends goes to a fork.
   RelayForkMode = { link = "DiagnosticWarn" },
   -- The question being typed: its own background, the text as typed.
@@ -77,8 +75,8 @@ hl.define({
   RelayQuestion = { link = "Special" },
   RelayIconAsk = { link = "DiagnosticInfo" },
   RelayIconEdit = { link = "DiagnosticWarn" },
-  -- The line that says what is waited for, set apart from the grey
-  -- of the prompt under it.
+  -- The line that says what is waited for, set apart from the prompt
+  -- above it.
   RelayWaiting = { link = "DiagnosticInfo" },
   -- The same line while it waits on the user, asked whether a tool may
   -- run: a bright orange, bold, so it is not missed.
@@ -148,6 +146,17 @@ local MODE_GROUPS = {
   plan = "RelayStatusModePlan",
   auto = "RelayStatusModeAuto",
 }
+-- A question not answered yet: an answered one's colour in bold, which
+-- a link cannot say, so that the one being answered is the one seen.
+hl.watch("relay.question_pending", function()
+  vim.api.nvim_set_hl(0, "RelayQuestionPending", {
+    default = true,
+    fg = hl.get("RelayQuestion", "fg"),
+    ctermfg = hl.get("RelayQuestion", "ctermfg"),
+    bold = true,
+  })
+end)
+
 -- A comment's colour in italics, which a link cannot say: worked out
 -- again for every colorscheme.
 hl.watch("relay.reference", function()
@@ -1123,7 +1132,7 @@ local function context_share(used, size)
   return ("%%#%s#ctx %d%%%%"):format(group, pct)
 end
 
---- `claude · sonnet-5-5 · ask   ctx 12% │ 5h 42% · 7d 13%`.
+--- `claude · sonnet-5-5 · ask   ctx 12% │ 3h 42% · 7d 13%`.
 function M.statusline()
   local winid = vim.g.statusline_winid
   local in_win = winid and vim.api.nvim_win_is_valid(winid) and vim.api.nvim_win_get_buf(winid)
@@ -1985,8 +1994,8 @@ function M.draft(opts, on_text)
     vim.cmd(last ~= "" and "startinsert!" or "startinsert")
   end
 
-  -- Sent, and emptied for the next message, still typed in as a
-  -- terminal agent's prompt is; that one goes on in the conversation
+  -- Sent, and emptied for the next message, left for the answers;
+  -- the next one goes on in the conversation
   -- (`opts.again`). The handler runs from the window the prompt was
   -- opened from, as it was asked there.
   local handler = on_text
@@ -2031,12 +2040,14 @@ function M.draft(opts, on_text)
         me.sending = false
       end
       fn(text, shown ~= text and shown or nil, how)
-      -- Back in it, unless what was sent opened something to answer
-      -- (a list to pick from, a question), which is not typed in.
+      -- Out of insert mode, back in the answers as `<Esc>` leaves it,
+      -- unless what was sent opened something to answer: a question,
+      -- out of insert mode too, or a terminal (fzf's list to pick
+      -- from), left typed in.
       local here = vim.api.nvim_get_current_win()
       if here == back or here == win or here == own_pane() then
-        enter()
-      else
+        leave()
+      elseif vim.bo[vim.api.nvim_win_get_buf(here)].buftype ~= "terminal" then
         vim.cmd("stopinsert")
       end
     end)
@@ -3121,6 +3132,11 @@ function M.start(question, about)
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, w, w + 1, false, text)
     vim.bo[buf].modifiable = false
+    -- The room under it went with the line it was on, the last: put
+    -- back before scrolling to the end, or the prompt covers the end.
+    if drafting() then
+      make_room(buf)
+    end
     drawn.lines[count] = text[1]
     wait_mark = vim.api.nvim_buf_set_extmark(buf, ns, w, 0, {
       id = wait_mark,

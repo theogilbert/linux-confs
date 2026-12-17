@@ -51,8 +51,9 @@ instructions and questions.
                         when there is none. In the
                         `relay://answers` buffer, newest at the bottom,
                         in a split with no line numbers or sign column.
-                        The question is quoted with `> `, grey
-                        (`RelayQuestionPending`) until answered, then
+                        The question is quoted with `> `, in bold
+                        (`RelayQuestionPending`, `RelayQuestion`'s
+                        colour in bold) until answered, then
                         `RelayQuestion` (linked to `Special`); its icon
                         `RelayIconAsk` or `RelayIconEdit`. Under it, `path:line` in
                         italics (`RelayReference`): `<C-]>` on it goes to
@@ -163,12 +164,13 @@ The answers window's status line says who answers, with which model
 and in what mode, in place of the buffer's name, and on the right what
 the latest conversation has used and what the account has left: >
 
-     claude · sonnet-5-5 · ask             ctx 12%  │  5h 42% · 7d 13%
+     claude · sonnet-5-5 · ask             ctx 12%  │  3h 42% · 7d 13%
 <
 `ctx` is how much of the model's context the conversation fills
 (`RelayContext`, `RelayContextWarn` past 70%, `RelayContextError` past
 90%). The account's quota is claude's five-hour
-and weekly windows: `RelayUsage`, `RelayUsageWarn` past 90%,
+and weekly windows, the first named by the hours left until it resets,
+rounded up (`3h`): `RelayUsage`, `RelayUsageWarn` past 90%,
 `RelayUsageError` once refused. Copilot reports only its conversation,
 the context and what it cost: its AI credits (`58.46 AIC`), from its
 `/usage` asked out of sight after each answer (none for an account
@@ -271,7 +273,8 @@ back to. Wiping a conversation's buffer forgets it;
                         conversations, latest first, by title (the
                         user's `/rename`, relay's, Claude Code's) or
                         what was asked first; fzf-lua previews what was
-                        asked first and last and the last answer.
+                        asked first and last and the last answer, the
+                        messages in `RelayQuestion`'s colour.
                         `/resume [id]`
                         typed in a prompt does the same. The backend's
                         `session.resume(id)` gives the flags (claude:
@@ -718,7 +721,8 @@ prompt.style            How an instruction, a question or a reply is
                         so does a reply started from them, which a
                         docked box would cover. There, `/` at the start
                         offers the agent's commands. The prompt stays
-                        open once sent, emptied and typed in again, and
+                        open once sent, emptied, and you are back in the
+                        answers out of insert mode, as after `<Esc>`;
                         what is sent next goes on in that conversation.
                         `<Esc>` leaves it for the answers, what was
                         typed kept, as going to another window does:

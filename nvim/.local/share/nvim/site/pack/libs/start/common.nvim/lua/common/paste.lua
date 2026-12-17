@@ -180,6 +180,22 @@ function M.attach(buf, opts)
     end,
   })
 
+  -- `<BS>` just after a placeholder takes it out whole, as it went in;
+  -- anywhere else it deletes a character as ever. As keys, so it is
+  -- undone as typing is.
+  vim.keymap.set("i", "<BS>", function()
+    local col = vim.api.nvim_win_get_cursor(0)[2]
+    local before = vim.api.nvim_get_current_line():sub(1, col)
+    if handle.here() then
+      for _, p in ipairs(handle.pasted) do
+        if before:sub(-#p.shown) == p.shown then
+          return ("<BS>"):rep(vim.fn.strchars(p.shown))
+        end
+      end
+    end
+    return "<BS>"
+  end, { buffer = buf, expr = true, nowait = true, desc = "delete, a pasted text whole" })
+
   function handle.expand(s)
     for _, p in ipairs(handle.pasted) do
       local a, b = s:find(p.shown, 1, true)
@@ -196,6 +212,7 @@ function M.attach(buf, opts)
     end
     pcall(vim.api.nvim_del_augroup_by_id, group)
     if vim.api.nvim_buf_is_valid(buf) then
+      pcall(vim.keymap.del, "i", "<BS>", { buffer = buf })
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
     end
   end

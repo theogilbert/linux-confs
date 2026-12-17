@@ -54,10 +54,10 @@ wider. The lines of a paragraph are put back together first, so a file
 wrapped by hand at 72 reads the same in any window; a hard break (`\` or
 two spaces at the end of a line) stays a break.
 
-Tables are never folded: a ruled table cannot wrap. The reader is
-'nowrap' and scrolls sideways instead. A fence is drawn as a box around
-its code, the language in the top border, as wide as the prose at most;
-a line of code too long for it wraps inside the box.
+Code and tables are never folded: a fence means what it means by its
+columns, and a ruled table cannot wrap. The reader is 'nowrap' and
+scrolls sideways instead. A fence is drawn as a box around its code, the
+language in the top border.
 
 Headings are told apart by what a page has besides size, since a terminal
 has no bigger type: a title on a band across the page, a section under a
@@ -71,7 +71,10 @@ words), lists (bulleted, numbered, tasks), citations (`>`, and GitLab's
 `>>>`), pipe tables with their alignment, fences, rules, formulas (`$…$`,
 `$$…$$`, a `math` fence -- as the Unicode they would be printed with),
 character references, `:emoji:` and `[[_TOC_]]` (a list of links to the
-headings). What it does not read is drawn as it was typed.
+headings). What it does not read is drawn as it was typed. A symbol such
+as `⚠️` is drawn without the variation selector that asks for its coloured
+picture, and a space after it: terminals disagree on how wide the pair is,
+and one that draws it a column narrow breaks the rest of the line.
 
                                                                *render-tables*
 A `csv` or `tsv` file reads as the table it is: ruled, its columns lined
@@ -274,8 +277,7 @@ in code or an address -- and `groups` for the highlights it names.
 `{ text, hl }` chunks, the shape virtual text takes as it is, and
 `flatten(lines)` to plain lines, highlights and links for a real buffer.
 Groups, margin, glyphs and widths are options, and `custom` draws a block
-it does not know. `fences` is the widest a fence's box is drawn, its long
-lines wrapped inside it. Given `tables`, a width, a table too wide for it has its
+it does not know. Given `tables`, a width, a table too wide for it has its
 cells wrapped inside their rows, a dashed rule between rows of several
 lines, and each row drawn as a record (`name: value`) where a column would
 be narrower than 8. With `table_floor = "word"` as well, no column is

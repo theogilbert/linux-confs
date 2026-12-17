@@ -16,13 +16,15 @@
 --
 -- None of them carry U+FE0F, the variation selector that asks for the
 -- coloured picture rather than the black-and-white glyph -- `❤️` is
--- written here as `❤`. It is put on when drawn, where Neovim counts the
--- pair as two columns (0.11 on): a terminal with a colour emoji font
--- draws `⚠` two columns wide whatever it is asked, and where Neovim
--- and the terminal between (tmux) count it as one, it covers the
--- character after it. Asked for the picture, all three agree on two.
--- Where Neovim counts one either way, the bare glyph is the one all of
--- them can agree on.
+-- written here as `❤` -- and none is drawn with it either. Neovim
+-- (0.11 on) and tmux count `⚠` and U+FE0F as two columns, but not
+-- every terminal does: one that draws the pair in one cell puts what
+-- follows a column short of where the others think it is, and the
+-- rest of the line is drawn over the wrong cells. So the glyph is drawn
+-- bare with a space after it, as wide as the pair, which every terminal
+-- agrees on: one with a colour emoji font draws the picture over the
+-- space, one without draws the glyph and the space. The same goes for a
+-- pair the file has itself (`spaced`).
 
 local M = {}
 
@@ -297,20 +299,47 @@ M.by_name = {
 }
 
 local FE0F = "\239\184\143"
+-- What may follow U+FE0F and make one character with what is before
+-- it: a keycap (`1️⃣`) and a joiner (`❤️‍🔥`), which a space between would
+-- break in two.
+local JOINED = { ["\226\131\163"] = true, ["\226\128\141"] = true }
 
--- Whether this Neovim counts a glyph with U+FE0F after it as two
--- columns, once, the first time it matters.
-local wide
-local function picture(char)
-  if wide == nil then
-    wide = vim.fn.strdisplaywidth("⚠" .. FE0F) == 2
+--- `text` with each glyph that has U+FE0F after it drawn bare, and as
+--- many spaces after it as the pair is wider than the glyph alone.
+function M.spaced(text)
+  if not text:find(FE0F, 1, true) then
+    return text
   end
-  if wide and vim.fn.strdisplaywidth(char) == 1 then
-    return char .. FE0F
+  local out, at = {}, 1
+  while true do
+    local from, to = text:find(FE0F, at, true)
+    if not from then
+      break
+    end
+    local next3 = text:sub(to + 1, to + 3)
+    local start = from - 1
+    while start > at and text:byte(start) >= 0x80 and text:byte(start) < 0xC0 do
+      start = start - 1
+    end
+    table.insert(out, text:sub(at, from - 1))
+    if not JOINED[next3] and start >= at then
+      local char = text:sub(start, from - 1)
+      local extra = vim.api.nvim_strwidth(char .. FE0F) - vim.api.nvim_strwidth(char)
+      table.insert(out, (" "):rep(math.max(extra, 0)))
+    else
+      table.insert(out, FE0F)
+    end
+    at = to + 1
   end
-  return char
+  table.insert(out, text:sub(at))
+  return table.concat(out)
 end
-M.picture = picture
+
+--- `char` drawn as the picture, taking the columns it takes as one.
+function M.picture(char)
+  return M.spaced(char .. FE0F)
+end
+local picture = M.picture
 
 --- `text` with every `:name:` this knows drawn as the character it
 --- names, and every one it does not left exactly as it was written.

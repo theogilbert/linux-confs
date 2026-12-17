@@ -18,8 +18,6 @@
 --   code         the same for what means what it means by its columns
 --                -- a fence, a table -- and `false` for never; `width`
 --                when it is left out
---   fences       the most a fence's box may reach, `lead` included, its
---                long lines wrapped inside it; `code` when left out
 --   tables       the most a table may reach, `lead` included, where
 --                its cells may wrap: its columns narrowed and the
 --                words in them wrapped onto more lines of the row, and
@@ -62,6 +60,19 @@
 
 local M = {}
 
+--- How many columns `s` takes. Not `strdisplaywidth` alone: that
+--- measures as the current window would wrap it, and with 'breakindent'
+--- or 'showbreak' there a line longer than the window is counted wider
+--- than it is drawn -- a box whose right border is a few columns out.
+--- A tab is the one character whose width is the window's to say.
+local function width_of(s)
+  if s:find("\t", 1, true) then
+    return vim.fn.strdisplaywidth(s)
+  end
+  return vim.api.nvim_strwidth(s)
+end
+M.width = width_of
+
 M.GROUPS = {
   meta = "RenderMeta",
   citation = "RenderCitation",
@@ -86,7 +97,7 @@ function M.fit(s, width)
   local out, w = "", 0
   for i = 0, vim.fn.strchars(s) - 1 do
     local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
+    local cw = width_of(ch)
     if w + cw > width then
       -- A first character wider than the room it is given goes in
       -- anyway; otherwise nothing ever fits and the cut never ends.
@@ -110,20 +121,20 @@ end
 --- The line's own leading whitespace survives on the first piece, so an
 --- indented line keeps the shape it was written in.
 function M.wrap(text, width)
-  if not width or width < 1 or vim.fn.strdisplaywidth(text) <= width then
+  if not width or width < 1 or width_of(text) <= width then
     return { text }
   end
   local out = {}
   local line, empty = text:match("^%s*"), true
   for space, word in text:gmatch("(%s*)(%S+)") do
     local candidate = empty and (line .. word) or (line .. space .. word)
-    if vim.fn.strdisplaywidth(candidate) <= width then
+    if width_of(candidate) <= width then
       line, empty = candidate, false
     else
       if not empty then
         table.insert(out, line)
       end
-      while vim.fn.strdisplaywidth(word) > width do
+      while width_of(word) > width do
         local head = M.fit(word, width)
         table.insert(out, head)
         word = word:sub(#head + 1)
@@ -176,7 +187,7 @@ end
 function M.measure(chunks)
   local w = 0
   for _, chunk in ipairs(chunks) do
-    w = w + vim.fn.strdisplaywidth(chunk[1])
+    w = w + width_of(chunk[1])
   end
   return w
 end
@@ -202,7 +213,7 @@ local function untabbed(runs)
   for _, run in ipairs(runs) do
     local text = ""
     for plain, tab in run[1]:gmatch("([^\t]*)(\t?)") do
-      text, col = text .. plain, col + vim.fn.strdisplaywidth(plain)
+      text, col = text .. plain, col + width_of(plain)
       if tab ~= "" then
         local gap = stop - col % stop
         text, col = text .. (" "):rep(gap), col + gap
@@ -241,7 +252,12 @@ function M.blocks(blocks, opts)
   -- The source line the block being drawn began on.
   local row
 
+  local spaced = require("render.emoji").spaced
   local function emit(line)
+    -- Whatever drew it, and the file itself, may have put U+FE0F in.
+    for _, chunk in ipairs(line) do
+      chunk[1] = spaced(chunk[1])
+    end
     line.row = row
     table.insert(out, line)
   end
@@ -274,11 +290,11 @@ function M.blocks(blocks, opts)
       sign, sign_hl = sign[1], sign[2]
     end
     sign = sign or ""
-    local pad = (" "):rep(vim.fn.strdisplaywidth(sign))
+    local pad = (" "):rep(width_of(sign))
     if cap == nil then
       cap = limit
     end
-    local room = cap and (cap - vim.fn.strdisplaywidth(lead) - #pad)
+    local room = cap and (cap - width_of(lead) - #pad)
     local cursor = 1
     for j, piece in ipairs(M.wrap(text, room)) do
       local marker = j > 1 and pad or sign
@@ -317,7 +333,7 @@ function M.blocks(blocks, opts)
     for c = 1, columns do
       local name = vim.trim(head[c] and head[c].text or "")
       names[c] = (name ~= "" and name or ("#" .. c)) .. ":"
-      widest = math.max(widest, vim.fn.strdisplaywidth(names[c]))
+      widest = math.max(widest, width_of(names[c]))
     end
     -- The names take a third of the room at most; one longer is on a
     -- line of its own, above its value.
@@ -333,7 +349,7 @@ function M.blocks(blocks, opts)
       end
       for c = 1, columns do
         local name = names[c]
-        if vim.fn.strdisplaywidth(name) > widest then
+        if width_of(name) > widest then
           local line = front(lead)
           table.insert(line, { name, groups.head })
           emit(line)
@@ -344,7 +360,7 @@ function M.blocks(blocks, opts)
           local line = front(lead)
           local label = n == 1 and name or ""
           table.insert(line, { label, groups.head })
-          table.insert(line, { (" "):rep(widest - vim.fn.strdisplaywidth(label) + 1) })
+          table.insert(line, { (" "):rep(widest - width_of(label) + 1) })
           for _, run in ipairs(piece.runs or { { piece.text } }) do
             table.insert(line, { run[1], run[2] or hl, ref = run.ref, style = run.style })
           end
@@ -377,7 +393,7 @@ function M.blocks(blocks, opts)
       for c, cell in ipairs(cells) do
         local text, runs = inline(cell)
         grid[r][c] = { text = text, runs = runs }
-        widths[c] = math.max(widths[c] or 0, vim.fn.strdisplaywidth(text))
+        widths[c] = math.max(widths[c] or 0, width_of(text))
         columns = math.max(columns, c)
       end
     end
@@ -393,7 +409,7 @@ function M.blocks(blocks, opts)
     -- space on either side of the words, plus the rule that closes the
     -- last one.
     local fence = wrap and opts.tables or code
-    local room = fence and (fence - vim.fn.strdisplaywidth(lead))
+    local room = fence and (fence - width_of(lead))
     -- The narrowest a column is made: a column of cells wrapped keeps
     -- room for a few words, one cut keeps room for its ellipsis.
     local floor = wrap and M.NARROWEST or 3
@@ -409,7 +425,7 @@ function M.blocks(blocks, opts)
         for r = 1, #grid do
           local cell = grid[r][c]
           for word in (cell and cell.text or ""):gmatch("%S+") do
-            floors[c] = math.max(floors[c], vim.fn.strdisplaywidth(word))
+            floors[c] = math.max(floors[c], width_of(word))
           end
         end
       end
@@ -465,7 +481,7 @@ function M.blocks(blocks, opts)
           laid[r][c] = M.pieces(text, runs, widths[c])
           tall = tall or (r > 1 and #laid[r][c] > 1)
         else
-          if vim.fn.strdisplaywidth(text) > widths[c] then
+          if width_of(text) > widths[c] then
             local kept = M.fit(text, math.max(widths[c] - 1, 0))
             runs = runs and M.slice(runs, 1, #kept + 1) or nil
             text = kept .. "…"
@@ -496,7 +512,7 @@ function M.blocks(blocks, opts)
         for c = 1, columns do
           local piece = laid[r][c][n] or { text = "" }
           local text, runs = piece.text, piece.runs
-          local slack = widths[c] - vim.fn.strdisplaywidth(text)
+          local slack = widths[c] - width_of(text)
           local left = (block.align[c] == "right" and slack)
             or (block.align[c] == "center" and math.floor(slack / 2))
             or 0
@@ -530,7 +546,7 @@ function M.blocks(blocks, opts)
     -- A fence set in under a list item has its box set in as far, and
     -- that much of the indent is not the code's.
     local indent = block.fence:match("^%s*")
-    local inset = (" "):rep(vim.fn.strdisplaywidth(indent))
+    local inset = (" "):rep(width_of(indent))
     local lines = {}
     for k, l in ipairs(block.lines) do
       lines[k] = l:sub(math.min(#l:match("^%s*"), #indent) + 1)
@@ -538,16 +554,12 @@ function M.blocks(blocks, opts)
     local colours = opts.paint and block.lang and opts.paint(lines, block.lang) or {}
 
     -- A border and a space on either side of the code.
-    local reach = opts.fences
-    if reach == nil then
-      reach = code
-    end
-    local room = reach and math.max(reach - vim.fn.strdisplaywidth(lead) - #inset - 4, 1)
+    local room = code and math.max(code - width_of(lead) - #inset - 4, 1)
     local name = block.lang or ""
-    if room and vim.fn.strdisplaywidth(name) + 2 > room then
+    if room and width_of(name) + 2 > room then
       name = room > 2 and M.fit(name, room - 2) or ""
     end
-    local width = name ~= "" and vim.fn.strdisplaywidth(name) + 2 or 1
+    local width = name ~= "" and width_of(name) + 2 or 1
     local laid = {}
     for k, l in ipairs(lines) do
       local runs = untabbed(colours[k] or { { l } })
@@ -557,7 +569,7 @@ function M.blocks(blocks, opts)
       end
       laid[k] = M.pieces(text, runs, room)
       for _, piece in ipairs(laid[k]) do
-        width = math.max(width, vim.fn.strdisplaywidth(piece.text))
+        width = math.max(width, width_of(piece.text))
       end
     end
 
@@ -574,16 +586,16 @@ function M.blocks(blocks, opts)
 
     local first = row
     local title = name ~= "" and ("─ " .. name .. " ") or ""
-    local rest = width + 2 - vim.fn.strdisplaywidth(title)
+    local rest = width + 2 - width_of(title)
     put({ RULE.top[1] .. title .. ("─"):rep(rest) .. RULE.top[3], groups.meta })
     for k, pieces in ipairs(laid) do
       row = first + k
       for _, piece in ipairs(pieces) do
         local line = put({ "│", groups.meta }, { " ", hl })
         for _, run in ipairs(piece.runs) do
-          table.insert(line, { run[1], run[2] or hl })
+          table.insert(line, { spaced(run[1]), run[2] or hl })
         end
-        local slack = width - vim.fn.strdisplaywidth(piece.text)
+        local slack = width - width_of(piece.text)
         table.insert(line, { (" "):rep(slack + 1), hl })
         table.insert(line, { "│", groups.meta })
       end
@@ -613,7 +625,7 @@ function M.blocks(blocks, opts)
     local level = math.min(block.level or 1, 6)
     local colour = groups.heading .. level
     local style = opts.headings and opts.headings[level] or {}
-    local across = math.max((limit or 72) - vim.fn.strdisplaywidth(left), 3)
+    local across = math.max((limit or 72) - width_of(left), 3)
 
     -- Space above, made up to `above` from the blank lines the source
     -- already has -- and none at the top, where there is nothing to be
@@ -639,7 +651,7 @@ function M.blocks(blocks, opts)
       body(left, prose, colour, { " ", band }, runs or { { prose } }, limit and limit - 1, band)
       for i = before + 1, #out do
         local line = out[i]
-        local slack = across - (M.measure(line) - vim.fn.strdisplaywidth(left))
+        local slack = across - (M.measure(line) - width_of(left))
         if slack > 0 then
           table.insert(line, { (" "):rep(slack), band })
         end
@@ -686,7 +698,7 @@ function M.blocks(blocks, opts)
           body(left, l, groups.math, "  ", nil, code)
         end
       elseif block.kind == "rule" then
-        local across = (limit or 72) - vim.fn.strdisplaywidth(left)
+        local across = (limit or 72) - width_of(left)
         local line = front(left)
         table.insert(line, { ("─"):rep(math.max(across, 3)), groups.rule })
         emit(line)
@@ -715,7 +727,7 @@ function M.blocks(blocks, opts)
               glyph = ""
             end
           end
-          block.width = vim.fn.strdisplaywidth(glyph .. tick)
+          block.width = width_of(glyph .. tick)
           sign = {
             inset .. glyph .. tick,
             block.task and groups.ok or block.task == false and groups.meta or hl,

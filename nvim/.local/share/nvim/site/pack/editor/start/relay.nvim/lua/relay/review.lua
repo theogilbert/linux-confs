@@ -267,6 +267,15 @@ function M.open(buf, proposal, line, opts)
       desc = "relay: drop this edit and say what to change",
     })
   end
+  if opts.on_mode then
+    table.insert(keys, {
+      config.keys.mode,
+      function()
+        opts.on_mode(state)
+      end,
+      "switch the conversation's mode (accept edits accepts this one)",
+    })
+  end
   require("common.help").bind(rb, keys, { title = " relay review ", prefix = "relay: " })
   vim.api.nvim_buf_create_user_command(rb, "RelayAccept", function()
     accept(state)
@@ -312,6 +321,9 @@ function M.open(buf, proposal, line, opts)
       table.insert(hints, { config.keys.reply, "comment" })
     end
     table.insert(hints, { config.keys.redo, "redo" })
+  end
+  if opts.on_mode then
+    table.insert(hints, { config.keys.mode, "mode" })
   end
   -- uatis, where it is there and can: it has the window's winbar, so
   -- the title and keys are said once instead.
@@ -366,5 +378,6 @@ end
 
 --- Closes the review `open` returned, as a reject.
 M.dismiss = close
+M.accept = accept
 
 return M

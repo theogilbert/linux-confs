@@ -86,6 +86,18 @@ end
 -- What a new agent is told of an exchange, when the thread is resent
 -- to one: nothing of a slash command, or of a message that failed;
 -- an answer the user stopped, as far as it went.
+-- What a queued message's section waits with: for a plain one, the
+-- key that sends it now (`Thread:send_now`).
+local function queued_line(plain)
+  local key = config.keys.steer
+  if plain and key and key ~= "" then
+    return ("queued, sent once the answer is done · %s sends it now"):format(
+      require("common.bar").pretty(key)
+    )
+  end
+  return "queued, sent once the answer is done"
+end
+
 local function turn_of(e, question)
   if e.command or (e.error and e.error ~= "cancelled") then
     return nil
@@ -492,7 +504,7 @@ function Thread:ask(question, section, attach, display, opts)
   if self:busy() then
     self.queued = self.queued or {}
     table.insert(self.queued, { question, section, attach, display, opts })
-    section.wait("queued, sent once the answer is done")
+    section.wait(queued_line(plain))
     self.last = section
     return true
   end
@@ -657,6 +669,8 @@ function Thread:ask(question, section, attach, display, opts)
         -- What was sent, where the answers show it otherwise: another
         -- text, or code sent along.
         sent = question ~= shown and question or nil,
+        -- The pastes collapsed in `question`, to show again.
+        pasted = section.pasted,
         answer = section.raw or (not err and text) or "",
         items = section.kept(),
         error = err,
@@ -664,6 +678,9 @@ function Thread:ask(question, section, attach, display, opts)
         file = section.file,
         line = section.line,
         command = command or nil,
+        -- When it was answered: how long ago the conversation was
+        -- last used, in the list of them.
+        at = os.time(),
       }
       -- What was said while it answered, in the turn as resent.
       local resent = question
@@ -688,6 +705,28 @@ function Thread:ask(question, section, attach, display, opts)
   session.changed()
   self.last = section
   return true
+end
+
+-- The messages queued, sent now as `keys.steer` sends what is typed:
+-- the plain ones, in order, the rest left for the answer's end. How
+-- many went.
+function Thread:send_now()
+  if not self:busy() then
+    return 0
+  end
+  local waiting = {}
+  for i = #(self.queued or {}), self:steering() + 1, -1 do
+    local q = self.queued[i]
+    local o = q[5]
+    if not q[1]:match("^/%S") and not (q[3] and q[3] ~= "") and not (o and o.edits) then
+      table.insert(waiting, 1, table.remove(self.queued, i))
+    end
+  end
+  for _, q in ipairs(waiting) do
+    q[5] = vim.tbl_extend("force", q[5] or {}, { now = true })
+    self:steer(q[1], q[2], q[3], q[4], q[5], true)
+  end
+  return #waiting
 end
 
 -- The messages sent now, ahead in the queue of those that wait for
@@ -749,7 +788,7 @@ function Thread:steer(question, section, attach, display, opts, plain)
     table.remove(self.queued, n + 1)
     table.insert(self.queued, entry)
     self.last = section
-    section.wait("queued, sent once the answer is done")
+    section.wait(queued_line(false))
     return true
   end
   local message = question

@@ -219,11 +219,78 @@ local function code_window(answers, origin)
   return vim.api.nvim_get_current_win()
 end
 
--- `<C-]>` on a reference goes to the code it names; anywhere else it is
--- the tag jump it always was.
+-- A collapsed paste as a message shows it, `[Pasted text #1 +42
+-- lines]` (`common.paste`).
+local PASTED = "%[Pasted [^%]]-%]"
+
+--- The pastes collapsed in `shown` (as the answers show a message),
+--- what each stands for in `sent` (as it was sent, expanded):
+--- `{ { shown, text } }`, in order; nil where it has none or they do
+--- not line up.
+function M.pastes_of(shown, sent)
+  local pattern, names, at = "^", {}, 1
+  for a, name, b in shown:gmatch("()(" .. PASTED .. ")()") do
+    pattern = pattern .. vim.pesc(shown:sub(at, a - 1)) .. "(.-)"
+    table.insert(names, name)
+    at = b
+  end
+  if #names == 0 then
+    return nil
+  end
+  local texts = { sent:match(pattern .. vim.pesc(shown:sub(at)) .. "$") }
+  if #texts ~= #names then
+    return nil
+  end
+  local out = {}
+  for i, name in ipairs(names) do
+    table.insert(out, { shown = name, text = texts[i] })
+  end
+  return out
+end
+
+-- The pasted text a collapsed paste at the cursor stands for, in a
+-- hover; pressed again, into it. False where there is none.
+local paste_hover
+local function show_paste(buf, row, section)
+  local pasted = section and section.pasted
+  if not pasted then
+    return false
+  end
+  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+  local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+  for a, name, b in line:gmatch("()(" .. PASTED .. ")()") do
+    if col >= a and col < b then
+      for _, p in ipairs(pasted) do
+        if p.shown == name then
+          paste_hover = paste_hover or require("common.hover").new()
+          if paste_hover:enter(name) then
+            return true
+          end
+          -- One put into a file stands for where it is: what is in it.
+          local file = p.text:match("is in the file (.-)%]$")
+          local lines = file and vim.fn.filereadable(file) == 1 and vim.fn.readfile(file)
+            or vim.split(p.text, "\n", { plain = true })
+          paste_hover:open(lines, { key = name, title = " " .. name:sub(2, -2) .. " " })
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- `<C-]>` on a reference goes to the code it names, on a collapsed
+-- paste shows what was pasted; anywhere else it is the tag jump it
+-- always was.
 local function jump()
   local buf = vim.api.nvim_get_current_buf()
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+  do
+    local found = vim.api.nvim_buf_get_extmarks(buf, quote_ns, { row, -1 }, { 0, 0 }, { limit = 1 })
+    if show_paste(buf, row, found[1] and sections[mark_key(buf, found[1][1])]) then
+      return
+    end
+  end
   local ref
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, refs_ns, { row, 0 }, { row, -1 }, {})) do
     ref = ref or refs[mark_key(buf, m[1])]
@@ -368,6 +435,13 @@ local function make()
       "next mode for the conversation: read-only, ask, ...",
     },
     {
+      config.keys.steer,
+      function()
+        require("relay").send_queued()
+      end,
+      "send the messages queued now, while it answers",
+    },
+    {
       config.keys.copy,
       function()
         copy()
@@ -377,7 +451,8 @@ local function make()
     {
       "<C-]>",
       jump,
-      "on a path:line or a Read, go to the code; on the files a turn changed, their diff",
+      "on a path:line or a Read, go to the code; on the files a turn changed, their diff;"
+        .. " on a [Pasted text], what was pasted",
     },
     {
       config.keys.revert,
@@ -674,6 +749,7 @@ end
 function M.replay(th, entries, opts)
   for _, e in ipairs(entries) do
     local section = M.start(e.question, {
+      pasted = e.pasted,
       label = e.label,
       file = e.file,
       line = e.line,
@@ -997,8 +1073,39 @@ function M.state(buf)
   return th:busy() and "working" or nil
 end
 
---- The conversations in a list (`common.pick`), to show one: each by
---- its name, what it is doing, the one this tab shows marked.
+--- A conversation as a list of conversations previews it (`common.pick`
+--- lines of segments): `title`, what was asked first and last, and the
+--- last answer, of `entries` (`{ question, answer }`), `first` what was
+--- asked where there are none.
+function M.preview(title, entries, first_asked)
+  local out = {}
+  local function part(heading, text, group)
+    if #out > 0 then
+      table.insert(out, { { "" } })
+    end
+    table.insert(out, { { heading, "Comment" } })
+    for _, l in ipairs(vim.split(vim.trim(text or ""), "\n", { plain = true })) do
+      table.insert(out, { { l, group } })
+    end
+  end
+  if title then
+    table.insert(out, { { title, "Title" } })
+  end
+  local first, last = entries[1], entries[#entries]
+  part("── first message", first and first.question or first_asked, "RelayQuestion")
+  if last and last ~= first then
+    part("── last message", last.question, "RelayQuestion")
+  end
+  if last and last.answer and last.answer ~= "" then
+    part("── last answer", last.answer)
+  end
+  return out
+end
+
+--- The conversations in a list (`common.pick`), to show one, as
+--- `/resume` lists the agent's: each by how long ago it was last
+--- answered and its name, what it is doing and the one this tab shows
+--- marked, and under them a preview of the one under the cursor.
 function M.pick()
   local list = M.conversations()
   if #list == 0 then
@@ -1006,15 +1113,28 @@ function M.pick()
   end
   local here = current(false)
   local STATES = { waiting = { "! ", "DiagnosticWarn" }, working = { "… ", "DiagnosticInfo" } }
+  local function entries(c)
+    return c.thread and c.thread.entries or {}
+  end
   require("common.pick").select(list, {
     prompt = "relay: conversations",
     format = function(c)
+      local last = entries(c)[#entries(c)]
+      local ago = last and last.at and require("common.time").ago(last.at) or ""
       local state = STATES[M.state(c.buf)] or { "  ", "Comment" }
       return {
+        { ("%-4s "):format(ago), "Comment" },
         { c.buf == here and "> " or "  ", "Special" },
         state,
         { vim.fn.strcharpart(M.name(c.buf), 0, 100) },
       }
+    end,
+    preview = function(c)
+      local said = entries(c)
+      if #said == 0 then
+        return { { { "nothing said yet", "Comment" } } }
+      end
+      return M.preview(M.name(c.buf), said)
     end,
   }, function(c)
     if is_answers(c.buf) then
@@ -1702,6 +1822,8 @@ end
 -- typed (the agent's slash commands), and the column it
 -- replaces from; `paste` as `common.paste` takes it, a long paste
 -- collapsed; `unqueue()` the last message queued, taken back, or nil;
+-- `send_queued()` on `steer_key` with nothing typed, those queued sent
+-- now;
 -- `cycle()` on `mode_key`, the conversation's next mode; `fork_key`
 -- turns fork mode on and off, in which what is sent goes to a fork of
 -- the conversation (`on_text(text, shown, { fork = true })`).
@@ -2093,13 +2215,18 @@ function M.draft(opts, on_text)
     if vim.fn.pumvisible() == 1 or row > 1 then
       return pass("<Up>")
     end
+    -- Something typed, or a message brought back and changed: kept,
+    -- not replaced by one from before.
+    local list = sent_list()
+    local now = typed()
+    if vim.trim(now) ~= "" and not (recalled and list[recalled.at] == now) then
+      return pass("<Up>")
+    end
     local queued = opts.unqueue and opts.unqueue()
     if queued then
-      local now = typed()
       recalled = nil
-      return set_text(vim.trim(now) ~= "" and (queued .. "\n" .. now) or queued)
+      return set_text(queued)
     end
-    local list = sent_list()
     local at = recalled and recalled.at or #list + 1
     if at <= 1 then
       return
@@ -2151,7 +2278,11 @@ function M.draft(opts, on_text)
   end
   map("i", opts.submit or "<CR>", send)
   map("n", "<CR>", send)
+  -- With nothing typed, what was queued sent now instead.
   map({ "i", "n" }, opts.steer_key, function()
+    if vim.trim(typed()) == "" and opts.send_queued then
+      return opts.send_queued()
+    end
     send(true)
   end)
   for _, mode in ipairs({ "i", "n" }) do
@@ -2971,7 +3102,15 @@ function M.start(question, about)
     local started = vim.uv.hrtime()
     local lines, hls, new_folds = compose(not still)
     if still then
-      table.insert(lines, queued_under() and "" or waiting())
+      if queued_under() then
+        table.insert(lines, "")
+      else
+        -- Set apart from what came above it by an empty line.
+        if lines[#lines] ~= "" then
+          table.insert(lines, "")
+        end
+        table.insert(lines, waiting())
+      end
     end
     one_line(lines)
     local same = standing(lines, hls, new_folds)
@@ -3200,6 +3339,9 @@ function M.start(question, about)
   local section = {
     buf = buf,
     question = question,
+    -- The pastes collapsed in it and what they stand for
+    -- (`M.pastes_of`), shown on `<C-]>`.
+    pasted = about.pasted,
     thread = about.thread,
     label = about.label,
     file = about.file,

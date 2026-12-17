@@ -373,7 +373,8 @@ return {
     -- now, while the conversation is answering, rather than queue it
     -- for the answer's end. claude takes it in at its next step (after
     -- a tool) or answers it next; an ACP agent has its answer stopped
-    -- and is sent it then.
+    -- and is sent it then. In the answers, or with nothing typed, the
+    -- messages queued sent now instead.
     steer = "<M-CR>",
     -- In the answers buffer: reply to the answer under the cursor, in
     -- its thread (backends with a `session` only). In the review of an

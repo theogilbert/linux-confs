@@ -176,6 +176,10 @@ local function with_input(text, label, fn, draft)
       stop = function()
         return backend.cancel() + require("relay.session").cancel() > 0
       end,
+      -- `keys.steer` with nothing typed: what is queued, sent now.
+      send_queued = function()
+        M.send_queued()
+      end,
       -- `<Up>`: the last message queued for the conversation, back.
       unqueue = function()
         local th = ongoing()
@@ -281,6 +285,7 @@ function post(th, text, shown, opts)
   -- A side question relay answers apart is shown apart.
   local aside = th:aside_of(text) ~= nil
   local section = require("relay.answer").start(display, {
+    pasted = shown and require("relay.answer").pastes_of(shown, text),
     label = aside and "btw · apart from the conversation" or opts.label,
     aside = aside,
     file = opts.file,
@@ -518,8 +523,10 @@ function M.ask(first, last, question)
     if icon and icon ~= "" then
       display = icon .. " " .. display
     end
+    local pasted = shown and require("relay.answer").pastes_of(shown, text)
     shown = display ~= text and display or nil
     local section = require("relay.answer").start(display, {
+      pasted = pasted,
       label = ref,
       file = vim.api.nvim_buf_get_name(buf),
       line = first or cursor,
@@ -617,6 +624,7 @@ function M.chat(first, last, message)
     end
     local th = require("relay.thread").new(nil, { chat = true })
     local section = require("relay.answer").start(shown or text, {
+      pasted = shown and require("relay.answer").pastes_of(shown, text),
       label = sel and sel.label or ("chat · " .. project),
       file = sel and sel.file,
       line = sel and sel.line,
@@ -768,31 +776,8 @@ end
 --- (`common.pick`) in the answers' colours: the title a title, the
 --- headings dim, the messages as questions are.
 function M.preview(s)
-  -- Where its colours are defined, which `/resume` may come before.
-  require("relay.answer")
   local entries = require("relay.transcript").read(s.id)
-  local out = {}
-  local function part(heading, text, group)
-    if #out > 0 then
-      table.insert(out, { { "" } })
-    end
-    table.insert(out, { { heading, "Comment" } })
-    for _, l in ipairs(vim.split(vim.trim(text), "\n", { plain = true })) do
-      table.insert(out, { { l, group } })
-    end
-  end
-  if s.title then
-    table.insert(out, { { s.title, "Title" } })
-  end
-  local first, last = entries[1], entries[#entries]
-  part("── first message", first and first.question or s.first, "RelayQuestion")
-  if last and last ~= first then
-    part("── last message", last.question, "RelayQuestion")
-  end
-  if last and last.answer and last.answer ~= "" then
-    part("── last answer", last.answer)
-  end
-  return out
+  return require("relay.answer").preview(s.title, entries, s.first)
 end
 
 --- Picks up conversation `id` -- claude's, from its files, or an ACP
@@ -877,8 +862,10 @@ end
 
 -- The conversation a mode is set for (`answer.current_thread`), and
 -- the modes it can be in; with none yet, the mode new ones start in.
-local function moded()
-  local th = require("relay.answer").current_thread()
+-- The conversation whose mode is switched, `th` or the one shown, and
+-- its modes.
+local function moded(th)
+  th = th or require("relay.answer").current_thread()
   return th, th and th:modes() or require("relay.session").modes()
 end
 
@@ -917,12 +904,14 @@ function M.mode(name)
   notify("no mode " .. name, vim.log.levels.WARN)
 end
 
---- The next of the conversation's modes, as `<S-Tab>` goes round them.
-function M.cycle_mode()
+--- The next of the conversation's modes, as `<S-Tab>` goes round them:
+--- `th`'s, or the one shown's. The mode it is now in, its id.
+function M.cycle_mode(th)
   if not require("relay.session").spec() then
     return notify(backend.current() .. " has no session, and so no modes", vim.log.levels.WARN)
   end
-  local th, modes = moded()
+  local modes
+  th, modes = moded(th)
   local current = th and th.mode or require("relay.permission").mode()
   if th and th:alive() then
     -- Where the cycle last stopped: an agent's own mode leaves relay's
@@ -935,7 +924,9 @@ function M.cycle_mode()
       at = i
     end
   end
-  set_mode(th, modes[at % #modes + 1])
+  local next = modes[at % #modes + 1]
+  set_mode(th, next)
+  return next.id
 end
 
 --- Mode ids for `:RelayMode`'s completion.
@@ -1007,6 +998,18 @@ function M.backend(name)
     return notify(name .. " is not one of the configured backends", vim.log.levels.WARN)
   end
   switch(name)
+end
+
+--- The messages queued for the conversation shown while it answers,
+--- sent now, as `keys.steer` sends what is typed.
+function M.send_queued()
+  local th = require("relay.answer").current_thread() or ongoing()
+  if not (th and th:busy()) then
+    return notify("nothing is answering")
+  end
+  if th:send_now() == 0 then
+    notify("nothing queued to send now")
+  end
 end
 
 function M.cancel()

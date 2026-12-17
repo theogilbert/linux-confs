@@ -97,9 +97,10 @@ alike. A new one (|:RelayNew|, `/new`, `gn` in the answers) is started
 apart from the others and shown in their place, a fork of the one shown
 (|:RelayFork|, `/fork`, `gb`) goes on from what was said in it, and
 several can work at once. `]a` and `[a` in the answers show the next and previous one, `gl`
-(|:RelayConversations|) lists them by name, their title or else what
-was asked first, `!` before one waiting on you and `…` before one
-working. The pane's header (its window bar) names them too, each by its
+(|:RelayConversations|) lists them as `/resume` does: by how long ago
+each was last answered and its name, its title or else what was asked
+first, `!` before one waiting on you and `…` before one working, with a
+preview of the one under the cursor. The pane's header (its window bar) names them too, each by its
 number, the one shown highlighted, `…` after one working and `!` after
 one waiting on you; where the names do not fit, the others go by their
 numbers alone. Colours: `RelayHeader`, `RelayHeaderCurrent`,
@@ -204,8 +205,10 @@ when Neovim exits; a reply after that resends the thread to a new one.
                         Key: `<leader>rn`.
 
                                                         *:RelayConversations*
-:RelayConversations     Lists the conversations, by name and what each
-                        is doing, to show one in the pane. Key:
+:RelayConversations     Lists the conversations, as `/resume` does: by
+                        when each was last answered, name and what each
+                        is doing, with a preview, to show one in the
+                        pane. Key:
                         `<leader>rl`; `gl` in the answers.
 
                                                                  *:RelayFork*
@@ -322,6 +325,10 @@ next, under its own question (`sent, taken in at the agent's next
 step` meanwhile). An ACP agent cannot take a message mid-turn: its
 answer is stopped and the message sent then. A slash command or a
 message with code sent along is queued as usual.
+
+A message already queued can be sent now the same way: press
+|relay-keys.steer| in the answers, or in the prompt with nothing typed.
+Its `queued` line names the key.
 
 A reply typed while the agent waits for you to allow a tool or an edit
 answers that question instead: the tool is refused, with the reply as
@@ -736,18 +743,22 @@ prompt.style            How an instruction, a question or a reply is
                         kept; with none, it leaves as `<Esc>` does. `:q`
                         drops it, and
                         a question asked meanwhile in the same tab takes
-                        over its text; each tab has its own prompt. `<Up>` on its
-                        first line takes back the last message queued
+                        over its text; each tab has its own prompt. `<Up>`
+                        on the first line of an empty prompt takes back the last message queued
                         for the conversation, to change or drop (not a
                         queued edit, nor one with code sent along);
                         with none queued, it goes back through the
                         messages sent before, the saved conversations'
                         too, and `<Down>` on the last line forward to
-                        what was being typed.
+                        the empty prompt. With something typed it moves
+                        as ever, what was typed kept.
 prompt.paste            A long paste into the prompt shown collapsed,
                         `[Pasted text #1 +42 lines]`, past `lines`
                         lines or `bytes` bytes: the text is sent, the
-                        placeholder is what the answers show. Past
+                        placeholder is what the answers show, `<C-]>`
+                        on it there showing what was pasted, `<BS>`
+                        just after it in the prompt deleting it whole.
+                        Past
                         `file` bytes it is written to a file under
                         `stdpath("cache")/relay/paste` and the agent
                         told where (a session backend; a one-shot one
@@ -853,8 +864,11 @@ keys.redo               In the review: drop the edit and say what to
                         change (|:RelayRevise|). Default `R`.
 keys.mode               In the answers buffer, and in the prompt over it
                         (with the menu up, its previous item): the
-                        conversation's next mode (|:RelayMode|).
-                        Default `<S-Tab>`.
+                        conversation's next mode (|:RelayMode|). Also
+                        in a command's question and an edit's review,
+                        for the conversation asking: the question stays
+                        up, but the edit is accepted as it stands once
+                        the mode is accept edits. Default `<S-Tab>`.
 keys.hide, keys.close   In the answers buffer: close the window, the
                         conversations kept; end the one shown and forget
                         it, after asking through `vim.ui.select`.
@@ -913,8 +927,9 @@ keys.steer                                         *relay-keys.steer*
                         In the prompt over the answers, typing or not:
                         send what is typed now, while the conversation
                         is answering, rather than queue it for the
-                        answer's end (|relay-slash|). Default
-                        `<M-CR>`.
+                        answer's end (|relay-slash|). In the answers,
+                        or with nothing typed: the messages queued sent
+                        now. Default `<M-CR>`.
 
 ==============================================================================
 6. A MODEL ON VLLM                                                *relay-vllm*

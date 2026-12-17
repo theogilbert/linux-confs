@@ -543,6 +543,24 @@ local function load(buf)
   end
 end
 
+-- The next mode of the conversation `req` comes from, as `<S-Tab>` in
+-- the answers: its id.
+local function cycle(req)
+  local th = req.session and require("relay.history").holding(req.session)
+  return require("relay").cycle_mode(th)
+end
+
+-- `keys.mode` in `buf`, a question up: the conversation's mode switched
+-- while it is asked, the question left as it is.
+local function mode_key(buf, req)
+  local key = config.keys.mode
+  if buf and key and key ~= "" and vim.api.nvim_buf_is_valid(buf) then
+    vim.keymap.set("n", key, function()
+      cycle(req)
+    end, { buffer = buf, nowait = true, silent = true, desc = "relay: switch the mode" })
+  end
+end
+
 -- An edit, in the diff review.
 local function review(req, c, item, answer)
   -- A buffer made for a file that is not there yet goes once it is
@@ -583,6 +601,12 @@ local function review(req, c, item, answer)
   end
   local state = require("relay.review").open(buf, new, first, {
     guard = M.GUARD,
+    -- Switched to accept edits, this one is accepted as it stands.
+    on_mode = function(st)
+      if cycle(req) == "acceptEdits" then
+        require("relay.review").accept(st)
+      end
+    end,
     on_comment = th and th:busy() and comment or nil,
     title = ("relay: %s wants to edit this file"):format(req.agent or "the agent"),
     on_accept = function(lines)
@@ -875,6 +899,7 @@ local function confirm(req, granted, item, answer)
     choices = labels(choices),
     guard = M.GUARD,
   })
+  mode_key(buf, req)
   show = still(win, buf)
 end
 

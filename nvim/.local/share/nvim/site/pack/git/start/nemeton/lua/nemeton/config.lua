@@ -386,9 +386,10 @@ return {
     --
     -- Resolving is the end of reading a thread, and the next thing
     -- owed an answer is where the key in the hand was about to go
-    -- anyway; the pane follows, as it follows `]m`. Reopening is the
-    -- start of reading one and stays put. `false` stays put either
-    -- way.
+    -- anyway; the pane follows, as it follows `]m`. Not while another
+    -- thread on the same line is still open: that is in the pane being
+    -- read, and the cursor goes to it. Reopening is the start of
+    -- reading one and stays put. `false` stays put either way.
     resolve_next = true,
 
     -- Whether a markdown link is drawn as the words it was given rather
@@ -1641,6 +1642,7 @@ return {
       -- a comment on the old side of the diff is about code the branch
       -- does not have to patch.
       suggest = "<C-b>",
+      help = "g?", -- every key above, in a float
     },
   },
 

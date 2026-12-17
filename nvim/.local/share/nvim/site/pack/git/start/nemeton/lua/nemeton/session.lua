@@ -2429,15 +2429,31 @@ local function stops()
   return out
 end
 
+--- Where the cursor was when the walk last landed on a conversation on
+--- the merge request as a whole, which moves no cursor: see `standing`.
+local left_at
+
 --- Which stop the walk is standing on, if it is standing on one: the
 --- one the pane holds, while the cursor is still where the walk left
 --- it. The pane holds still while the cursor wanders, so a cursor that
---- has wandered off is asked instead -- see `M.jump`.
+--- has wandered off is asked instead -- see `M.jump`. That goes for a
+--- conversation on no line too: the cursor did not move to get there,
+--- so one that has moved since has gone somewhere to walk on from.
 local function standing(list, path, row)
   local pane = require("nemeton.pane")
   local at = pane.is_open() and pane.at
   if not at then
     return nil
+  end
+  if at.thread and path then
+    if
+      not left_at
+      or left_at.thread ~= at.thread
+      or left_at.buf ~= vim.api.nvim_get_current_buf()
+      or left_at.row ~= row
+    then
+      return nil
+    end
   end
   for i, s in ipairs(list) do
     if at.thread then
@@ -2496,9 +2512,7 @@ function M.jump(dir)
   local i = standing(list, path, row)
   local by_owed = M.walk_order() == "owed"
   if not i and path and by_owed then
-    -- Ordered by what is owed, "after the cursor" means nothing: on a
-    -- marker the walk goes on from it, and anywhere else it starts
-    -- again from the most owed.
+    -- Ordered by what is owed, on a marker the walk goes on from it.
     for j, s in ipairs(list) do
       if s.path == path and s.row == row then
         i = j
@@ -2508,9 +2522,19 @@ function M.jump(dir)
   end
   if i then
     target = list[(i - 1 + dir) % #list + 1]
-  elseif not path or by_owed then
+  elseif not path then
     target = dir > 0 and list[1] or list[#list]
   else
+    -- Anywhere else the cursor says where to start, whatever the
+    -- order: `[m` is the conversation above where you are, and one
+    -- that is the most owed but three files away is not that. From
+    -- there the walk goes on in its own order.
+    if by_owed then
+      list = vim.list_slice(list)
+      table.sort(list, function(a, b)
+        return a.at < b.at
+      end)
+    end
     -- The overall conversations are before every file.
     local function after(s)
       return s.path and (s.path > path or (s.path == path and s.row > row))
@@ -2540,6 +2564,7 @@ function M.jump(dir)
   if target.thread then
     local pane = require("nemeton.pane")
     local at = { thread = target.thread.id }
+    left_at = { thread = at.thread, buf = vim.api.nvim_get_current_buf(), row = row }
     if pane.is_open() then
       pane.at = at
       pane.render()
@@ -2568,6 +2593,24 @@ function M.jump(dir)
   read_here(target.line)
   centre(win, target.path, target.line, landed)
   return target.line
+end
+
+--- Another conversation on the line `thread` is on that is still open,
+--- if there is one.
+function M.open_beside(thread)
+  for _, by_line in pairs(M.current and M.current.by_file or {}) do
+    for _, list in pairs(by_line) do
+      if vim.tbl_contains(list, thread) then
+        for _, t in ipairs(list) do
+          if t ~= thread and not t.resolved then
+            return t
+          end
+        end
+        return nil
+      end
+    end
+  end
+  return nil
 end
 
 --- `]m` from wherever the review is being read: the window the cursor

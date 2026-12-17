@@ -1247,8 +1247,9 @@ a refusal putting it back: the verdict is the reviewer's own, and four
 round trips between the key and the tick was a key that seemed not to
 work. And it moves on, to the next thread owed an answer, the way `]m`
 would, since resolving is the end of reading a thread; reopening is the
-start of one and stays put. `comments.resolve_next = false` stays put
-either way.
+start of one and stays put. Where another thread on the same line is
+still open, it stays on that one instead. `comments.resolve_next =
+false` stays put either way.
 
 `+` reacts |nemeton-reactions|, and reacting again with the same emoji
 takes it back -- which is GitLab's own gesture and the only one there
@@ -1289,11 +1290,13 @@ files within each of these:
   5. one where you spoke last;
   6. a resolved one, where those are stops at all.
 
-From a line that is not one of them it starts again at the top of that
-list; from one that is, it goes on from there. "What is waiting on me
+From a line that is one of them it goes on from there in that order.
+From a line that is not, it starts from the cursor: `]m` goes to the
+first one below it and `[m` to the first one above, by file and line,
+and the walk goes on in its order from that one. "What is waiting on me
 first", unticked, is the order of the files instead -- the merge
-request's own conversations, then file by file and line by line, from
-wherever the cursor is -- and the header says `· by file`.
+request's own conversations, then file by file and line by line -- and
+the header says `· by file`.
 `comments.walk_order = "file"` starts the session that way.
 
 `q` is `<leader>mx` from inside: while the pane is open it is what

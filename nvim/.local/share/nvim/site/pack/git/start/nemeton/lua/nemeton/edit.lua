@@ -471,7 +471,14 @@ function M.resolve(thread)
   thread.resolved = want
   session.redraw_all()
   if want and config.comments.resolve_next then
-    session.walk_on()
+    -- Not on past a conversation still open on the same line: the pane
+    -- is showing it, and walking on would step over it unread.
+    local beside = session.open_beside(thread)
+    if beside then
+      require("nemeton.pane").focus(beside)
+    else
+      session.walk_on()
+    end
   end
   glab.resolve(mr.root, mr.iid, thread.id, want, function(data, err)
     if not data then

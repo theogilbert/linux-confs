@@ -312,34 +312,48 @@ function M.open(opts)
   -- This is what <C-s> and `:w` both do.
   local submit = finish(first)
 
-  vim.keymap.set({ "n", "i" }, k.keep, submit, {
-    buffer = buf,
-    desc = posts and "nemeton: post this comment" or "nemeton: keep this comment for the review",
-  })
-  vim.keymap.set("n", k.cancel, close, { buffer = buf, desc = "nemeton: discard this comment" })
-  if second and k.post ~= "" then
-    vim.keymap.set({ "n", "i" }, k.post, finish(second), {
-      buffer = buf,
-      desc = posts and "nemeton: keep this comment for the review instead"
-        or "nemeton: post this comment now",
+  -- In one list, so that `g?` can read it back: the composer is the
+  -- window a review is written in, and the second way out and the
+  -- suggestion are keys nobody finds by looking at a split of prose.
+  local bindings = {
+    {
+      k.keep,
+      submit,
+      posts and "post this comment" or "keep this comment for the review",
+      mode = { "n", "i" },
+    },
+  }
+  if second then
+    table.insert(bindings, {
+      k.post,
+      finish(second),
+      posts and "keep this comment for the review instead" or "post this comment now",
+      mode = { "n", "i" },
     })
   end
+  -- The lines the comment is about, as the block that would replace
+  -- them. Bound only when the caller passed some: see `keys.compose`.
+  -- Insert mode alone: normal-mode `<C-b>` is page-up, and this window
+  -- has no business taking a motion.
+  if opts.suggest and #opts.suggest > 0 then
+    table.insert(bindings, {
+      k.suggest,
+      function()
+        insert_block(window, buf, require("nemeton.threads").suggestion_body(opts.suggest))
+      end,
+      "suggest a change to these lines (insert mode)",
+      mode = "i",
+    })
+  end
+  table.insert(bindings, { k.cancel, close, "discard this comment" })
+  require("nemeton.detail").bind(buf, bindings, k.help, " composer keys ")
+
   -- `:w` too -- writing is what the muscle memory does in a buffer that
   -- looks like this one, and `acwrite` means we get told about it.
   vim.api.nvim_create_autocmd("BufWriteCmd", {
     buffer = buf,
     callback = submit,
   })
-
-  -- The lines the comment is about, as the block that would replace
-  -- them. Bound only when the caller passed some: see `keys.compose`.
-  if opts.suggest and #opts.suggest > 0 and k.suggest and k.suggest ~= "" then
-    -- Insert mode alone: see `keys.compose`. Normal-mode `<C-b>` is
-    -- page-up, and this window has no business taking a motion.
-    vim.keymap.set("i", k.suggest, function()
-      insert_block(window, buf, require("nemeton.threads").suggestion_body(opts.suggest))
-    end, { buffer = buf, desc = "nemeton: suggest a change to these lines" })
-  end
 
   -- A new comment starts in insert mode, where you were going anyway.
   -- One that arrives with text in it does not: the cursor belongs at

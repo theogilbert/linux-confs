@@ -579,6 +579,20 @@ function M.render()
   vim.wo[M.win].winbar = head
 end
 
+--- Puts the pane's cursor on the first line of `thread`, where the pane
+--- is drawing it.
+function M.focus(thread)
+  if not valid() then
+    return
+  end
+  for i = 1, vim.api.nvim_buf_line_count(M.buf) do
+    if rows[i] == thread then
+      vim.api.nvim_win_set_cursor(M.win, { i, 0 })
+      return
+    end
+  end
+end
+
 --- Shows whatever the cursor in `win` is standing on, and says whether
 --- that was a thread. It is not one most of the time -- a review is
 --- read and answered from the code -- and then the pane is left showing

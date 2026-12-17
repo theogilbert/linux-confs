@@ -29,13 +29,16 @@ end
 
 local function fzf_select(fzf, items, rows, opts, cb)
   local prompt = opts.prompt or "pick"
-  local entries, widest = {}, 0
-  for i, segs in ipairs(rows) do
-    local text = vim.tbl_map(function(s)
+  -- Segments as text fzf colours, `--ansi`.
+  local function ansi(segs)
+    return table.concat(vim.tbl_map(function(s)
       local t, group = s[1] or s.text or "", s[2] or s.hl
       return (group and t ~= "") and fzf.utils.ansi_from_hl(group, t) or t
-    end, segs)
-    entries[i] = i .. "\t" .. table.concat(text)
+    end, segments_of(segs)))
+  end
+  local entries, widest = {}, 0
+  for i, segs in ipairs(rows) do
+    entries[i] = i .. "\t" .. ansi(segs)
     widest = math.max(widest, vim.fn.strdisplaywidth(M.plain(segs)))
   end
   local function chosen(selected)
@@ -74,7 +77,10 @@ local function fzf_select(fzf, items, rows, opts, cb)
     preview = function(selected)
       local item, idx = chosen(selected)
       local text = item and opts.preview(item, idx) or ""
-      return type(text) == "table" and table.concat(text, "\n") or text
+      if type(text) ~= "table" then
+        return text
+      end
+      return table.concat(vim.tbl_map(ansi, text), "\n")
     end
     fzf_opts["--preview-window"] = "down,60%,wrap"
     winopts.height = math.floor(vim.o.lines * 0.8)
@@ -100,7 +106,8 @@ end
 --- `opts.fzf`     -- false to go to `vim.ui.select` even with fzf-lua
 --- `opts.actions` -- `{ ["ctrl-x"] = f(item, index) }`, more fzf keys
 --- `opts.preview` -- `f(item, index)` -> text or lines, shown under the
----                   rows for the one under the cursor; fzf-lua only
+---                   rows for the one under the cursor; fzf-lua only.
+---                   A line may be segments, as `format` gives them
 --- `opts.winopts` -- over the fzf window's own
 function M.select(items, opts, cb)
   opts = opts or {}

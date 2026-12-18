@@ -119,6 +119,18 @@ vim.opt.splitbelow = true
 -- Preview substitutions live, as you type!
 vim.opt.inccommand = "split"
 
+-- The preview runs the substitution over its whole range and lists every
+-- matching line, which makes typing `:%s/...` crawl in a large buffer. There,
+-- go without it: 'incsearch' still highlights the matches in view.
+local inccommand_max_lines = 10000
+vim.api.nvim_create_autocmd("CmdlineEnter", {
+	group = vim.api.nvim_create_augroup("large-buffer-inccommand", { clear = true }),
+	pattern = ":",
+	callback = function()
+		vim.o.inccommand = vim.api.nvim_buf_line_count(0) > inccommand_max_lines and "" or "split"
+	end,
+})
+
 -- Clear the search highlight left behind once a substitution is executed
 local substitute_cmds = { substitute = true, ["&"] = true, ["&&"] = true, ["~"] = true, smagic = true, snomagic = true, global = true, vglobal = true }
 vim.api.nvim_create_autocmd("CmdlineLeave", {

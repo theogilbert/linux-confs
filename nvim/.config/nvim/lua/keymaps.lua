@@ -291,7 +291,13 @@ vim.keymap.set("n", "<leader>do", dap.step_out, { desc = "[S]tep [o]ut" })
 vim.keymap.set("n", "<leader>dt", dap.run_to_cursor, { desc = "Run [t]o cursor" })
 vim.keymap.set("n", "<leader>du", dap.up, { desc = "Move [U]p the stack" })
 vim.keymap.set("n", "<leader>dd", dap.down, { desc = "Move [D]own the stack" })
-vim.keymap.set({"n", "v"}, "<leader>de", dapui.eval, { desc = "[E]valuate expression" })
+vim.keymap.set({"n", "v"}, "<leader>de", function()
+    -- Elsewhere, e.g. in dap-ui panes, the word under the cursor is no python
+    -- expression (an expand icon errors with "invalid non-printable character").
+    if vim.bo.filetype == "python" then
+        dapui.eval()
+    end
+end, { desc = "[E]valuate expression" })
 vim.keymap.set({"n", "v"}, "<leader>dE", require("utilities.dap").peek_string_value, { desc = "[E]valuate expression (multiline string)" })
 vim.keymap.set("n", "<leader>dc", dap.focus_frame, { desc = "Focus [c]urrent frame" })
 

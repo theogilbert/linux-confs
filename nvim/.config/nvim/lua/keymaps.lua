@@ -252,6 +252,7 @@ vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
 })
 
 vim.keymap.set("n", "<leader>Of", require("utilities.focus").toggle, { desc = "Toggle focus mode (dim outside current function)" })
+vim.keymap.set("n", "<leader>Op", require("profiler").toggle, { desc = "Toggle [p]rofiling (report in ~/nvim-profile-*.txt)" })
 
 local api = require("nvim-tree.api")
 

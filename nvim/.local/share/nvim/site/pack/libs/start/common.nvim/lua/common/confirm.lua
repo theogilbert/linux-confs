@@ -161,6 +161,34 @@ local function finish(index)
   end
 end
 
+-- The keys that do nothing in the window, but for those it maps to
+-- something (`ask`): every printable one, each ctrl key, and the
+-- special keys and clicks that would run a command or leave it.
+local INERT = { "<Space>", "<BS>", "<Del>", "<Insert>", "<Home>", "<End>", "<F1>" }
+for b = 33, 126 do
+  local c = string.char(b)
+  if not c:find("[jk]") then
+    table.insert(
+      INERT,
+      c == "<" and "<lt>" or c == "|" and "<Bar>" or c == "\\" and "<Bslash>" or c
+    )
+  end
+end
+for b = ("a"):byte(), ("z"):byte() do
+  local c = string.char(b)
+  -- Scrolling a question taller than the editor.
+  if not c:find("[deuyfbi]") then
+    table.insert(INERT, "<C-" .. c .. ">")
+  end
+end
+vim.list_extend(INERT, { "<C-^>", "<C-]>", "<C-\\>" })
+for _, m in ipairs({ "Left", "Right", "Middle" }) do
+  for _, k in ipairs({ "Mouse", "Release", "Drag" }) do
+    table.insert(INERT, "<" .. m .. k .. ">")
+  end
+  table.insert(INERT, "<2-" .. m .. "Mouse>")
+end
+
 --- Dismissed: answered with nil.
 function M.cancel()
   finish(nil)
@@ -186,7 +214,7 @@ end
 ---                   types, the next letters are not an answer
 ---
 --- `h`/`l`, `<Tab>`/`<S-Tab>` and the arrows move which answer `<CR>`
---- gives.
+--- gives. Any other key does nothing, but scrolling.
 function M.ask(question, cb, opts)
   if M.win then
     M.cancel()
@@ -323,6 +351,12 @@ function M.ask(question, cb, opts)
 
   local function map(lhs, fn)
     vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true, silent = true })
+  end
+  -- Any other key does nothing: one that would leave the window (`<C-w>`,
+  -- `<C-o>`, `:`, a click elsewhere) would dismiss the question, which is
+  -- an answer of its own, not a stray key. Scrolling a tall one stays.
+  for _, lhs in ipairs(INERT) do
+    map(lhs, "<Nop>")
   end
   local function move(by)
     return function()

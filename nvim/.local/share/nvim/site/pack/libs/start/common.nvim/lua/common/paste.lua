@@ -185,10 +185,10 @@ function M.attach(buf, opts)
   -- undone as typing is.
   vim.keymap.set("i", "<BS>", function()
     local col = vim.api.nvim_win_get_cursor(0)[2]
-    local before = vim.api.nvim_get_current_line():sub(1, col)
+    local typed = vim.api.nvim_get_current_line():sub(1, col)
     if handle.here() then
       for _, p in ipairs(handle.pasted) do
-        if before:sub(-#p.shown) == p.shown then
+        if typed:sub(-#p.shown) == p.shown then
           return ("<BS>"):rep(vim.fn.strchars(p.shown))
         end
       end

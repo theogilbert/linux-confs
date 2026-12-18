@@ -39,7 +39,9 @@ end
 
 --- Watches `buf` for long pastes, and collapses each into a
 --- placeholder. Returns a handle: `expand(text)` is `text` with each
---- placeholder still in it as what it stands for, `detach()` stops.
+--- placeholder still in it as what it stands for, `under_cursor()` the
+--- paste whose placeholder the cursor is on (for `show`), `detach()`
+--- stops.
 ---
 --- `opts.lines`, `opts.bytes` -- past either, a paste is collapsed (5,
 ---                              800)
@@ -98,16 +100,17 @@ function M.attach(buf, opts)
     end
     local n = #handle.pasted + 1
     local shown, stands = ("[Pasted text #%d +%d lines]"):format(n, #lines), all
+    local file
     if o.file and #all > o.file then
       vim.fn.mkdir(o.dir, "p")
       local name = ("paste-%s-%d.txt"):format(os.date("%Y%m%d-%H%M%S"), n)
       local path = o.dir .. "/" .. name
       if vim.fn.writefile(vim.split(all, "\n", { plain = true }), path) == 0 then
-        shown = ("[Pasted into %s +%d lines]"):format(name, #lines)
+        shown, file = ("[Pasted into %s +%d lines]"):format(name, #lines), path
         stands = ("[the pasted text, %d lines, is in the file %s]"):format(#lines, path)
       end
     end
-    table.insert(handle.pasted, { shown = shown, text = stands })
+    table.insert(handle.pasted, { shown = shown, text = stands, file = file })
     local row, col, end_row, end_col = unpack(range)
     vim.api.nvim_buf_set_text(buf, row, col, end_row, end_col, { shown })
     vim.api.nvim_buf_set_extmark(buf, ns, row, col, {
@@ -196,6 +199,30 @@ function M.attach(buf, opts)
     return "<BS>"
   end, { buffer = buf, expr = true, nowait = true, desc = "delete, a pasted text whole" })
 
+  -- The paste whose placeholder the cursor is on, in the rows typed
+  -- in; nil where there is none.
+  function handle.under_cursor()
+    if vim.api.nvim_get_current_buf() ~= buf or not handle.here() then
+      return nil
+    end
+    local line = vim.api.nvim_get_current_line()
+    local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+    for _, p in ipairs(handle.pasted) do
+      local from = 1
+      while true do
+        local a, b = line:find(p.shown, from, true)
+        if not a then
+          break
+        end
+        if col >= a and col <= b then
+          return p
+        end
+        from = b + 1
+      end
+    end
+    return nil
+  end
+
   function handle.expand(s)
     for _, p in ipairs(handle.pasted) do
       local a, b = s:find(p.shown, 1, true)
@@ -219,6 +246,77 @@ function M.attach(buf, opts)
 
   attached[buf] = handle
   return handle
+end
+
+-- What `show` puts up: one at a time, whichever buffer it is for.
+local hover = nil
+
+--- Shows `p`, a paste as a handle keeps it (`{ shown, text, file }`),
+--- in a hover under the cursor, on its placeholder: what was pasted,
+--- or what is in the file it went to. Pressed again, goes into it.
+--- True when it goes into it, which leaves the window.
+---
+--- Up while the cursor is on the placeholder or just after it, rather
+--- than until it moves at all: `<C-o>` from insert mode moves it there
+--- and back, leaving insert mode and coming back into it, around each
+--- press. From there too it is put up once insert mode is back.
+function M.show(p)
+  hover = hover or require("common.hover").new()
+  local going = hover:is_open()
+    and hover.key == p.shown
+    and vim.api.nvim_get_current_win() ~= hover.win
+  local buf = vim.api.nvim_get_current_buf()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  local line = vim.api.nvim_get_current_line()
+  local first, last = 0, #line
+  local from = 1
+  while true do
+    local a, b = line:find(p.shown, from, true)
+    if not a then
+      break
+    end
+    if col + 1 >= a and col + 1 <= b then
+      first, last = a - 1, b
+      break
+    end
+    from = b + 1
+  end
+  local function put()
+    if going then
+      -- Typing in a float that cannot be typed in is no use.
+      if hover:enter(p.shown) then
+        vim.cmd("stopinsert")
+      end
+      return
+    end
+    local file = p.file or p.text:match("is in the file (.-)%]$")
+    local lines = file and vim.fn.filereadable(file) == 1 and vim.fn.readfile(file)
+      or vim.split(p.text, "\n", { plain = true })
+    local win = hover:open(lines, {
+      key = p.shown,
+      title = " " .. p.shown:sub(2, -2) .. " ",
+      events = { "InsertCharPre", "BufLeave", "WinScrolled" },
+    })
+    vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI" }, {
+      buffer = buf,
+      callback = function()
+        if hover.win ~= win then
+          return true
+        end
+        local r, c = unpack(vim.api.nvim_win_get_cursor(0))
+        if r ~= row or c < first or c > last then
+          hover:close()
+          return true
+        end
+      end,
+    })
+  end
+  if vim.api.nvim_get_mode().mode:find("^ni") then
+    vim.schedule(put)
+  else
+    put()
+  end
+  return going
 end
 
 -- Where a paste not yet made goes: at the cursor, after it in normal

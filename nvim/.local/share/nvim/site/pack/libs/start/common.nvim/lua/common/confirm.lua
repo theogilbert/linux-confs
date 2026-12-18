@@ -210,11 +210,37 @@ end
 --- `opts.hl`      -- `{ text, key, choice, selected }` over the
 ---                   `CommonConfirm*` groups
 --- `opts.guard`   -- milliseconds the keys that answer or dismiss it do
----                   nothing for once it is up: asked while the user
----                   types, the next letters are not an answer
+---                   nothing for once it is up, and for as long as keys
+---                   keep coming closer together than that (`M.guard`):
+---                   asked while the user types, the next letters are
+---                   not an answer
 ---
 --- `h`/`l`, `<Tab>`/`<S-Tab>` and the arrows move which answer `<CR>`
 --- gives. Any other key does nothing, but scrolling.
+--- A guard over keys asked for while the user may be typing: `held()`
+--- is true for `ms` from now, and for as long after as their keys keep
+--- coming less than `ms` apart. Someone typing on when a question comes
+--- up has not seen it, however long they type; a pause is them looking
+--- at it, after which it is over for good, so that a key moving the
+--- choice and `<CR>` straight after it are not held.
+function M.guard(ms)
+  local till = vim.uv.now() + ms
+  local watch = vim.api.nvim_create_namespace("")
+  vim.on_key(function(_, typed)
+    local now = vim.uv.now()
+    if now >= till then
+      vim.schedule(function()
+        vim.on_key(nil, watch)
+      end)
+    elseif typed ~= "" then
+      till = now + ms
+    end
+  end, watch)
+  return function()
+    return vim.uv.now() < till
+  end
+end
+
 function M.ask(question, cb, opts)
   if M.win then
     M.cancel()
@@ -370,10 +396,10 @@ function M.ask(question, cb, opts)
   for _, lhs in ipairs({ "h", "<Left>", "<S-Tab>" }) do
     map(lhs, move(-1))
   end
-  local opened = vim.uv.now()
+  local held = opts.guard and M.guard(opts.guard)
   local function guarded(fn)
     return function()
-      if opts.guard and vim.uv.now() - opened < opts.guard then
+      if held and held() then
         return
       end
       fn()

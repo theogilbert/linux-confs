@@ -543,6 +543,25 @@ function M.open(opts, cb)
     end
   end
   map("n", "<CR>", M.accept)
+  -- On a placeholder, what was pasted (`paste.show`);
+  -- `<C-o>` first from insert mode. Anywhere else the key as ever.
+  if pasting then
+    for _, key in ipairs({ "K", "<C-]>" }) do
+      map("n", key, function()
+        local p = pasting and pasting.under_cursor()
+        if not p then
+          local ok, err = pcall(vim.cmd.normal, { vim.keycode(key), bang = true })
+          if not ok then
+            vim.notify((err:gsub("^Vim[^:]*:", "")), vim.log.levels.ERROR)
+          end
+          return
+        end
+        -- Going into it is not leaving the prompt: back with `q`.
+        away = true
+        away = paste_watch.show(p)
+      end)
+    end
+  end
   for _, key in ipairs(submit) do
     map("i", key, M.accept)
   end

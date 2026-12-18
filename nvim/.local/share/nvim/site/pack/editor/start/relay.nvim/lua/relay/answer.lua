@@ -32,10 +32,11 @@ local PLAN = {
 }
 
 local OUTPUT = 20
+-- And the characters of each of those lines.
+local OUTPUT_COLUMNS = 500
 local ns = vim.api.nvim_create_namespace("relay.answer")
 -- The spinner before the waiting line: drawn, not text, so turning it
 -- touches no line and the line reads the same in the buffer.
-local spin_ns = vim.api.nvim_create_namespace("relay.answer.spinner")
 local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 -- How often it turns, in milliseconds.
 local SPIN_MS = 100
@@ -63,8 +64,10 @@ hl.define({
   RelayHeaderOther = { link = "TabLine" },
   RelayHeaderWorking = { link = "DiagnosticInfo" },
   RelayHeaderWaiting = { link = "DiagnosticWarn" },
-  -- The prompt in fork mode: what it sends goes to a fork.
+  -- The prompt in fork mode: what it sends goes to a fork; in new
+  -- mode, to a new conversation.
   RelayForkMode = { link = "DiagnosticWarn" },
+  RelayNewMode = { link = "DiagnosticInfo" },
   -- The question being typed: its own background, the text as typed.
   RelayDraft = { link = "CursorLine" },
   RelayDraftPrompt = { link = "Comment" },
@@ -449,6 +452,23 @@ local function make()
       "copy the code block or command under the cursor, else the answer's nearest",
     },
     {
+      "K",
+      function()
+        local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+        local found = vim.api.nvim_buf_get_extmarks(
+          buf,
+          quote_ns,
+          { row, -1 },
+          { 0, 0 },
+          { limit = 1 }
+        )
+        if not show_paste(buf, row, found[1] and sections[mark_key(buf, found[1][1])]) then
+          vim.cmd("normal! K")
+        end
+      end,
+      "on a [Pasted text], what was pasted, as <C-]> shows it",
+    },
+    {
       "<C-]>",
       jump,
       "on a path:line or a Read, go to the code; on the files a turn changed, their diff;"
@@ -642,8 +662,8 @@ local function make()
       end
     end,
   })
-  -- Its answers with tables drawn again to the pane's new width, once
-  -- it has stopped changing: shown first, or resized.
+  -- Its answers drawn again to the pane's new width, once it has
+  -- stopped changing: shown first, or resized.
   local width, settling
   vim.api.nvim_create_autocmd({ "WinResized", "VimResized", "BufWinEnter" }, {
     group = vim.api.nvim_create_augroup("relay.answer.resize." .. buf, { clear = true }),
@@ -788,15 +808,16 @@ end
 usage.on_change(redraw)
 require("relay.session").on_change(redraw)
 
--- The pane's window options. Prose, not code: wrapped, no gutter
+-- The pane's window options. Not wrapped: what is written in it is
+-- broken to its width but for code, which scrolls sideways. No gutter
 -- beside it. Each tool call and thinking folded to its first line,
 -- drawn as it is (`foldtext` empty), until opened.
 local function pane_options()
   return {
-    wrap = true,
+    wrap = false,
     linebreak = true,
-    -- A question's lines, and a list item's, wrapped under their text
-    -- rather than under the `> ` or the bullet ('formatlistpat').
+    -- Were it wrapped: a question's lines, and a list item's, under
+    -- their text rather than under the `> ` or the bullet.
     breakindent = true,
     breakindentopt = "list:-1",
     -- Set again on each conversation shown in the pane: a buffer new
@@ -929,13 +950,15 @@ function M.reset()
   return shown
 end
 
---- Ends the conversation of this tab, after asking through
---- `vim.ui.select` (not with `opts.ask = false`): its agent stopped,
---- its buffer wiped and nothing of it kept for the next session. The
---- windows that showed it show the one before it, or the one after,
---- where there is another; the pane is closed where there is none.
+--- Ends the conversation of this tab, or `opts.buf`, after asking
+--- through `vim.ui.select` (not with `opts.ask = false`): its agent
+--- stopped, its buffer wiped and nothing of it kept for the next
+--- session. The windows that showed it show the one before it, or the
+--- one after, where there is another; the pane is closed where there
+--- is none. `opts.after()` once answered, closed or not.
 function M.close(opts)
-  local buf = current(false)
+  opts = opts or {}
+  local buf = opts.buf or current(false)
   if not buf then
     return
   end
@@ -960,8 +983,9 @@ function M.close(opts)
     end
     vim.api.nvim_buf_delete(buf, { force = true })
   end
-  if opts and opts.ask == false then
-    return finish()
+  if opts.ask == false then
+    finish()
+    return opts.after and opts.after()
   end
   -- Through `vim.ui.select`, so it is asked as the user's other
   -- choices are.
@@ -970,6 +994,9 @@ function M.close(opts)
   }, function(choice)
     if choice == "Yes" then
       finish()
+    end
+    if opts.after then
+      opts.after()
     end
   end)
 end
@@ -1106,6 +1133,8 @@ end
 --- `/resume` lists the agent's: each by how long ago it was last
 --- answered and its name, what it is doing and the one this tab shows
 --- marked, and under them a preview of the one under the cursor.
+--- `keys.close_listed` ends the one under the cursor, as `M.close`
+--- does, and lists them again.
 function M.pick()
   local list = M.conversations()
   if #list == 0 then
@@ -1116,8 +1145,23 @@ function M.pick()
   local function entries(c)
     return c.thread and c.thread.entries or {}
   end
+  local actions = {}
+  local close_key = config.keys.close_listed
+  if close_key and close_key ~= "" then
+    actions[close_key] = function(c)
+      M.close({
+        buf = c.buf,
+        after = function()
+          if #M.conversations() > 0 then
+            M.pick()
+          end
+        end,
+      })
+    end
+  end
   require("common.pick").select(list, {
     prompt = "relay: conversations",
+    actions = actions,
     format = function(c)
       local last = entries(c)[#entries(c)]
       local ago = last and last.at and require("common.time").ago(last.at) or ""
@@ -1142,6 +1186,12 @@ function M.pick()
     end
   end)
 end
+
+-- What the prompt shows while in each mode, and its highlight.
+M.MODES = {
+  fork = { "⑂ fork", "RelayForkMode" },
+  new = { "+ new", "RelayNewMode" },
+}
 
 --- Starts a new conversation, empty, shown in this tab's pane in place
 --- of the one it showed: what is asked next goes to it. Its buffer.
@@ -1474,6 +1524,178 @@ local function unparsed(buf)
   end
   pcall(parser.set_included_regions, parser, regions)
 end
+-- The columns the pane shows text in, where `buf` is shown, else
+-- about what a split of the editor would be: what answers are broken
+-- to.
+local function text_width(buf)
+  local win = vim.fn.bufwinid(buf)
+  if win == -1 then
+    win = vim.fn.win_findbuf(buf)[1] or -1
+  end
+  if win == -1 then
+    return math.floor(vim.o.columns / 2) - 1
+  end
+  local info = vim.fn.getwininfo(win)[1]
+  return vim.api.nvim_win_get_width(win) - (info and info.textoff or 0) - 1
+end
+
+-- The rows that are code, by the line highlight over them: never broken.
+local CODE_ROWS = { RelayCodeBlock = true, RelayDiffAdd = true, RelayDiffDelete = true }
+
+-- Where a broken line goes on under: past its indent, and a quote's,
+-- a list's or a tool's marker.
+local HANG = [[^\s*\(> \|[-*+•☐☑◐●○∴⚠⎿✎≡]\s\+\|\d\+[.)]\s\+\)\=]]
+
+-- `line` broken to `width` columns, at spaces where it can be: nil where
+-- it fits, else its pieces as `{ from, to, hang }`, the bytes of `line`
+-- each holds (from 0, `to` past the end) and the spaces put before it.
+-- The spaces a line is broken at go. In one pass over the line: one
+-- an agent or a tool sent of megabytes is broken as fast as it is read.
+local function pieces(line, width)
+  if width < 8 or #line <= width or vim.api.nvim_strwidth(line) <= width then
+    return nil
+  end
+  local lead = math.max(vim.fn.matchend(line, HANG), 0)
+  local hang = vim.api.nvim_strwidth(line:sub(1, lead))
+  hang = hang <= width / 2 and (" "):rep(hang) or ""
+  -- Not inside a collapsed paste's placeholder, found by its text.
+  local whole = {}
+  for a, b in line:gmatch("()" .. PASTED .. "()") do
+    table.insert(whole, { a, b })
+  end
+  local function inside(i)
+    for _, w in ipairs(whole) do
+      if i > w[1] and i < w[2] then
+        return true
+      end
+    end
+  end
+  local out, n = {}, #line
+  -- The piece from `start` (bytes from 1), `used` columns of it up to
+  -- `i`, and the last space in it it can be broken at.
+  local start, room, used, space = 1, width, 0, nil
+  local i = 1
+  while i <= n do
+    local byte = line:byte(i)
+    local len = byte < 0x80 and 1
+      or byte >= 0xF0 and 4
+      or byte >= 0xE0 and 3
+      or byte >= 0xC0 and 2
+      or 1
+    local w = byte < 0x80 and 1 or vim.api.nvim_strwidth(line:sub(i, i + len - 1))
+    if used + w > room and used > 0 then
+      local stop, after = i - 1, i
+      if space then
+        -- Before all the spaces there, after them for the next piece.
+        stop = space - 1
+        while stop > start and line:byte(stop) == 32 do
+          stop = stop - 1
+        end
+        after = space + 1
+        while line:byte(after) == 32 do
+          after = after + 1
+        end
+      end
+      table.insert(out, { from = start - 1, to = stop, hang = #out > 0 and hang or "" })
+      start, room, space = after, width - #hang, nil
+      if after > i then
+        i, used = after, 0
+      else
+        used = after < i and vim.api.nvim_strwidth(line:sub(after, i - 1)) or 0
+      end
+    else
+      local floor = start == 1 and lead or 0
+      if byte == 32 and i >= start + floor + 1 and not inside(i) then
+        space = i
+      end
+      used, i = used + w, i + len
+    end
+  end
+  table.insert(out, { from = start - 1, to = n, hang = #out > 0 and hang or "" })
+  return out
+end
+
+-- A question as the answers quote it, `> ` before each of its lines,
+-- broken to `width` under the text: the pane does not wrap.
+local function quoted(question, width)
+  local out = {}
+  for _, line in ipairs(vim.split(question, "\n", { plain = true })) do
+    line = "> " .. line
+    local cut = pieces(line, width)
+    if cut then
+      for _, p in ipairs(cut) do
+        table.insert(out, p.hang .. line:sub(p.from + 1, p.to))
+      end
+    else
+      table.insert(out, line)
+    end
+  end
+  return out
+end
+
+--- `lines` broken to `width`, but for the rows in `keep` (by row from
+--- 0), with `hls`, `folds` and the rows keyed in `rows` (tables of
+--- `row -> x` and lists of `{ from, to }`) moved to the rows they are
+--- on now. Returns the lines, the highlights and a function giving the
+--- first and last new row of an old one.
+local function fit(lines, hls, width, keep)
+  local out, at = {}, {}
+  for r, line in ipairs(lines) do
+    local cut = not keep[r - 1] and pieces(line, width) or nil
+    at[r - 1] = { first = #out, cut = cut }
+    if cut then
+      for _, p in ipairs(cut) do
+        table.insert(out, p.hang .. line:sub(p.from + 1, p.to))
+      end
+    else
+      table.insert(out, line)
+    end
+    at[r - 1].last = #out - 1
+  end
+  local moved = {}
+  for _, h in ipairs(hls) do
+    local a = at[h.row]
+    if not a then -- luacheck: ignore 542
+      -- Past the lines: dropped.
+    elseif h.rendered then
+      local b = at[h.row + h.rendered - 1] or a
+      table.insert(
+        moved,
+        vim.tbl_extend("force", h, { row = a.first, rendered = b.last - a.first + 1 })
+      )
+    elseif h.line then
+      for row = a.first, a.last do
+        table.insert(moved, vim.tbl_extend("force", h, { row = row }))
+      end
+    elseif not a.cut or not h.col then
+      table.insert(moved, vim.tbl_extend("force", h, { row = a.first }))
+    else
+      for k, p in ipairs(a.cut) do
+        local from, to = math.max(h.col, p.from), math.min(h.end_col or h.col, p.to)
+        if from < to then
+          table.insert(
+            moved,
+            vim.tbl_extend("force", h, {
+              row = a.first + k - 1,
+              col = from - p.from + #p.hang,
+              end_col = to - p.from + #p.hang,
+            })
+          )
+        end
+      end
+    end
+  end
+  return out,
+    moved,
+    function(row)
+      local a = at[row]
+      if not a then
+        return row, row
+      end
+      return a.first, a.last
+    end
+end
+
 local wired = false
 local function draw(text, buf)
   if not config.answer.render then
@@ -1491,10 +1713,7 @@ local function draw(text, buf)
       end)
     end)
   end
-  local win = vim.fn.bufwinid(buf)
-  local info = win ~= -1 and vim.fn.getwininfo(win)[1] or nil
-  local width = win ~= -1 and vim.api.nvim_win_get_width(win) - (info and info.textoff or 0) - 1
-    or 80
+  local width = text_width(buf)
   local chunks
   local ok2, lines, hls = pcall(function()
     -- Prose to a width that reads; a table to the pane's, its cells
@@ -1593,6 +1812,10 @@ local drafts = {}
 local function drafting()
   return drafts[vim.api.nvim_get_current_tabpage()]
 end
+-- What was typed for each conversation (by its buffer) and left
+-- unsent when the pane went to another: the prompt follows the pane,
+-- but each conversation has its own text in it.
+local typed_for = {}
 -- The room left under the answers for it, so it covers none of them.
 local room_ns = vim.api.nvim_create_namespace("relay.answer.room")
 
@@ -1656,51 +1879,187 @@ local function drop_folds(win, from, stop)
   end)
 end
 
--- The waiting line of the answer with messages queued under it, by
--- buffer: `{ row, line }`, the last row of those and the line as
--- segments.
+-- What the answer being written in each conversation is doing, by
+-- buffer: `{ line, by }`, the line as segments and the section it is
+-- of. Said in the bar at the bottom of the pane (`place_bar`).
 local statuses = {}
 
--- Empty lines under the last answer, as many as the question being
--- typed takes, scrolled into view where the pane is at its end. The
--- waiting line (`statuses`) is above them, in the same mark: which of
--- two on one row comes first is not for us to say.
+-- The bar at the bottom of each tab's pane, by tab: `{ buf, win }`.
+local bars = {}
+local bar_ns = vim.api.nvim_create_namespace("relay.answer.bar")
+
+-- The rows of text of `pane`: its header not among them, as it is not
+-- in what a float over it is placed from.
+local function text_rows(pane)
+  return vim.fn.getwininfo(pane)[1].height
+end
+
+-- The rows the question typed in `tab` covers at the bottom of `pane`.
+local function draft_rows(tab, pane)
+  local draft = drafts[tab]
+  return draft and draft.over and draft.over(pane) or 0
+end
+
+-- The bar across the bottom of the pane in `tab`, above the question
+-- typed there: an empty line, then what the answer being written in
+-- the conversation shown is doing with an empty line under it where
+-- the question is. Only the empty line with no answer being written,
+-- and none at all with no question either. Its height.
+local function place_bar(tab)
+  local bar = bars[tab] or {}
+  bars[tab] = bar
+  local pane = vim.api.nvim_tabpage_is_valid(tab) and M.pane(tab) or -1
+  local status = pane ~= -1 and statuses[vim.api.nvim_win_get_buf(pane)]
+  local under = pane ~= -1 and draft_rows(tab, pane) or 0
+  local rows = status and { { { "" } }, status.line } or {}
+  if under > 0 then
+    table.insert(rows, { { "" } })
+  end
+  local top = pane ~= -1 and text_rows(pane) - under - #rows or -1
+  if #rows == 0 or top < 0 then
+    if bar.win and vim.api.nvim_win_is_valid(bar.win) then
+      vim.api.nvim_win_close(bar.win, true)
+    end
+    bar.win = nil
+    return 0
+  end
+  if not (bar.buf and vim.api.nvim_buf_is_valid(bar.buf)) then
+    bar.buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[bar.buf].bufhidden = "hide"
+  end
+  -- A newline in what it says (a tool's title) as a space: the
+  -- segments are measured as one line, and drawn as one.
+  for _, segs in ipairs(rows) do
+    for _, seg in ipairs(segs) do
+      seg[1] = seg[1]:gsub("[\r\n]", " ")
+    end
+  end
+  local text = vim.tbl_map(function(segs)
+    return table.concat(vim.tbl_map(function(seg)
+      return seg[1]
+    end, segs))
+  end, rows)
+  vim.api.nvim_buf_set_lines(bar.buf, 0, -1, false, text)
+  vim.api.nvim_buf_clear_namespace(bar.buf, bar_ns, 0, -1)
+  for r, segs in ipairs(rows) do
+    local col = 0
+    for _, seg in ipairs(segs) do
+      if seg[2] and #seg[1] > 0 then
+        vim.api.nvim_buf_set_extmark(bar.buf, bar_ns, r - 1, col, {
+          end_col = col + #seg[1],
+          hl_group = seg[2],
+        })
+      end
+      col = col + #seg[1]
+    end
+  end
+  local cfg = {
+    relative = "win",
+    win = pane,
+    row = top,
+    col = 0,
+    width = vim.api.nvim_win_get_width(pane),
+    height = #rows,
+  }
+  if bar.win and vim.api.nvim_win_is_valid(bar.win) then
+    vim.api.nvim_win_set_config(bar.win, cfg)
+  else
+    bar.win = vim.api.nvim_open_win(
+      bar.buf,
+      false,
+      vim.tbl_extend(
+        "force",
+        cfg,
+        { style = "minimal", border = "none", zindex = 40, focusable = false }
+      )
+    )
+    -- The pane's own background: of it, not over it. One row a line,
+    -- cut where the pane is narrow.
+    vim.wo[bar.win].winhighlight = "NormalFloat:Normal,EndOfBuffer:Normal"
+    vim.wo[bar.win].wrap = false
+  end
+  return #rows
+end
+
+--- The text of the bar at the bottom of this tab's pane, line by line,
+--- and its buffer; empty where there is none.
+function M.bar()
+  local bar = bars[vim.api.nvim_get_current_tabpage()]
+  if not (bar and bar.win and vim.api.nvim_win_is_valid(bar.win)) then
+    return {}
+  end
+  return vim.api.nvim_buf_get_lines(bar.buf, 0, -1, false), bar.buf
+end
+
+-- The rows at the bottom of `pane` that the bar and the question typed
+-- cover.
+local function covered(pane)
+  local tab = vim.api.nvim_win_get_tabpage(pane)
+  local bar = bars[tab]
+  local rows = bar
+      and bar.win
+      and vim.api.nvim_win_is_valid(bar.win)
+      and vim.api.nvim_win_get_height(bar.win)
+    or 0
+  return rows + draft_rows(tab, pane)
+end
+
+-- Empty lines under the last answer, as many as the bar and the
+-- question being typed cover, scrolled into view where the pane is at
+-- its end, so that they hide none of it. A last line already empty is
+-- where the bar's own empty line goes.
 local function make_room(buf)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, room_ns, 0, -1)
-  local last = vim.api.nvim_buf_line_count(buf) - 1
-  local under = {}
-  local status = statuses[buf]
-  if status then
-    local said = { { { "" } }, status.line }
-    if status.row == last then
-      under = said
-    elseif status.row < last then
-      vim.api.nvim_buf_set_extmark(buf, room_ns, status.row, 0, { virt_lines = said })
-    end
+  local tab = vim.api.nvim_get_current_tabpage()
+  local pane = M.pane(tab)
+  if pane == -1 or vim.api.nvim_win_get_buf(pane) ~= buf then
+    return
   end
-  local draft = drafting()
-  for _ = 1, draft and draft.height and draft.height() or 0 do
+  local rows = place_bar(tab)
+  local last = vim.api.nvim_buf_line_count(buf) - 1
+  local text = vim.api.nvim_buf_get_lines(buf, last, last + 1, false)[1]
+  if rows > 0 and text == "" then
+    rows = rows - 1
+  end
+  rows = rows + draft_rows(tab, pane)
+  local under = {}
+  for _ = 1, rows do
     table.insert(under, { { " ", "Normal" } })
   end
+  -- Under the footer on the same row, whose mark is at its start: the
+  -- lines of the marks on one row come in the order of their columns.
   if #under > 0 then
-    vim.api.nvim_buf_set_extmark(buf, room_ns, last, 0, { virt_lines = under })
+    vim.api.nvim_buf_set_extmark(buf, room_ns, last, #text, { virt_lines = under })
   end
 end
 
--- The room as tall as the question typed in the tab gone to.
+-- The room and the bar for the conversation the pane shows: in the tab
+-- gone to, one shown in the pane, and the pane resized.
+local function room_here()
+  local pane = M.pane(0)
+  if pane ~= -1 then
+    make_room(vim.api.nvim_win_get_buf(pane))
+  else
+    place_bar(vim.api.nvim_get_current_tabpage())
+  end
+end
+local room_group = vim.api.nvim_create_augroup("relay.answer.room", { clear = true })
 vim.api.nvim_create_autocmd("TabEnter", {
-  group = vim.api.nvim_create_augroup("relay.answer.room", { clear = true }),
+  group = room_group,
   callback = function()
     for _, c in ipairs(M.conversations()) do
       vim.api.nvim_buf_clear_namespace(c.buf, room_ns, 0, -1)
     end
-    local pane = M.pane(0)
-    if pane ~= -1 then
-      make_room(vim.api.nvim_win_get_buf(pane))
-    end
+    room_here()
+  end,
+})
+vim.api.nvim_create_autocmd({ "BufWinEnter", "WinResized", "VimResized", "WinClosed" }, {
+  group = room_group,
+  callback = function()
+    vim.schedule(room_here)
   end,
 })
 
@@ -1722,8 +2081,7 @@ end
 -- question typed over it, which would hide its line: `G` puts the last
 -- line at the window's bottom, under the prompt.
 function clear_of_draft(win)
-  local draft = drafting()
-  local rows = draft and draft.over and draft.over(win) or 0
+  local rows = covered(win)
   if rows == 0 then
     return
   end
@@ -1786,9 +2144,7 @@ local function write(buf, from, to, lines, lv)
   for _, w in ipairs(wins) do
     build_folds(w, from, from + #lines)
   end
-  if drafting() then
-    make_room(buf)
-  end
+  make_room(buf)
 end
 
 -- What was sent from the prompt this session, the latest last; seeded
@@ -1814,7 +2170,8 @@ end
 -- as `<Esc>` does; `:q` drops it, back to `opts.origin`.
 --
 -- `opts` is `{ label, origin, submit, newline, normal, items, paste,
--- again, unqueue, cycle, mode_key, fork_key, steer_key, busy }`:
+-- again, unqueue, cycle, mode_key, fork_key, new_key, debug_key,
+-- steer_key, busy }`:
 -- `steer_key` sends what is typed now, while the conversation is
 -- answering (`on_text(text, shown, { now = true })`), `busy()` whether
 -- it is; `normal` the insert-mode key
@@ -1826,7 +2183,10 @@ end
 -- now;
 -- `cycle()` on `mode_key`, the conversation's next mode; `fork_key`
 -- turns fork mode on and off, in which what is sent goes to a fork of
--- the conversation (`on_text(text, shown, { fork = true })`).
+-- the conversation (`on_text(text, shown, { fork = true })`);
+-- `new_key` new mode, in which it goes to a new conversation
+-- (`{ new = true }`). One mode at a time. `debug_key` puts in what the
+-- debugger is paused at (`relay.debug`).
 function M.draft(opts, on_text)
   -- What a question left unsent held, carried into this one rather
   -- than lost.
@@ -1846,6 +2206,9 @@ function M.draft(opts, on_text)
   drafts[tab] = me
   local win
   local done = false
+  -- Defined further down: long pastes collapsed, where `<Up>` has got
+  -- to.
+  local pasting, recalled
   -- Its own: another tab's prompt is still told of its pane closing.
   local group = vim.api.nvim_create_augroup("relay.answer.draft." .. buf, { clear = true })
   local deco = vim.api.nvim_create_namespace("relay.answer.draft.deco")
@@ -1887,8 +2250,8 @@ function M.draft(opts, on_text)
       })
     end
     local under = {}
-    if me.forking then
-      table.insert(under, { "⑂ fork", "RelayForkMode" })
+    if me.mode then
+      table.insert(under, M.MODES[me.mode])
       table.insert(under, { "   ", "RelayDraftHint" })
     end
     if opts.label then
@@ -1914,14 +2277,33 @@ function M.draft(opts, on_text)
     end
     return vim.api.nvim_win_get_height(win)
   end
-  -- The pane's rows of text: its header not among them, as it is not
-  -- in what a float over it is placed from.
-  local function text_rows(pane)
-    return vim.fn.getwininfo(pane)[1].height
-  end
   local function wanted(pane)
     local rows = vim.api.nvim_win_text_height(win, {}).all
     return math.max(2, math.min(rows, math.floor(text_rows(pane) / 2)))
+  end
+
+  -- What was typed kept for conversation `from`, and what was kept for
+  -- `to` put in its place: a fork or a new one starts with nothing.
+  -- The mode, fork or new, was for `from`, and goes off.
+  local function swap(from, to)
+    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    typed_for[from] = vim.trim(table.concat(lines, "\n")) ~= ""
+        and { lines = lines, pasted = pasting and pasting.pasted or {} }
+      or nil
+    local kept = typed_for[to]
+    typed_for[to] = nil
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, kept and kept.lines or { "" })
+    if pasting then
+      pasting.pasted = kept and kept.pasted or {}
+    end
+    recalled = nil
+    me.mode = nil
+    decorate()
+    if win and vim.api.nvim_win_is_valid(win) then
+      local count = vim.api.nvim_buf_line_count(buf)
+      local last = vim.api.nvim_buf_get_lines(buf, count - 1, count, false)[1]
+      vim.api.nvim_win_set_cursor(win, { count, #last })
+    end
   end
 
   -- The answers' window in its tab, or -1: the conversation it shows
@@ -1936,6 +2318,7 @@ function M.draft(opts, on_text)
       if vim.api.nvim_buf_is_valid(answers) then
         vim.api.nvim_buf_clear_namespace(answers, room_ns, 0, -1)
       end
+      swap(answers, shown)
       answers = shown
     end
     return pane
@@ -2002,7 +2385,6 @@ function M.draft(opts, on_text)
   end
 
   -- A long paste collapsed, as in the docked prompt.
-  local pasting
   if opts.paste then
     pasting = require("common.paste").attach(buf, opts.paste)
     if carried then
@@ -2097,7 +2479,11 @@ function M.draft(opts, on_text)
     if not vim.api.nvim_buf_is_valid(answers) then
       answers = current(true)
     end
-    show(answers)
+    -- Over the conversation the pane shows, which may be another than
+    -- it was over, a fork made since: that one's text in it.
+    if own_pane() == -1 then
+      show(answers)
+    end
     place()
     if not win then
       return
@@ -2121,9 +2507,8 @@ function M.draft(opts, on_text)
   -- (`opts.again`). The handler runs from the window the prompt was
   -- opened from, as it was asked there.
   local handler = on_text
-  -- Where `<Up>` has got to in what was sent, and what was being typed
-  -- before it; nil while typing.
-  local recalled
+  -- `recalled`: where `<Up>` has got to in what was sent, and what was
+  -- being typed before it; nil while typing.
   -- `now`: sent while it answers, not queued (`opts.steer_key`).
   local function send(now)
     if done then
@@ -2142,8 +2527,8 @@ function M.draft(opts, on_text)
       table.insert(list, text)
     end
     recalled = nil
-    local how = me.forking and { fork = true } or nil
-    me.forking = false
+    local how = me.mode and { [me.mode] = true } or nil
+    me.mode = nil
     if now == true then
       how = vim.tbl_extend("force", how or {}, { now = true })
     end
@@ -2330,10 +2715,24 @@ function M.draft(opts, on_text)
   -- conversation shown, which has to have something said in it.
   if opts.fork_key and opts.fork_key ~= "" then
     map({ "i", "n" }, opts.fork_key, function()
-      if not me.forking and not M.can_fork() then
+      if me.mode ~= "fork" and not M.can_fork() then
         return notify.info("nothing to fork yet")
       end
-      me.forking = not me.forking
+      me.mode = me.mode ~= "fork" and "fork" or nil
+      decorate()
+      place()
+    end)
+  end
+  require("relay.keyhelp").bind(buf, true)
+  if opts.debug_key and opts.debug_key ~= "" then
+    map({ "i", "n" }, opts.debug_key, function()
+      require("relay.debug").insert(buf)
+    end)
+  end
+  -- New mode, on and off: what is sent starts a new conversation.
+  if opts.new_key and opts.new_key ~= "" then
+    map({ "i", "n" }, opts.new_key, function()
+      me.mode = me.mode ~= "new" and "new" or nil
       decorate()
       place()
     end)
@@ -2411,6 +2810,10 @@ function M.draft(opts, on_text)
     group = group,
     callback = function(args)
       if is_answers(args.buf) and vim.api.nvim_get_current_tabpage() == tab then
+        if args.buf ~= answers and vim.api.nvim_buf_is_valid(answers) then
+          vim.api.nvim_buf_clear_namespace(answers, room_ns, 0, -1)
+          swap(answers, args.buf)
+        end
         answers = args.buf
         vim.schedule(place)
       end
@@ -2468,9 +2871,7 @@ end
 function M.start(question, about)
   local buf = conversation_of(about.thread)
   local start = insertion(buf, about.after)
-  local head = vim.tbl_map(function(line)
-    return "> " .. line
-  end, vim.split(question, "\n", { plain = true }))
+  local head = quoted(question, text_width(buf))
   local asked = #head
   if about.label then
     table.insert(head, about.label)
@@ -2509,7 +2910,8 @@ function M.start(question, about)
       and start == 0
       and -1
     or start
-  write(buf, start, stop_at, vim.list_extend(head, { waiting() }))
+  -- The waiting line empty: what it is doing is said in the bar.
+  write(buf, start, stop_at, vim.list_extend(head, { "" }))
 
   -- Over the question's lines, above the markdown highlighting.
   local function paint(group, row, id)
@@ -2551,25 +2953,7 @@ function M.start(question, about)
   local anchor = vim.api.nvim_buf_set_extmark(buf, ns, first + #head - lead - 2, 0, {})
   local count = 1
   local wait_mark
-  local spin_mark
   local frame = 1
-  -- The spinner on the waiting line at `w`, or none while it waits on
-  -- the user: that line is orange and still, to be seen as asking.
-  local function spin(w)
-    if held or queued or not w then
-      if spin_mark then
-        vim.api.nvim_buf_del_extmark(buf, spin_ns, spin_mark)
-        spin_mark = nil
-      end
-      return
-    end
-    spin_mark = vim.api.nvim_buf_set_extmark(buf, spin_ns, w, 0, {
-      id = spin_mark,
-      virt_text = { { SPINNER[frame] .. " ", "RelayWaiting" } },
-      virt_text_pos = "inline",
-      right_gravity = false,
-    })
-  end
   local function region()
     local row = vim.api.nvim_buf_get_extmark_by_id(buf, ns, anchor, {})[1]
     return row and row + 1
@@ -2593,20 +2977,22 @@ function M.start(question, about)
     end
     return last
   end
-  local status_row
-  -- The waiting line under row `at`, or none.
-  local function put_status(at)
-    if not at then
-      if status_row then
-        status_row, statuses[buf] = nil, nil
+  -- What it is doing, said in the bar at the bottom of the pane while
+  -- `on`, its turn come; the bar left to another's otherwise.
+  local own_status
+  local function put_status(on)
+    if not on then
+      if own_status and statuses[buf] == own_status then
+        statuses[buf] = nil
         make_room(buf)
       end
+      own_status = nil
       return
     end
     local line = held and { { waiting(), "RelayWaitingUser" } }
       or { { SPINNER[frame] .. " " .. waiting(), "RelayWaiting" } }
-    status_row = at
-    statuses[buf] = { row = at, line = line }
+    own_status = { line = line }
+    statuses[buf] = own_status
     make_room(buf)
   end
 
@@ -2626,6 +3012,16 @@ function M.start(question, about)
   -- A tool call as its lines and their highlights, rows from 0: the
   -- call, what it gave, an edit's change and the first lines of its
   -- output.
+  -- A line of what a tool gave back, at most `OUTPUT_COLUMNS`
+  -- characters: a tool's megabyte of JSON on one line is no use to read
+  -- broken into thousands of rows.
+  local function cut_line(text)
+    if #text <= OUTPUT_COLUMNS then
+      return text
+    end
+    local kept = vim.fn.strcharpart(text, 0, OUTPUT_COLUMNS)
+    return kept == text and text or kept .. "…"
+  end
   local function tool_block(item)
     local lines, hls = {}, {}
     local function mark(row, from, to, group, priority)
@@ -2638,7 +3034,9 @@ function M.start(question, about)
     local failed = item.summary and item.error
     -- Its first line whole, wrapped rather than cut.
     local reason = failed
-      and (vim.trim(item.output or ""):match("[^\n]+") or item.summary:gsub("^error:%s*", ""))
+      and cut_line(
+        vim.trim(item.output or ""):match("[^\n]+") or item.summary:gsub("^error:%s*", "")
+      )
     if failed then
       line = line .. "  ✗ " .. reason
     end
@@ -2706,7 +3104,7 @@ function M.start(question, about)
     end
     if output[1] ~= "" then
       for i = 1, math.min(#output, OUTPUT) do
-        local l = "    " .. output[i]:gsub("\t", "  ")
+        local l = "    " .. cut_line(output[i]:gsub("\t", "  "))
         table.insert(lines, l)
         mark(#lines - 1, 0, #l, "RelayToolResult")
       end
@@ -2725,6 +3123,8 @@ function M.start(question, about)
   -- `folds` is `{ from, to, level, state, parent }` for each fold: its
   -- rows and level, the table that keeps whether it was open, and the
   -- state of the fold it is in, if any.
+  -- The width the answer was last broken to.
+  local drawn_width
   local function compose(final)
     local lines, hls, folds = {}, {}, {}
     row_refs = {}
@@ -2971,7 +3371,38 @@ function M.start(question, about)
         last = "error"
       end
     end
-    return lines, hls, folds
+    -- Broken to the pane, which does not wrap: but for code, which
+    -- means what it means by its columns and scrolls sideways, and what
+    -- render.nvim drew, to the pane already.
+    local keep = {}
+    for _, h in ipairs(hls) do
+      if h.rendered then
+        for r = h.row, h.row + h.rendered - 1 do
+          keep[r] = true
+        end
+      elseif h.line and CODE_ROWS[h.line] then
+        keep[h.row] = true
+      end
+    end
+    drawn_width = text_width(buf)
+    local fitted, moved, rows = fit(lines, hls, drawn_width, keep)
+    for _, f in ipairs(folds) do
+      f.from = rows(f.from)
+      f.to = select(2, rows(f.to))
+    end
+    local function rekey(t)
+      local out = {}
+      for row, v in pairs(t) do
+        out[(rows(row))] = v
+      end
+      return out
+    end
+    row_refs, row_changes = rekey(row_refs), rekey(row_changes)
+    for _, b in ipairs(row_code) do
+      b.from = rows(b.from)
+      b.to = select(2, rows(b.to))
+    end
+    return fitted, moved, folds
   end
 
   -- While it streams, the window follows the end of it -- unless the
@@ -3102,14 +3533,16 @@ function M.start(question, about)
     local started = vim.uv.hrtime()
     local lines, hls, new_folds = compose(not still)
     if still then
-      if queued_under() then
-        table.insert(lines, "")
-      else
+      if queued then
         -- Set apart from what came above it by an empty line.
         if lines[#lines] ~= "" then
           table.insert(lines, "")
         end
         table.insert(lines, waiting())
+      else
+        -- Empty: what it is doing is said in the bar, whose empty line
+        -- goes over this one at the pane's end.
+        table.insert(lines, "")
       end
     end
     one_line(lines)
@@ -3188,15 +3621,12 @@ function M.start(question, about)
         hl_eol = true,
         priority = 200,
       })
-      local last = queued_under()
-      spin(not last and w or nil)
-      put_status(last)
+      put_status(not queued)
     else
       if wait_mark then
         vim.api.nvim_buf_del_extmark(buf, ns, wait_mark)
         wait_mark = nil
       end
-      spin(nil)
       put_status(nil)
     end
     if foot then
@@ -3256,13 +3686,19 @@ function M.start(question, about)
     if not row or not drawn or not wait_mark or #drawn.lines ~= count then
       return render(true)
     end
-    local last = queued_under()
-    put_status(last)
-    local text = { last and "" or waiting() }
+    put_status(not queued)
+    local text = { queued and waiting() or "" }
     one_line(text)
-    -- The same while it waits for the user: written again, nvim would
-    -- parse the pane again for nothing.
+    -- The same (empty, what it is doing said in the bar): written
+    -- again, nvim would parse the pane again for nothing. The end of
+    -- the answer being written kept in view all the same, where it is
+    -- followed; a message queued leaves the pane to it.
     if text[1] == drawn.lines[count] then
+      if not queued then
+        local win = window()
+        still_followed(win, row)
+        keep_at_end(win, row)
+      end
       return
     end
     local win = window()
@@ -3284,7 +3720,6 @@ function M.start(question, about)
       hl_eol = true,
       priority = 200,
     })
-    spin(not last and w or nil)
     keep_at_end(win, row)
     shade()
   end
@@ -3320,19 +3755,18 @@ function M.start(question, about)
       end
       frame = frame % #SPINNER + 1
       local secs = math.floor((vim.uv.now() - began) / 1000)
-      local last = queued_under()
-      if secs ~= shown_secs or not wait_mark or last ~= status_row then
+      if secs ~= shown_secs or not wait_mark then
         shown_secs = secs
         render_wait()
-      elseif last then
-        put_status(last)
       else
-        spin(vim.api.nvim_buf_get_extmark_by_id(buf, ns, wait_mark, {})[1])
+        put_status(not queued)
       end
     end)
   )
   if about.restored then
     stop()
+  else
+    put_status(true)
   end
   shade()
 
@@ -3359,6 +3793,8 @@ function M.start(question, about)
   local function live()
     return timer ~= nil and vim.api.nvim_buf_is_valid(buf)
   end
+  -- Still being written: what is said of it can go in it.
+  section.live = live
 
   -- What the line under it says it waits for, a message queued
   -- (`nil`: what it was started with, its turn come), counted from
@@ -3619,17 +4055,26 @@ function M.start(question, about)
     end
   end
 
-  -- Drawn again at the pane's width, once it is answered: what is
-  -- drawn to it is a table.
+  -- Drawn again at the pane's width: all but its code is broken to it.
   function section.redraw()
-    if
-      live()
-      or not section.raw
-      or not section.raw:find("\n%s*|") and not section.raw:find("^%s*|")
-    then
+    local width = text_width(buf)
+    if not region() or width == drawn_width then
       return
     end
-    render(false, true)
+    -- The question broken again too, its colour kept.
+    local at = vim.api.nvim_buf_get_extmark_by_id(buf, quote_ns, quote, { details = true })
+    if at[1] then
+      local lines = quoted(question, width)
+      if
+        #lines ~= asked
+        or not vim.deep_equal(lines, vim.api.nvim_buf_get_lines(buf, at[1], at[1] + asked, false))
+      then
+        write(buf, at[1], at[1] + asked, lines)
+        asked = #lines
+        paint(at[3].hl_group, at[1], quote)
+      end
+    end
+    render(live(), true)
   end
 
   -- What the history keeps of the answer: its text, what the agent

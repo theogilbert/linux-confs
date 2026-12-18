@@ -349,6 +349,9 @@ return {
     list_conversations = "gl",
     new_conversation = "gn",
     fork_conversation = "gb",
+    -- In the list of conversations (fzf-lua only, in its notation): end
+    -- the one under the cursor, after asking.
+    close_listed = "ctrl-x",
     -- In the answers, and the prompt over them: the conversation's
     -- next mode.
     mode = "<S-Tab>",
@@ -369,13 +372,19 @@ return {
     -- what is sent goes to a fork of the conversation shown
     -- (`:RelayFork`) rather than to it.
     fork = "<M-f>",
+    -- In the prompt, typing or not: new mode on and off, in which what
+    -- is sent starts a new conversation (`:RelayNew`).
+    new_mode = "<M-n>",
+    -- In the prompt, typing or not: what the debugger (nvim-dap) is
+    -- paused at put in at the cursor, the frame and its variables.
+    debug = "<M-d>",
     -- In the prompt over the answers, typing or not: send what is typed
     -- now, while the conversation is answering, rather than queue it
     -- for the answer's end. claude takes it in at its next step (after
     -- a tool) or answers it next; an ACP agent has its answer stopped
     -- and is sent it then. In the answers, or with nothing typed, the
     -- messages queued sent now instead.
-    steer = "<M-CR>",
+    steer = "<M-s>",
     -- In the answers buffer: reply to the answer under the cursor, in
     -- its thread (backends with a `session` only). In the review of an
     -- agent's edit: send a comment on it, which the agent acts on next;

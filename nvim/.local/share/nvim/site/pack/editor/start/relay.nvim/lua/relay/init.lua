@@ -126,7 +126,8 @@ local kept = nil
 local function with_input(text, label, fn, draft)
   local given = fn
   -- `how.fork`: sent in fork mode, to a fork of the conversation shown,
-  -- made first so that it is the one shown it goes on in.
+  -- made first so that it is the one shown it goes on in; `how.new`, in
+  -- new mode, to a new conversation, likewise.
   fn = function(typed, shown, how)
     local own = own_command(typed)
     if own then
@@ -134,6 +135,8 @@ local function with_input(text, label, fn, draft)
     end
     if how and how.fork then
       require("relay.answer").fork()
+    elseif how and how.new then
+      require("relay.answer").new()
     end
     -- `how.now` goes on: sent while it answers, not queued.
     return given(typed, shown, how and how.now and { now = true } or nil)
@@ -151,7 +154,7 @@ local function with_input(text, label, fn, draft)
       -- The prompt stays up once sent: what is typed next goes on in
       -- the conversation the first message went to.
       again = function(typed, shown, how)
-        if own_command(typed) or (how and how.fork) then
+        if own_command(typed) or (how and (how.fork or how.new)) then
           return fn(typed, shown, how)
         end
         local th = ongoing()
@@ -166,6 +169,8 @@ local function with_input(text, label, fn, draft)
       end,
       mode_key = config.keys.mode,
       fork_key = config.keys.fork,
+      new_key = config.keys.new_mode,
+      debug_key = config.keys.debug,
       -- What is typed sent while it answers, not queued.
       steer_key = config.keys.steer,
       busy = function()
@@ -200,7 +205,8 @@ local function with_input(text, label, fn, draft)
     return notify("needs common.nvim for its prompt", vim.log.levels.ERROR)
   end
   local origin = vim.api.nvim_get_current_win()
-  local forking = false
+  -- "fork" or "new" while that mode is on.
+  local mode = nil
   local dismissed = false
   local text_before = kept
   kept = nil
@@ -233,46 +239,68 @@ local function with_input(text, label, fn, draft)
     end
     -- What the prompt showed, a long paste collapsed, is what the
     -- answers show; what was typed is what is sent.
-    fn(typed, shown ~= typed and shown or nil, forking and { fork = true } or nil)
+    fn(typed, shown ~= typed and shown or nil, mode and { [mode] = true } or nil)
   end)
-  -- Fork mode, as over the answers: `⑂ fork` at the right while it is
-  -- on.
   local buf = prompt_ui.buf
+  if not buf then
+    return
+  end
   -- Dismissed, what was typed kept: answered as `dismissed`, so that a
   -- long paste comes back whole rather than as its placeholder.
-  if buf then
-    local function dismiss()
-      dismissed = true
-      prompt_ui.accept()
-    end
-    for _, lhs in ipairs({ "<Esc>", "<C-c>" }) do
-      vim.keymap.set({ "i", "n" }, lhs, dismiss, { buffer = buf, nowait = true, silent = true })
-    end
-    vim.keymap.set("n", "q", dismiss, { buffer = buf, nowait = true, silent = true })
+  local function dismiss()
+    dismissed = true
+    prompt_ui.accept()
   end
-  local key = config.keys.fork
-  if buf and key and key ~= "" then
-    local ns = vim.api.nvim_create_namespace("relay.fork_mode")
-    vim.keymap.set({ "i", "n" }, key, function()
-      if not forking and not require("relay.answer").can_fork() then
+  for _, lhs in ipairs({ "<Esc>", "<C-c>" }) do
+    vim.keymap.set({ "i", "n" }, lhs, dismiss, { buffer = buf, nowait = true, silent = true })
+  end
+  vim.keymap.set("n", "q", dismiss, { buffer = buf, nowait = true, silent = true })
+  -- Fork and new mode, as over the answers: shown at the right while
+  -- one is on.
+  local ns = vim.api.nvim_create_namespace("relay.prompt_mode")
+  local function toggle(which)
+    mode = mode ~= which and which or nil
+    vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+    if mode then
+      vim.api.nvim_buf_set_extmark(buf, ns, 0, 0, {
+        virt_text = { require("relay.answer").MODES[mode] },
+        virt_text_pos = "right_align",
+        right_gravity = false,
+      })
+    end
+  end
+  local fork_key = config.keys.fork
+  if fork_key and fork_key ~= "" then
+    vim.keymap.set({ "i", "n" }, fork_key, function()
+      if mode ~= "fork" and not require("relay.answer").can_fork() then
         return notify("nothing to fork yet")
       end
-      forking = not forking
-      vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-      if forking then
-        vim.api.nvim_buf_set_extmark(buf, ns, 0, 0, {
-          virt_text = { { "⑂ fork", "RelayForkMode" } },
-          virt_text_pos = "right_align",
-          right_gravity = false,
-        })
-      end
+      toggle("fork")
     end, { buffer = buf, nowait = true, silent = true, desc = "relay: fork mode" })
+  end
+  local new_key = config.keys.new_mode
+  if new_key and new_key ~= "" then
+    vim.keymap.set({ "i", "n" }, new_key, function()
+      toggle("new")
+    end, { buffer = buf, nowait = true, silent = true, desc = "relay: new mode" })
+  end
+  require("relay.keyhelp").bind(buf, false)
+  local debug_key = config.keys.debug
+  if debug_key and debug_key ~= "" then
+    vim.keymap.set(
+      { "i", "n" },
+      debug_key,
+      function()
+        require("relay.debug").insert(buf)
+      end,
+      { buffer = buf, nowait = true, silent = true, desc = "relay: put in the debugger's frame" }
+    )
   end
 end
 
 -- `text` as the next message of thread `th`, under its last answer:
 -- `opts.label`/`file`/`line` a reference shown under it, `opts.attach`
--- what is sent along, `opts.icon` put before it in the answers,
+-- what is sent along (`opts.about`: the code it is about, sent first), `opts.icon` put before it in the answers,
 -- `opts.edits` for a turn `:RelayEdit` asked for, `opts.now` sent while
 -- it answers rather than queued, `opts.comment` for one that answers no
 -- question the agent waits on, `opts.tab` the tab it belongs to, when
@@ -297,6 +325,7 @@ function post(th, text, shown, opts)
     tab = opts.tab,
   })
   local ok, err = th:ask(text, section, opts.attach, display ~= text and display or nil, {
+    about = opts.about,
     edits = opts.edits,
     now = opts.now,
     comment = opts.comment,
@@ -514,6 +543,7 @@ function M.ask(first, last, question)
         line = first or cursor,
         origin = origin,
         attach = th:about(ctx),
+        about = true,
         icon = icon,
       })
     end

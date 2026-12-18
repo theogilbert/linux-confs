@@ -50,17 +50,26 @@ instructions and questions.
                         code it is about sent along; a new one starts
                         when there is none. In the
                         `relay://answers` buffer, newest at the bottom,
-                        in a split with no line numbers or sign column.
+                        in a split with no line numbers or sign column
+                        that does not wrap: what relay writes there is
+                        broken to the pane's width (again when it is
+                        resized), but for code, a code block's or an
+                        edit's diff, which runs past the edge and
+                        scrolls sideways.
                         The question is quoted with `> `, in bold
                         (`RelayQuestionPending`, `RelayQuestion`'s
                         colour in bold) until answered, then
                         `RelayQuestion` (linked to `Special`); its icon
                         `RelayIconAsk` or `RelayIconEdit`. Under it, `path:line` in
                         italics (`RelayReference`): `<C-]>` on it goes to
-                        the code. While waiting, a line (`RelayWaiting`,
-                        linked to `DiagnosticInfo`), behind a turning
-                        spinner, says what it waits for and the
-                        seconds so far: with a `session` backend,
+                        the code. While waiting, a line pinned to the
+                        bottom of the pane, an empty line above it
+                        (`RelayWaiting`, linked to `DiagnosticInfo`),
+                        behind a turning spinner, says what it waits
+                        for and the seconds so far, the prompt over the
+                        answers under it after another empty line; the
+                        answers scroll up above both rather than go
+                        under them: with a `session` backend,
                         where the agent has got to (`starting claude`,
                         `copilot is loading the conversation`,
                         `waiting for claude` once sent, `claude is
@@ -113,7 +122,8 @@ some red in it (`RelayCancelled`, worked out from `Comment` and
 do the answers.
 
 Each tool call (the call, what it gave, the first 20 lines of its
-output) and what the agent thought before answering (`∴ Thinking`,
+output, each cut at 500 characters) and what the agent thought
+before answering (`∴ Thinking`,
 `RelayThinking`, where the agent says) are folds, closed to their first
 line. `zo`, `zc`, `za` open and close the one under the cursor, `zR` and
 `zM` all of them; one opened while the answer is written stays open.
@@ -201,14 +211,17 @@ when Neovim exits; a reply after that resends the thread to a new one.
 :RelayNew [message]     Starts a new conversation, apart from the
                         others, shown in the pane in their place: the
                         message its first, else typed over the answers.
-                        `/new [message]` in a prompt does the same.
-                        Key: `<leader>rn`.
+                        `/new [message]` in a prompt does the same, as
+                        does `<M-n>` in any prompt (|relay-keys.new_mode|)
+                        for what is typed there. Key: `<leader>rn`.
 
                                                         *:RelayConversations*
 :RelayConversations     Lists the conversations, as `/resume` does: by
                         when each was last answered, name and what each
                         is doing, with a preview, to show one in the
-                        pane. Key:
+                        pane. `ctrl-x` in it (|relay-keys.close_listed|)
+                        ends the one under the cursor, after asking, and
+                        lists the rest again. Key:
                         `<leader>rl`; `gl` in the answers.
 
                                                                  *:RelayFork*
@@ -317,7 +330,7 @@ the pane, and goes once the answer is done or stopped, in
 the order sent. Each one sends the
 conversation again, so it costs.
 
-To steer it instead, send with |relay-keys.steer| (`<M-CR>`): the
+To steer it instead, send with |relay-keys.steer| (`<M-s>`): the
 message goes now. claude takes it in at its next step, after the tool
 it is running, and goes on in the same answer, the message quoted in
 it; where the answer ends without a tool to stop at, claude answers it
@@ -333,7 +346,8 @@ Its `queued` line names the key.
 A reply typed while the agent waits for you to allow a tool or an edit
 answers that question instead: the tool is refused, with the reply as
 why, and the agent reads it in the same turn and goes on from it. It
-shows as `sent to the agent with the refusal`. A slash command, a
+is quoted in the answer where the agent took it in, the answer going
+on under it, as is what `R` in an edit's review says. A slash command, a
 message with code sent along, an edit, or a reply sent while the
 question was still held back because you were typing is queued as
 usual.
@@ -564,7 +578,10 @@ context.once            In a conversation, a file's code is sent once:
                         has is sent the lines it is about and what
                         changed since, as a diff. Sent again after a
                         `/clear` or a compaction. false sends the code
-                        every time. Default true.
+                        every time. Default true. Either way, a later
+                        question comes after the lines it is about,
+                        quoted, with a word that what was said before
+                        is background.
 
 terminal.match          Process names that count as an agent. Default
                         `{ "claude" }`.
@@ -636,8 +653,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         (|:RelayComment|) and `q` only refuses it. A
                         question or an edit up while you are in insert
                         mode or on the command line waits until you
-                        leave it: the answer's waiting line says `asked
-                        once you stop typing`, and a message does where
+                        leave it: the line at the bottom of the pane
+                        says `asked once you stop typing`, and a
+                        message does where
                         the answers are not in sight. In insert mode it
                         waits no longer than `ask.typing_idle`. One that
                         comes up after `<C-o>` or an operator, in the
@@ -731,6 +749,10 @@ prompt.style            How an instruction, a question or a reply is
                         open once sent, emptied, and you are back in the
                         answers out of insert mode, as after `<Esc>`;
                         what is sent next goes on in that conversation.
+                        What is typed in it belongs to the conversation
+                        shown: another shown in the pane (a fork, a new
+                        one, `]a`) has its own text there, and the
+                        first's comes back with it.
                         `<Esc>` leaves it for the answers, what was
                         typed kept, as going to another window does:
                         `i` (or any key that starts typing) there goes
@@ -755,8 +777,9 @@ prompt.style            How an instruction, a question or a reply is
 prompt.paste            A long paste into the prompt shown collapsed,
                         `[Pasted text #1 +42 lines]`, past `lines`
                         lines or `bytes` bytes: the text is sent, the
-                        placeholder is what the answers show, `<C-]>`
-                        on it there showing what was pasted, `<BS>`
+                        placeholder is what the answers show, `K` or
+                        `<C-]>` on it there showing what was pasted,
+                        `<BS>`
                         just after it in the prompt deleting it whole.
                         Past
                         `file` bytes it is written to a file under
@@ -847,6 +870,12 @@ keys.new_conversation, keys.fork_conversation
                         previous conversation, list them, start a new
                         one, fork the one shown (|relay-conversations|).
                         Defaults `]a`, `[a`, `gl`, `gn` and `gb`.
+keys.close_listed                             *relay-keys.close_listed*
+                        In the list of conversations: end the one under
+                        the cursor, after asking, as `Q` in the answers
+                        does, and list the rest again. A key in
+                        fzf-lua's notation; the list has no keys of its
+                        own without fzf-lua. Default `ctrl-x`.
 keys.accept, keys.reject
                         In the review. Defaults `<CR>` and `q`.
 keys.copy               In the answers buffer: copy the code block under
@@ -909,6 +938,8 @@ keys.submit, keys.newline
                         the word before the cursor, and `<C-a>` and
                         `<C-e>` go to the start and end of the line; a
                         submit or newline key named the same wins.
+                        `g?` in the prompt out of typing (`<C-o>g?`
+                        while typing) lists its keys as they are set.
 keys.normal                                       *relay-keys.normal*
                         In the prompt, in insert mode: out of typing.
                         Over the answers, back to them as `<Esc>`
@@ -923,13 +954,33 @@ keys.fork                                           *relay-keys.fork*
                         conversation shown (|:RelayFork|), made as it is
                         sent, the code of `:RelayAsk` or `:RelayEdit`
                         going along; off again after. Default `<M-f>`.
+keys.new_mode                                   *relay-keys.new_mode*
+                        In any prompt, typing or not: new mode on and
+                        off, `+ new` shown in the prompt while it is on.
+                        What is sent then starts a new conversation
+                        (|:RelayNew|), the code of `:RelayAsk` or
+                        `:RelayEdit` going along; off again after. Only
+                        one of new and fork mode is on at a time.
+                        Default `<M-n>`.
+keys.debug                                         *relay-keys.debug*
+                        In any prompt, typing or not: put in, at the
+                        cursor, where the debugger (nvim-dap) is
+                        paused: the current frame, its line, and its
+                        variables (its scopes but for the expensive
+                        ones, such as globals), each with its type and
+                        value, those with fields opened one level; at
+                        most 50 a scope and 20 fields a variable,
+                        values cut at 200 characters. Long, it is
+                        collapsed as a long paste is and sent whole.
+                        Warns where no session is paused. Default
+                        `<M-d>`.
 keys.steer                                         *relay-keys.steer*
                         In the prompt over the answers, typing or not:
                         send what is typed now, while the conversation
                         is answering, rather than queue it for the
                         answer's end (|relay-slash|). In the answers,
                         or with nothing typed: the messages queued sent
-                        now. Default `<M-CR>`.
+                        now. Default `<M-s>`.
 
 ==============================================================================
 6. A MODEL ON VLLM                                                *relay-vllm*

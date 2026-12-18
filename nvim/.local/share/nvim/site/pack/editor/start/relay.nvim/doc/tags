@@ -23,7 +23,10 @@ relay-contents	relay.txt	/*relay-contents*
 relay-conversations	relay.txt	/*relay-conversations*
 relay-intro	relay.txt	/*relay-intro*
 relay-keys.approvals	relay.txt	/*relay-keys.approvals*
+relay-keys.close_listed	relay.txt	/*relay-keys.close_listed*
+relay-keys.debug	relay.txt	/*relay-keys.debug*
 relay-keys.fork	relay.txt	/*relay-keys.fork*
+relay-keys.new_mode	relay.txt	/*relay-keys.new_mode*
 relay-keys.normal	relay.txt	/*relay-keys.normal*
 relay-keys.revert	relay.txt	/*relay-keys.revert*
 relay-keys.steer	relay.txt	/*relay-keys.steer*

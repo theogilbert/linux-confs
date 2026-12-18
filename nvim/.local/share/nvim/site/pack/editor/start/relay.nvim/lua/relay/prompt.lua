@@ -162,14 +162,35 @@ end
 -- code the conversation already has; more are named by number only.
 local QUOTED = 20
 
+-- The marked lines of `ctx` (the range, else the cursor's), quoted as
+-- `line | text`, where there are few enough: appended to `parts`.
+local function quote(parts, ctx)
+  local first = ctx.range and ctx.range[1] or ctx.cursor or 1
+  local last = ctx.range and ctx.range[2] or first
+  if last - first + 1 > QUOTED then
+    return
+  end
+  local width = #tostring(last)
+  vim.list_extend(parts, { "", "The lines, as `line | text`:", "````" })
+  local lines = vim.api.nvim_buf_get_lines(ctx.buf, first - 1, last, false)
+  for i, line in ipairs(lines) do
+    table.insert(parts, ("%" .. width .. "d | %s"):format(first + i - 1, line))
+  end
+  table.insert(parts, "````")
+end
+
+-- Said of a question asked later in a conversation, after its lines: a
+-- short one ("why?") is read against the last answer otherwise.
+local BACKGROUND = "The question below is about these lines: what was said earlier in this "
+  .. "conversation is background, unless the question refers to it."
+
 -- The code a question or an edit is about, in a conversation that has
--- it already (`relay.known`): where it is, what changed since it was
--- sent (`known.diff`), the marked lines, and the diagnostics.
+-- it already (`relay.known`): where it is, the marked lines, what
+-- changed since it was sent (`known.diff`), and the diagnostics.
 -- `known.changes`: the changes since the last commit are new to it.
 -- `edit`: the lines are to be edited rather than asked about.
 local function known_parts(ctx, known, edit)
-  local first, last = ctx.range and ctx.range[1] or ctx.cursor or 1, ctx.range and ctx.range[2]
-  last = last or first
+  local first = ctx.range and ctx.range[1] or ctx.cursor or 1
   local where = ctx.range and range_name(ctx.range) or ("line %d (the cursor)"):format(first)
   local parts = {
     (
@@ -177,6 +198,10 @@ local function known_parts(ctx, known, edit)
       .. " %s of %s, whose code you were sent earlier in this conversation."
     ):format(where, ctx.path),
   }
+  quote(parts, ctx)
+  if not edit then
+    vim.list_extend(parts, { "", BACKGROUND })
+  end
   if known.diff then
     vim.list_extend(parts, {
       "",
@@ -186,20 +211,25 @@ local function known_parts(ctx, known, edit)
     vim.list_extend(parts, known.diff)
     table.insert(parts, "````")
   end
-  if last - first + 1 <= QUOTED then
-    local width = #tostring(last)
-    vim.list_extend(parts, { "", "The lines, as `line | text`:", "````" })
-    local lines = vim.api.nvim_buf_get_lines(ctx.buf, first - 1, last, false)
-    for i, line in ipairs(lines) do
-      table.insert(parts, ("%" .. width .. "d | %s"):format(first + i - 1, line))
-    end
-    table.insert(parts, "````")
-  end
   diagnostics(parts, ctx)
   if known.changes and ctx.changes then
     changes(parts, ctx)
   end
   return parts
+end
+
+-- The code a question is about, sent along with it later in a
+-- conversation that does not have it: what `about` sends, with the
+-- marked lines quoted first.
+function M.about_later(ctx)
+  local first = ctx.range and ctx.range[1] or ctx.cursor or 1
+  local where = ctx.range and ("the marked %s"):format(range_name(ctx.range))
+    or ("line %d (the cursor, marked with `>`)"):format(first)
+  local parts = { ("The question is about %s of %s."):format(where, ctx.path) }
+  quote(parts, ctx)
+  vim.list_extend(parts, { "", BACKGROUND, "", "The file, for the rest:", "" })
+  vim.list_extend(parts, header(ctx))
+  return table.concat(parts, "\n")
 end
 
 local function earlier_diff(parts, diff)
@@ -219,10 +249,17 @@ function M.about_known(ctx, known)
   return table.concat(known_parts(ctx, known), "\n")
 end
 
--- The code a question is about, sent again: what `about` sends, after
--- what changed elsewhere in code the conversation already has.
+-- The code a question is about, sent again: what `about_later` sends,
+-- after what changed elsewhere in code the conversation already has.
 function M.about_again(ctx, diff)
-  return table.concat(earlier_diff({ M.about(ctx) }, diff), "\n")
+  return table.concat(earlier_diff({ M.about_later(ctx) }, diff), "\n")
+end
+
+--- A question asked later in a conversation, with `about`, what it is
+--- about (`about_later`, `about_known`, `about_again`): that first, so
+--- the question is read as about it.
+function M.asked_about(question, about)
+  return about .. "\n\nQuestion: " .. question
 end
 
 -- The most lines of a proposal quoted back to the agent that wrote it.

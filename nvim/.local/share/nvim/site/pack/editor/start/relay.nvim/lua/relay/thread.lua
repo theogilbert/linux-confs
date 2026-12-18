@@ -436,7 +436,7 @@ end
 function Thread:about(ctx)
   local known = self:known(ctx)
   if not known then
-    return prompt.about(ctx)
+    return prompt.about_later(ctx)
   end
   if known.full then
     return prompt.about_again(ctx, known.diff)
@@ -490,6 +490,15 @@ function Thread:ask(question, section, attach, display, opts)
     and self:busy()
     and require("relay.permission").refuse(self.agent, question)
   then
+    -- Quoted in the answer going on, where the agent takes it in, as a
+    -- message sent now is: under it, the answer it goes on with rather
+    -- than a section left at the end, above which that answer goes on.
+    local running = self.sections[#self.sections]
+    if running and running.steered and running.live and running.live() then
+      section.remove()
+      running.steered(display or question)
+      return true
+    end
     table.insert(self.sections, section)
     section.done("sent to the agent with the refusal", { quiet = true })
     self.last = section
@@ -513,8 +522,11 @@ function Thread:ask(question, section, attach, display, opts)
   -- A slash command goes to the agent as it was typed.
   local command = question:match("^/%S") ~= nil
   local shown = display or question
+  -- What a question is about goes first (`opts.about`), anything else
+  -- sent along after the message.
   if attach and attach ~= "" and not command then
-    question = question .. "\n\n" .. attach
+    question = opts and opts.about and prompt.asked_about(question, attach)
+      or question .. "\n\n" .. attach
   end
   -- Picked up by its id where the agent can, rather than resent: the
   -- agent has what was said, tools and all.

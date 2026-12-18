@@ -13,9 +13,11 @@
 :RelayNew	relay.txt	/*:RelayNew*
 :RelayPrompt	relay.txt	/*:RelayPrompt*
 :RelayReject	relay.txt	/*:RelayReject*
+:RelayRename	relay.txt	/*:RelayRename*
 :RelayResume	relay.txt	/*:RelayResume*
 :RelayRevise	relay.txt	/*:RelayRevise*
 :RelaySend	relay.txt	/*:RelaySend*
+:RelayYank	relay.txt	/*:RelayYank*
 relay-bell	relay.txt	/*relay-bell*
 relay-changes	relay.txt	/*relay-changes*
 relay-commands	relay.txt	/*relay-commands*

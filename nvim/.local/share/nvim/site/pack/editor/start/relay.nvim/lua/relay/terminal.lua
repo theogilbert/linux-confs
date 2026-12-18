@@ -19,6 +19,19 @@ function M.reference(ref)
   return "@" .. ref.path .. lines .. " "
 end
 
+-- Lines `first`-`last` of the current buffer as a reference, yanked
+-- into the register the key was given (unnamed by default) to paste
+-- into a prompt.
+function M.yank(first, last)
+  local name = vim.api.nvim_buf_get_name(0)
+  if name == "" then
+    return notify.warn("this buffer has no file to refer to")
+  end
+  local text = M.reference({ path = vim.fn.fnamemodify(name, ":."), first = first, last = last })
+  vim.fn.setreg(vim.v.register, text)
+  notify.info("yanked " .. vim.trim(text))
+end
+
 local function matches(name)
   for _, want in ipairs(config.terminal.match) do
     if name == want then

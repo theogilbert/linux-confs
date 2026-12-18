@@ -508,7 +508,9 @@ local function said_no(asked)
 end
 
 -- How long a question ignores its keys once it is up, in
--- milliseconds: a key pressed just as it came up is not its answer. A
+-- milliseconds, and the pause in them that ends that
+-- (`common.confirm.guard`): a key pressed just as it came up, or typed
+-- on after, is not its answer. A
 -- tool's question and an edit's review have it always, those asked as
 -- the user sends a message (`relay.settle`) when they were typing.
 M.GUARD = 500

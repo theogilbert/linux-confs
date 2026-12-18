@@ -240,6 +240,15 @@ when Neovim exits; a reply after that resends the thread to a new one.
                         prompt (|relay-keys.fork|) for what is typed
                         there; its name begins `⑂ `.
 
+                                                               *:RelayRename*
+:RelayRename [name]     Names the conversation shown `name`, in place
+                        of the title relay asked the backend for, in
+                        the header, the list of conversations and
+                        |:RelayResume|'s; without one, asks for it. One
+                        not yet answered keeps it and is not titled by
+                        relay. `/rename [name]` in a prompt does the
+                        same.
+
                                                                 *:RelayClose*
 :RelayClose[!]          Ends the conversation shown and forgets it,
                         after asking, as `Q` in the answers does; with
@@ -287,7 +296,8 @@ back to. Wiping a conversation's buffer forgets it;
                         the answers, and a reply goes on with it.
                         Without an id, a list of this project's
                         conversations, latest first, by title (the
-                        user's `/rename`, relay's, Claude Code's) or
+                        user's `/rename` in Claude Code, relay's or
+                        |:RelayRename|'s, Claude Code's) or
                         what was asked first; fzf-lua previews what was
                         asked first and last and the last answer, the
                         messages in `RelayQuestion`'s colour.
@@ -385,6 +395,13 @@ session, and it is taken out of the answers, leaving a
                         running agent's prompt (|relay-send|), or
                         `@path ` without a range. Key: `<leader>rs`.
 
+                                                                  *:RelayYank*
+:[range]RelayYank       Yanks a reference to the lines, `@path#L10-20 `
+                        (the current line without a range, the format
+                        `terminal.format`'s where set), into the
+                        register given (unnamed by default), to paste
+                        into a prompt. Key: `<leader>rL`.
+
                                                                   *:RelayMode*
 :RelayMode [mode]       Switches the mode of the conversation under the
                         cursor in the answers, or of the latest (with
@@ -430,7 +447,9 @@ structural diff. Ending the comparison (`q`) drops the edit.
 
                                                                 *:RelayReject*
 q, :RelayReject         Drops the proposal and closes the tab. Closing
-                        the proposal window does the same.
+                        the proposal window does the same. Accepted or
+                        dropped, you are back in the tab it was opened
+                        from.
 
                                                                *:RelayComment*
 r, :RelayComment        Sends a comment on an agent's edit, typed in a
@@ -666,8 +685,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         any mode, it
                         waits until 0.6s after your last key (asked at
                         once if you were idle), and once up ignores its
-                        keys for 0.5s, so that keys meant for the code
-                        do not answer it.
+                        keys for 0.5s, and for as long as you keep
+                        typing without a 0.5s pause, so that keys meant
+                        for the code do not answer it.
                         Before an edit to a file with
                         unsaved changes, |vim.ui.select| asks whether to
                         refuse it, save them and have the agent read
@@ -778,10 +798,10 @@ prompt.paste            A long paste into the prompt shown collapsed,
                         `[Pasted text #1 +42 lines]`, past `lines`
                         lines or `bytes` bytes: the text is sent, the
                         placeholder is what the answers show, `K` or
-                        `<C-]>` on it there showing what was pasted,
-                        `<BS>`
-                        just after it in the prompt deleting it whole.
-                        Past
+                        `<C-]>` on it there or in the prompt (`<C-o>`
+                        first from insert mode) showing what was
+                        pasted, `<BS>` just after it in the prompt
+                        deleting it whole. Past
                         `file` bytes it is written to a file under
                         `stdpath("cache")/relay/paste` and the agent
                         told where (a session backend; a one-shot one
@@ -851,10 +871,10 @@ review.lsp              Attach to the proposal a copy of each language
                         of their names for only those, false for none.
                         Default true, for all but copilot's.
 
-keys.edit, keys.ask, keys.send, keys.chat
+keys.edit, keys.ask, keys.send, keys.chat, keys.yank
                         Global keys, in normal and visual mode. Defaults
                         `<leader>re`, `<leader>ra`, `<leader>rs`,
-                        `<leader>rc`.
+                        `<leader>rc`, `<leader>rL`.
 keys.answers            Global key, normal mode: toggles the answers
                         pane (|:RelayAnswers|).
                         Default `<leader>rp`.

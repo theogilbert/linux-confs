@@ -47,6 +47,7 @@ function M.rows(over)
   add("<M-BS>", "delete the word before the cursor", EDIT)
   add("<C-a> <C-e>", "start and end of the line", EDIT)
   add("<BS>", "after a collapsed paste, delete it whole", EDIT)
+  add("<C-o>K", "on a collapsed paste, what was pasted (again: into it)", EDIT)
   add("g?", "these keys (<C-o>g? while typing)", EDIT)
   table.insert(rows, "")
   table.insert(rows, {

@@ -54,8 +54,16 @@ local function close(state)
   elseif not state.accepted and state.on_reject then
     vim.schedule(state.on_reject)
   end
+  -- Back to the tab it was opened from rather than the one after it,
+  -- where the user was in the review: in it still, or it gone already
+  -- (uatis closed it, or `:q`).
+  local here = not vim.api.nvim_tabpage_is_valid(state.tab)
+    or vim.api.nvim_get_current_tabpage() == state.tab
   if vim.api.nvim_tabpage_is_valid(state.tab) and #vim.api.nvim_list_tabpages() > 1 then
     vim.cmd.tabclose(vim.api.nvim_tabpage_get_number(state.tab))
+  end
+  if here and state.from ~= state.tab and vim.api.nvim_tabpage_is_valid(state.from) then
+    vim.api.nvim_set_current_tabpage(state.from)
   end
   if vim.api.nvim_buf_is_valid(state.review) then
     vim.api.nvim_buf_delete(state.review, { force = true })
@@ -155,14 +163,16 @@ end
 -- was, for the agent. `opts.on_comment(text, sent)`, when given, is
 -- what `keys.reply` calls instead, at once, the review left open to be
 -- accepted or not; only `keys.redo` is `on_reply` then.
--- `opts.guard`: milliseconds after it opens that its keys do nothing
--- (its commands are typed, not stray).
+-- `opts.guard`: milliseconds after it opens that its keys do nothing,
+-- and while keys keep coming closer together than that (its commands
+-- are typed, not stray).
 function M.open(buf, proposal, line, opts)
   opts = opts or {}
-  local opened = vim.uv.now()
+  -- Held while keys keep coming, as a question's are.
+  local held = opts.guard and require("common.confirm").guard(opts.guard)
   local function guarded(fn)
     return function()
-      if opts.guard and vim.uv.now() - opened < opts.guard then
+      if held and held() then
         return
       end
       fn()
@@ -176,6 +186,8 @@ function M.open(buf, proposal, line, opts)
     on_accept = opts.on_accept,
     on_reject = opts.on_reject,
     on_reply = opts.on_reply,
+    -- Where it goes back to once closed.
+    from = vim.api.nvim_get_current_tabpage(),
   }
   -- Asked over the review, still in sight: answered, it closes with
   -- what was typed, or with `comment` is left open, marked with it;

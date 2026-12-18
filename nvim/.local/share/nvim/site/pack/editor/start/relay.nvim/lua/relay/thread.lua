@@ -647,6 +647,11 @@ function Thread:ask(question, section, attach, display, opts)
       -- Named once: from the first question and its answer, or as it
       -- was before the conversation was resent to a new session.
       local title = require("relay.title")
+      -- A name given before there was a session to keep it by.
+      if self.title and self.session_id then
+        title.set(self.session_id, self.title)
+        self.title = nil
+      end
       title.carry(before, self.session_id)
       if not err and not command and #self.entries == 0 then
         local about = section.label and section.label ~= "" and section.label

@@ -68,10 +68,10 @@ local function command_items(line)
     return {}
   end
   local found = {}
-  -- `/btw` is relay's own where the agent has none, `/resume`, `/new`
-  -- and `/close` always.
+  -- `/btw` is relay's own where the agent has none, `/resume`, `/new`,
+  -- `/close`, `/fork` and `/rename` always.
   local commands = vim.deepcopy(require("relay.session").commands())
-  for _, own in ipairs({ "btw", "resume", "new", "close", "fork" }) do
+  for _, own in ipairs({ "btw", "resume", "new", "close", "fork", "rename" }) do
     if not vim.tbl_contains(commands, own) then
       table.insert(commands, own)
     end
@@ -90,8 +90,8 @@ local ongoing, post, propose
 
 -- Relay's own slash commands, as its commands are, wherever typed:
 -- `/resume [id]` (`:RelayResume`), `/new [message]` (`:RelayNew`) and
--- `/close` (`:RelayClose`), `/fork [message]` (`:RelayFork`). What runs
--- the one typed, or nil.
+-- `/close` (`:RelayClose`), `/fork [message]` (`:RelayFork`), `/rename
+-- [name]` (`:RelayRename`). What runs the one typed, or nil.
 local function own_command(typed)
   local id = typed:match("^%s*/resume%s*(%S*)%s*$")
   if id then
@@ -109,6 +109,12 @@ local function own_command(typed)
   if said then
     return function()
       M.fork(said)
+    end
+  end
+  local name = typed:match("^%s*/rename%s+(.-)%s*$") or typed:match("^%s*/rename%s*$") and ""
+  if name then
+    return function()
+      require("relay.answer").rename(name)
     end
   end
   if typed:match("^%s*/close%s*$") then

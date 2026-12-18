@@ -12,6 +12,7 @@ local actions = {
   ask = "RelayAsk",
   send = "RelaySend",
   chat = "RelayChat",
+  yank = "RelayYank",
 }
 
 -- Normal mode only: about no lines.
@@ -28,6 +29,7 @@ local DESC = {
   answers = "toggle the answers pane",
   new = "new conversation",
   conversations = "list the conversations",
+  yank = "yank a reference to the lines",
 }
 
 local function each(keys, fn)

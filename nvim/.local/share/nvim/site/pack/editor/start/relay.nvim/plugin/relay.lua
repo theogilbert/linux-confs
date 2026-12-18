@@ -33,6 +33,12 @@ vim.api.nvim_create_user_command("RelaySend", function(o)
   require("relay").send(first, last)
 end, { range = true, desc = "relay: refer the running agent to the lines or the file" })
 
+-- A reference to the lines (the current line without a range) yanked,
+-- to paste into a prompt.
+vim.api.nvim_create_user_command("RelayYank", function(o)
+  require("relay.terminal").yank(o.line1, o.line2)
+end, { range = true, desc = "relay: yank a reference to the lines" })
+
 -- A conversation of its own; with a range, the lines go along.
 vim.api.nvim_create_user_command("RelayChat", function(o)
   local first, last
@@ -63,6 +69,12 @@ end, { nargs = "*", desc = "relay: fork the conversation shown" })
 vim.api.nvim_create_user_command("RelayClose", function(o)
   require("relay.answer").close({ ask = not o.bang })
 end, { bang = true, desc = "relay: end the conversation shown" })
+
+-- The conversation shown named as you say, in place of relay's title:
+-- asked for without a name.
+vim.api.nvim_create_user_command("RelayRename", function(o)
+  require("relay.answer").rename(o.args)
+end, { nargs = "*", desc = "relay: rename the conversation shown" })
 
 -- The conversations, one to show picked from them.
 vim.api.nvim_create_user_command("RelayConversations", function()

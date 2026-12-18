@@ -253,7 +253,6 @@ end
 
 -- The pasted text a collapsed paste at the cursor stands for, in a
 -- hover; pressed again, into it. False where there is none.
-local paste_hover
 local function show_paste(buf, row, section)
   local pasted = section and section.pasted
   if not pasted then
@@ -265,15 +264,9 @@ local function show_paste(buf, row, section)
     if col >= a and col < b then
       for _, p in ipairs(pasted) do
         if p.shown == name then
-          paste_hover = paste_hover or require("common.hover").new()
-          if paste_hover:enter(name) then
-            return true
-          end
-          -- One put into a file stands for where it is: what is in it.
-          local file = p.text:match("is in the file (.-)%]$")
-          local lines = file and vim.fn.filereadable(file) == 1 and vim.fn.readfile(file)
-            or vim.split(p.text, "\n", { plain = true })
-          paste_hover:open(lines, { key = name, title = " " .. name:sub(2, -2) .. " " })
+          -- As the prompt shows one: what is in the file, for one put
+          -- into a file.
+          require("common.paste").show(p)
           return true
         end
       end
@@ -1047,7 +1040,7 @@ function M.name(buf)
   local th = convs[buf] and convs[buf].thread
   local fork = th and th.forked and "⑂ " or ""
   local id = th and (th.session_id or th.fork_of)
-  local title = id and require("relay.title").get(id)
+  local title = th and th.title or id and require("relay.title").get(id)
   if title then
     return fork .. title
   end
@@ -1058,6 +1051,34 @@ function M.name(buf)
     return fork .. vim.trim((asked:gsub("%s+", " ")))
   end
   return fork .. "new conversation"
+end
+
+--- Names the conversation of this tab `name`, in place of the title
+--- relay asked for (asked for, without one). One with no session yet
+--- keeps it until it has one, so that a fork does not rename the
+--- conversation it came from.
+function M.rename(name)
+  local buf = current(false)
+  local th = buf and convs[buf].thread
+  if not th then
+    return notify.info("no conversation to rename")
+  end
+  local function set(given)
+    given = given and vim.trim((given:gsub("%s+", " "))) or ""
+    if given == "" then
+      return
+    end
+    if th.session_id then
+      require("relay.title").set(th.session_id, given)
+    else
+      th.title = given
+    end
+    require("relay.session").changed()
+  end
+  if name and vim.trim(name) ~= "" then
+    return set(name)
+  end
+  vim.ui.input({ prompt = "Rename conversation: ", default = M.name(buf):gsub("^⑂ ", "") }, set)
 end
 
 --- Whether the conversation of this tab has anything said in it to
@@ -2663,6 +2684,20 @@ function M.draft(opts, on_text)
   end
   map("i", opts.submit or "<CR>", send)
   map("n", "<CR>", send)
+  -- On a collapsed paste, what was pasted, as in the answers; `<C-o>`
+  -- first from insert mode. Anywhere else the key as ever.
+  for _, key in ipairs({ "K", "<C-]>" }) do
+    map("n", key, function()
+      local p = pasting and pasting.under_cursor()
+      if p then
+        return require("common.paste").show(p)
+      end
+      local ok, err = pcall(vim.cmd.normal, { vim.keycode(key), bang = true })
+      if not ok then
+        vim.notify((err:gsub("^Vim[^:]*:", "")), vim.log.levels.ERROR)
+      end
+    end)
+  end
   -- With nothing typed, what was queued sent now instead.
   map({ "i", "n" }, opts.steer_key, function()
     if vim.trim(typed()) == "" and opts.send_queued then

@@ -333,6 +333,9 @@ return {
     ask = "<leader>ra",
     send = "<leader>rs",
     chat = "<leader>rc",
+    -- A reference to the line or the selection, `@path#L10-20 ` (or
+    -- `terminal.format`'s), yanked to paste into a prompt.
+    yank = "<leader>rL",
     -- Normal mode: toggle the answers pane, shown or closed.
     answers = "<leader>rp",
     -- Normal mode: back into the prompt over the answers, typing; a

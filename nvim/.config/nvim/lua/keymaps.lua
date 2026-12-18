@@ -302,15 +302,23 @@ for key, pane in pairs({ v = "scopes", w = "watches", s = "stacks", r = "repl", 
 end
 vim.keymap.set("n", "<leader>dpd", dap_settings.show_dataframe_pane, { desc = "Toggle [D]AP [p]ane - [d]ataframe" })
 
+-- The visual selection in visual mode, otherwise the word under the cursor.
+local function selection_or_cword()
+    if vim.fn.mode():match("^[vV\22]") then
+        vim.cmd('noautocmd normal! "vy')
+        return vim.trim(vim.fn.getreg("v"))
+    end
+    return vim.fn.expand("<cword>")
+end
+
+vim.keymap.set({ "n", "v" }, "<leader>dw", function()
+    dapui.elements.watches.add(selection_or_cword())
+    dap_settings.set_bottom_pane("watches")
+end, { desc = "Add selection or symbol to [w]atches" })
+
 local dap_df = require("nvim-dap-df-pane")
 vim.keymap.set({ "n", "v" }, "<leader>dI", function()
-    local expr
-    if vim.fn.mode() == "v" then
-        vim.cmd('noautocmd normal! "vy')
-        expr = vim.trim(vim.fn.getreg("v"))
-    else
-        expr = vim.fn.expand("<cword>")
-    end
+    local expr = selection_or_cword()
     dapui.close()
     dap_df.inspect(expr)
 end, { desc = "[I]nspect dataframe" })

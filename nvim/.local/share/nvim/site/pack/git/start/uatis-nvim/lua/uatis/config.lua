@@ -24,11 +24,15 @@ return {
     -- Branch names to try, in order, when `origin/HEAD` gives no answer.
     fallbacks = { "develop", "master", "main" },
     -- The short list `<leader>gp` offers under the base in force, in
-    -- order, leaving out what this repo does not have. A row that is a
-    -- list offers the first of its names that exists; one that is a
-    -- function(root, cb) works its revision out and calls cb(name,
-    -- label), or cb(nil) for no row.
-    offer = { "HEAD", { "main", "origin/main" }, { "develop", "origin/develop" } },
+    -- order, leaving out what this repo does not have and every
+    -- remote-tracking branch. A row that is a list offers the first of
+    -- its names that exists; one that is a function(root, cb) works its
+    -- revisions out and calls cb(name, label), cb({ name | { name,
+    -- label }, ... }) for several, or cb(nil) for no row.
+    offer = { "HEAD", "main", "develop" },
+    -- How long, in ms, the picker waits on a function row of `offer`
+    -- before leaving it out.
+    offer_wait = 1500,
     -- How many recent commits the revision prompt completes over.
     prompt_commits = 1000,
     -- Measure a review from `merge-base(base, HEAD)` instead of the

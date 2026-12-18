@@ -838,6 +838,19 @@ function M.branches(root, cb)
   json({ "api", "projects/:fullpath/repository/branches?per_page=100" }, { cwd = root }, cb)
 end
 
+--- Every branch on the project, every page of them, for which are
+--- protected (`protected.lua`): the `protected` and `default` flags
+--- each carries. Paginated, unlike `M.branches`, because the protected
+--- ones are wherever the alphabet puts them -- `release/2.1` is past
+--- the first hundred in a project with a branch per ticket.
+function M.protected_branches(root, cb)
+  json(
+    { "api", "--paginate", "projects/:fullpath/repository/branches?per_page=100" },
+    { cwd = root },
+    cb
+  )
+end
+
 --- Every label the project has, for the ones a new merge request goes
 --- out wearing.
 ---
@@ -1222,6 +1235,12 @@ function M.pipeline_jobs(root, pipeline_id, cb)
     { cwd = root },
     cb
   )
+end
+
+--- One job as it stands now: what a log still being written asks to
+--- learn whether it has stopped.
+function M.job(root, job_id, cb)
+  json({ "api", ("projects/:fullpath/jobs/%s"):format(job_id) }, { cwd = root }, cb)
 end
 
 --- What one job printed while it ran.

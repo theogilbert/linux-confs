@@ -554,6 +554,24 @@ function M.reviewed(dir)
   }
 end
 
+--- The branches the forge protects on this repository's project, the
+--- default branch first, for another plugin to offer as a base to
+--- compare against: `cb({ name, ... })`, `{}` for none or no answer.
+---
+--- `dir` is anywhere in the repository, the current directory when
+--- nil. The answer kept from last time comes back at once, and the
+--- forge is asked again once per session (`protected.lua`); only a
+--- repository never asked about waits on it.
+function M.protected_branches(dir, cb)
+  local found = vim.fs.root(dir or vim.fn.getcwd(), ".git")
+  local root = found and vim.uv.fs_realpath(found)
+  if not (root and require("nemeton.glab").available()) then
+    cb({})
+    return
+  end
+  require("nemeton.protected").get(root, cb)
+end
+
 function M.link(first, last)
   ready()
   first = first or vim.api.nvim_win_get_cursor(0)[1]

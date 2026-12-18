@@ -704,6 +704,17 @@ function M.verify_ref(root, name, cb)
   end)
 end
 
+--- Is `name` a remote-tracking branch? cb(true|false).
+---
+--- By what git resolves it to rather than by its spelling: a local
+--- branch may be called `origin/x`, and a remote need not be `origin`.
+function M.is_remote_ref(root, name, cb)
+  run(root, { "rev-parse", "--verify", "--quiet", "--symbolic-full-name", name },
+    function(ok, out)
+      cb(ok and vim.startswith(vim.trim(out), "refs/remotes/"))
+    end)
+end
+
 --- Runs git and WAITS, up to `timeout` ms. Returns stdout, or nil.
 ---
 --- The one synchronous call in this module, and it exists for the

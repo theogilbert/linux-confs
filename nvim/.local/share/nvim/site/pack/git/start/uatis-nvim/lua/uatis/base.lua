@@ -546,109 +546,165 @@ function M.ask(root, name, cb)
     -- `config.base.offer`, in order, each verified before being offered:
     -- a row naming a branch that is not there makes the short list wrong
     -- instead of merely short. A row given as a list is alternatives, the
-    -- first that exists standing for all of them -- `main` where there is
-    -- one, `origin/main` only where there is not, since the two are one
-    -- branch to the reader and two rows for it is noise.
+    -- first that exists standing for all of them.
+    --
+    -- No remote-tracking branch is offered, whichever row names it --
+    -- the base in force included. `main` and `origin/main` are one
+    -- branch to the reader, two rows for it is noise, and the local one
+    -- is the one worked against; the remote one is a type away in the
+    -- prompt below, which completes over every ref.
     M.get(root, function(current)
       local items, seen = {}, {}
-      local function add(name, label)
-        if name and name ~= "" and not seen[name] then
-          seen[name] = true
-          table.insert(items, { name = name, label = label })
-        end
-      end
-      -- Whatever is in force first, detected or chosen: it is the answer
-      -- most likely to be wanted, it is the one worth being able to see
-      -- without leaving the picker, and when it was detected from
-      -- `origin/HEAD` it is remote-qualified and in no other list here.
-      add(current)
 
-      local rows = config.base.offer
-      local function try(i, j)
-        local row = rows[i]
-        if not row then
-          -- A repository whose branches are named nothing conventional
-          -- lands here with an empty list, and that is the case the
-          -- prompt is most needed in: it goes straight there rather than
-          -- putting up a picker with one row saying "type it yourself".
-          if #items == 0 then
+      local function offerable(name, cb)
+        git.verify_ref(root, name, function(exists)
+          if not exists then
+            cb(false)
+            return
+          end
+          git.is_remote_ref(root, name, function(remote)
+            cb(not remote)
+          end)
+        end)
+      end
+
+      local function show()
+        -- A repository whose branches are named nothing conventional
+        -- lands here with an empty list, and that is the case the
+        -- prompt is most needed in: it goes straight there rather than
+        -- putting up a picker with one row saying "type it yourself".
+        if #items == 0 then
+          ask()
+          return
+        end
+        table.insert(items, { prompt = true })
+        vim.ui.select(items, {
+          prompt = "uatis: base revision",
+          format_item = function(item)
+            if item.prompt then
+              return "type a revision..."
+            end
+            local name = item.name
+            -- A sha a row worked out is forty characters saying
+            -- nothing; its label is what says what it is.
+            if item.label then
+              name = (name:match("^%x+$") and name:sub(1, 8) or name)
+                .. "  " .. item.label
+            end
+            return item.name == current and (name .. "  (current)") or name
+          end,
+        }, function(choice)
+          if choice and choice.prompt then
             ask()
             return
           end
-          table.insert(items, { prompt = true })
-          vim.ui.select(items, {
-            prompt = "uatis: base revision",
-            format_item = function(item)
-              if item.prompt then
-                return "type a revision..."
-              end
-              local name = item.name
-              -- A sha a row worked out is forty characters saying
-              -- nothing; its label is what says what it is.
-              if item.label then
-                name = (name:match("^%x+$") and name:sub(1, 8) or name)
-                  .. "  " .. item.label
-              end
-              return item.name == current and (name .. "  (current)") or name
-            end,
-          }, function(choice)
-            if choice and choice.prompt then
-              ask()
-              return
+          commit(choice and choice.name or nil)
+        end)
+      end
+
+      -- Each of `names` -- `{ name, label }` -- offered where it can be,
+      -- in order, then `done(found)`: whether any was, or was already.
+      -- `first` stops at the first that is, which is a row of
+      -- alternatives; otherwise every one is, which is a function row
+      -- that answered with a list.
+      local function each(names, first, done, k, found)
+        k, found = k or 1, found or false
+        local one = names[k]
+        if not one then
+          done(found)
+          return
+        end
+        if not one.name or one.name == "" then
+          each(names, first, done, k + 1, found)
+          return
+        end
+        -- Already offered counts as found: the row is there, and a
+        -- fallback under it would be a second one.
+        if seen[one.name] then
+          if first then
+            done(true)
+          else
+            each(names, first, done, k + 1, true)
+          end
+          return
+        end
+        offerable(one.name, function(ok)
+          if ok and not seen[one.name] then
+            seen[one.name] = true
+            table.insert(items, { name = one.name, label = one.label })
+          end
+          if ok and first then
+            done(true)
+          else
+            each(names, first, done, k + 1, found or ok)
+          end
+        end)
+      end
+
+      -- What a function row answered, as `each` takes it: one revision
+      -- and its label, or a list of revisions -- strings or `{ name,
+      -- label }` -- for a row that stands for several, such as the
+      -- branches a forge protects.
+      local function answered_names(name, label)
+        if type(name) == "table" then
+          local out = {}
+          for _, one in ipairs(name) do
+            if type(one) == "string" then
+              table.insert(out, { name = one })
+            elseif type(one) == "table" and type(one.name) == "string" then
+              table.insert(out, { name = one.name, label = one.label })
             end
-            commit(choice and choice.name or nil)
-          end)
+          end
+          return out
+        end
+        return { { name = type(name) == "string" and name or nil, label = label } }
+      end
+
+      -- Whatever is in force goes first, detected or chosen: it is the
+      -- answer most likely to be wanted, and the one worth being able to
+      -- see without leaving the picker.
+      local rows = { current or false }
+      vim.list_extend(rows, config.base.offer)
+
+      local function try(i)
+        if i > #rows then
+          show()
+          return
+        end
+        local row = rows[i]
+        local function next_row()
+          try(i + 1)
+        end
+        if not row then
+          next_row()
           return
         end
         -- A row that is a function works its revision out: another
         -- plugin's answer to "which commit", put in by your config.
-        -- `cb(name, label)`, or `cb(nil)` for no row. Verified like
-        -- the rest, and a function that fails is a row left out.
+        -- `cb(name, label)`, `cb(list)` for several, or `cb(nil)` for
+        -- no row. Verified like the rest; a function that fails, or
+        -- has not answered in `offer_wait` ms, is a row left out --
+        -- the picker is not held up by a forge that is slow today.
         if type(row) == "function" then
-          local answered = false
-          local function next_row(name, label)
-            if answered then
+          local settled = false
+          local function settle(name, label)
+            if settled then
               return
             end
-            answered = true
-            if not name or name == "" or seen[name] then
-              try(i + 1, 1)
-              return
-            end
-            git.verify_ref(root, name, function(exists)
-              if exists then
-                add(name, label)
-              end
-              try(i + 1, 1)
-            end)
+            settled = true
+            each(answered_names(name, label), false, next_row)
           end
-          if not pcall(row, root, vim.schedule_wrap(next_row)) then
-            next_row(nil)
+          vim.defer_fn(function() settle(nil) end, config.base.offer_wait)
+          if not pcall(row, root, vim.schedule_wrap(settle)) then
+            settle(nil)
           end
           return
         end
         local alternatives = type(row) == "table" and row or { row }
-        local name = alternatives[j]
-        if not name then
-          try(i + 1, 1)
-          return
-        end
-        -- Already offered (it is the base in force) counts as found: the
-        -- row is there, and a fallback under it would be a second one.
-        if seen[name] then
-          try(i + 1, 1)
-          return
-        end
-        git.verify_ref(root, name, function(exists)
-          if exists then
-            add(name)
-            try(i + 1, 1)
-          else
-            try(i, j + 1)
-          end
-        end)
+        each(vim.tbl_map(function(name) return { name = name } end, alternatives),
+          true, next_row)
       end
-      try(1, 1)
+      try(1)
     end)
   end
 end

@@ -394,34 +394,118 @@ function M.open(job)
   end
   head()
 
-  local function load()
-    draw({ "…" })
-    local done = require("nemeton.spin").busy(M.buf)
+  -- What a job is still doing, as GitLab spells it: more log to come.
+  local LIVE = { running = true, pending = true, created = true, preparing = true }
+
+  -- `quiet` is the refetch nobody asked for: no placeholder over the
+  -- log being read, and the cursor left where it is unless it was
+  -- following the end.
+  local loading = false
+  local function load(quiet)
+    if not quiet then
+      draw({ "…" })
+    end
+    loading = true
+    local done = quiet and function() end or require("nemeton.spin").busy(M.buf)
     glab.job_trace(mr.root, job.id, function(text, err)
+      loading = false
       done()
       if not (M.buf and vim.api.nvim_buf_is_valid(M.buf)) then
         return
       end
       if not text then
-        draw({ "could not read the log: " .. tostring(err) })
+        if not quiet then
+          draw({ "could not read the log: " .. tostring(err) })
+        end
         return
       end
-      draw(M.log_lines(text))
-      -- At the end of it, where a failure is. A log is read backwards
-      -- from what went wrong far more often than forwards from the
-      -- runner picking the job up.
       local w = vim.fn.bufwinid(M.buf)
-      if w ~= -1 then
-        vim.api.nvim_win_set_cursor(w, { vim.api.nvim_buf_line_count(M.buf), 0 })
+      local tailing = not quiet
+        or w ~= -1 and vim.api.nvim_win_get_cursor(w)[1] == vim.api.nvim_buf_line_count(M.buf)
+      local cursor = w ~= -1 and vim.api.nvim_win_get_cursor(w)
+      draw(M.log_lines(text))
+      w = vim.fn.bufwinid(M.buf)
+      if w == -1 then
+        return
+      end
+      local last = vim.api.nvim_buf_line_count(M.buf)
+      if tailing then
+        -- At the end of it, where a failure is. A log is read backwards
+        -- from what went wrong far more often than forwards from the
+        -- runner picking the job up.
+        vim.api.nvim_win_set_cursor(w, { last, 0 })
+      elseif cursor then
+        vim.api.nvim_win_set_cursor(w, { math.min(cursor[1], last), cursor[2] })
       end
     end)
+  end
+
+  -- A running job, watched: its status asked for every few seconds and
+  -- its log with it, until it stops. Only while the tab is in front --
+  -- a log behind another tab is not being read, and a forge is not
+  -- asked on its behalf; the next tick after it is back catches it up.
+  local every = (config.job_log or {}).refresh
+  if type(every) == "number" and every > 0 then
+    local timer = vim.uv.new_timer()
+    local buf = M.buf
+    local function stop()
+      if timer and not timer:is_closing() then
+        timer:stop()
+        timer:close()
+      end
+    end
+    local ms = math.max(1, math.floor(every * 1000))
+    timer:start(
+      ms,
+      ms,
+      vim.schedule_wrap(function()
+        if not vim.api.nvim_buf_is_valid(buf) then
+          stop()
+          return
+        end
+        if loading or not LIVE[job.status] then
+          return
+        end
+        local shown = false
+        for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+          if vim.api.nvim_win_get_buf(w) == buf then
+            shown = true
+          end
+        end
+        if not shown then
+          return
+        end
+        loading = true
+        glab.job(mr.root, job.id, function(now)
+          loading = false
+          if M.buf ~= buf or not vim.api.nvim_buf_is_valid(buf) then
+            return
+          end
+          -- A retry swapped the job while this was asked: the answer is
+          -- about the old one.
+          if now and now.id == job.id and now.status and now.status ~= job.status then
+            -- A copy: the one passed in is the jobs window's row.
+            job = vim.tbl_extend("force", job, { status = now.status })
+            head()
+          end
+          load(true)
+        end)
+      end)
+    )
+    vim.api.nvim_create_autocmd("BufWipeout", { buffer = buf, once = true, callback = stop })
   end
 
   local bindings = {
     { k.quit, close, "close this log" },
     -- A running job has more of it every second, and this is the one
     -- window here whose subject is still being written.
-    { k.refresh, load, "refetch the log" },
+    {
+      k.refresh,
+      function()
+        load()
+      end,
+      "refetch the log",
+    },
     -- From the log, because the log is where you learn the failure was
     -- the runner's and not the code's. The tab follows the run it
     -- started: the retried job's log is finished, and the new one is

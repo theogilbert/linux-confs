@@ -291,7 +291,8 @@ local uatis = require("uatis")
 
 -- The other way between the two: the push of this branch's merge request
 -- you last commented on or approved, as a base <leader>gp offers -- what
--- changed since you last looked. The rest of the list is uatis's default.
+-- changed since you last looked -- and the branches the forge protects,
+-- whatever their names. The rest of the list is uatis's default.
 uatis.setup({
     base = {
         offer = {
@@ -300,8 +301,11 @@ uatis.setup({
                 cb(last and last.sha, last and last.label)
             end,
             "HEAD",
-            { "main", "origin/main" },
-            { "develop", "origin/develop" },
+            function(root, cb)
+                require("nemeton").protected_branches(root, cb)
+            end,
+            "main",
+            "develop",
         },
     },
 })

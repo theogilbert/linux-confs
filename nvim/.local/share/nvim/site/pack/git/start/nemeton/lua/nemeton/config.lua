@@ -977,8 +977,14 @@ return {
   -- of a stack trace is a siren rather than a word; at 0.6 it still
   -- says red. The terminal's own 256 (`notermguicolors`) are not
   -- touched -- the number is all there is to send.
+  --
+  -- `refresh` is how many seconds apart the log of a job still running
+  -- is fetched again, for as long as its tab is the one in front of
+  -- you; a log out of sight is not read, and is caught up the moment it
+  -- is back. false fetches it only on `R`.
   job_log = {
     saturation = 0.6,
+    refresh = 5,
   },
 
   -- What a choice ticked on and off is drawn with, in the floats that

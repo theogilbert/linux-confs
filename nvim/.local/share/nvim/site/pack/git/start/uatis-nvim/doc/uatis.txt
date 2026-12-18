@@ -93,6 +93,22 @@ It is detected without being asked for: `origin/HEAD` first, then the
 conventional names in `base.fallbacks` (see |uatis-config|). On almost every
 repository you never have to set it. `<leader>gp` sets it when you do.
 
+Its picker is a short list: the base in force, then `base.offer` -- `HEAD`,
+`main`, `develop` -- where this repository has them, and never a
+remote-tracking branch (`origin/main` is typed, in the last row's prompt,
+which completes over every ref). A row of `base.offer` can be a
+`function(root, cb)` that works revisions out -- `cb(sha, label)` for one,
+`cb({ name, ... })` for several, `cb(nil)` for none -- and one that has not
+answered within `base.offer_wait` ms is left out. The branches a forge
+protects, from your config: >lua
+
+    offer = {
+      "HEAD",
+      function(root, cb) require("nemeton").protected_branches(root, cb) end,
+      "main", "develop",
+    },
+<
+
                                                              *uatis-forkpoint*
 By default the comparison is against the base's TIP, so reviewing `a` against
 `b` and `b` against `a` show one diff from its two sides. The `from` row of
@@ -970,10 +986,11 @@ comment on each saying what it controls. The commonly-changed ones: >lua
       },
       base = {
         fallbacks = { "develop", "master", "main" },
-        -- what the base picker offers; a list row is "first that exists",
-        -- a function(root, cb) row calls cb(sha, label) or cb(nil)
-        offer = { "HEAD", { "main", "origin/main" },
-                  { "develop", "origin/develop" } },
+        -- what the base picker offers, never a remote-tracking branch; a
+        -- list row is "first that exists", a function(root, cb) row calls
+        -- cb(sha, label), cb({ name, ... }) or cb(nil)
+        offer = { "HEAD", "main", "develop" },
+        offer_wait = 1500,    -- ms a function row is waited on
         remember = true,      -- keep the base and subtree between sessions
         fork_point = false,   -- measure from merge-base(base, HEAD), not tip
       },

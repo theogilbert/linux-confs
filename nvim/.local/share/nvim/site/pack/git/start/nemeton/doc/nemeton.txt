@@ -1425,6 +1425,12 @@ searching them, and it is the one thing this plugin shows that you want
 open while you go back to the code it is complaining about. The cursor
 starts at the end, where a failure is.
 
+While the job is still running, the log is fetched again every five
+seconds (|nemeton-config-job-log|) for as long as its tab is the one in
+front of you, and the heading follows the job's status until it stops.
+A cursor at the end stays at the end as the log grows; one anywhere
+else is left where it is.
+
     R               refetch -- a running job has more of it every second
     <C-r>           run the job again, after asking, and follow the new run
     o               open the job on GitLab
@@ -1684,6 +1690,14 @@ you last commented on it or approved it, here or on the page -- as
 what changed since you last looked. It is read off the disk, written
 there by the last review of that merge request opened here, so it
 answers at once and with no review open.
+
+                                                *nemeton.protected_branches()*
+`require("nemeton").protected_branches([dir], cb)` calls `cb` with the
+branches the forge protects on the project, the default branch first --
+`{ "main", "release/2.1" }`, or `{}`. For a diff view to offer as bases to
+compare against. The answer from last time is kept on disk beside the
+merge request list and handed back at once; the forge is asked again once
+per session, so only a repository never asked about waits on it.
 
     <C-s>  or  :w   keep it for the review (send it, on a reply)
     <C-p>           post it to the merge request now (keep it, on a
@@ -2843,7 +2857,7 @@ same shape with no emoji in it, and the cross (U+2717) and the triangle
 
 JOB LOG                                               *nemeton-config-job-log*
 >
-    job_log = { saturation = 0.6 }
+    job_log = { saturation = 0.6, refresh = 5 }
 <
 How strong the colours a job's log printed are drawn, hue and lightness
 kept: 1 is as the runner asked, 0 is grey. A runner picks its colours
@@ -2851,6 +2865,11 @@ for a terminal it flashes past in, and xterm's red at full strength on
 every line of a stack trace is a siren rather than a word; at 0.6 it
 still says red. Only the 24-bit colour is muted: under
 'notermguicolors' the terminal's own number is all there is to send.
+
+`refresh` is how many seconds apart the log of a job still running is
+fetched again, while its tab is shown; a log behind another tab is not
+fetched, and is caught up once it is back in front. `false` fetches it
+only on `R`.
 
 CHECKLIST                                           *nemeton-config-checklist*
 >

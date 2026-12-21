@@ -307,11 +307,14 @@ end
 -- Whether a question put up now would be missed, or answered with a key
 -- meant for something else: while typing, after an operator (`d`), under
 -- a message waiting for a key, in the command-line window, which lets no
--- other be opened, or over a question of something else's, which it
--- would dismiss.
+-- other be opened, over a question of something else's, which it
+-- would dismiss, or in a floating terminal: a picker (fzf-lua's, as
+-- `/sandbox` puts up) drawn over the question, whose `<CR>` would answer
+-- it unseen.
 local function occupied()
   local win = require("common.confirm").win
   return typing()
+    or (vim.fn.mode():find("^t") ~= nil and vim.api.nvim_win_get_config(0).relative ~= "")
     or vim.fn.mode(1):find("^no") ~= nil
     or vim.fn.mode():find("^r") ~= nil
     or vim.fn.getcmdwintype() ~= ""
@@ -773,11 +776,9 @@ local function detail(req)
   end
   local risk = require("relay.risk")
   local command = t.call:sub(t.code.from + 1)
-  local commands = risk.commands(command)
-  local segs = require("relay.highlight").segments(command, t.code.lang, "RelayCommand")
-  segs = require("relay.shell").broken(command, risk.paint(commands, segs))
+  local segs = require("relay.shell").painted(command, t.code.lang)
   local call = { t.call:sub(1, t.code.from), "RelayToolCall" }
-  return { { risk.verdict(commands) }, "", vim.list_extend({ call }, segs) }
+  return { { risk.verdict(risk.commands(command)) }, "", vim.list_extend({ call }, segs) }
 end
 
 -- The question in `win` as a still window of its own, without the row of

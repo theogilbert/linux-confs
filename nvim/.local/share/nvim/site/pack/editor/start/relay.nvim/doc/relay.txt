@@ -92,7 +92,7 @@ The answers buffer is read-only: `i`, `a`, `o` (and capitals) start a
 reply, `<C-c>` stops the answer being written, `]p` and `[p` go to the
 next and previous prompt, `q` closes the window (the conversations
 stay, back with |:RelayAnswers|), `Q` ends the conversation shown and
-forgets it after asking (|vim.ui.select()|, as |:RelayClose| and
+forgets it after asking (yes or no, as |:RelayClose| and
 `/close` do; `:RelayClose!` without asking), the pane going on with
 another, and `g?` lists the
 keys.
@@ -160,7 +160,9 @@ runs, or changed by another conversation, show too.
 `<C-]>` on a file compares it as it was before the turn with the file
 as it is now, in diff mode in a tab of its own (`q` on the left closes
 it); on the title, the whole of what the turn changed as one diff,
-where `<CR>` goes to the line under the cursor in its file.
+where `<CR>` goes to the line under the cursor in its file. `K` on a
+file shows its diff in a float over the answers, on the title the diff
+of every file; pressed again, into it, `q` back.
 |relay-keys.revert| on the title puts every file back as it was, on a
 file only that one, after asking. Reverted files are dim and stay so in
 the history. Colours: `RelayChanges`, `RelayChangeAdded`,
@@ -707,8 +709,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         the answers are not in sight. In insert mode it
                         waits no longer than `ask.typing_idle`. One that
                         comes up after `<C-o>` or an operator, in the
-                        |command-line-window|, or while another
-                        question is up waits too. One from a conversation in
+                        |command-line-window|, in a floating terminal
+                        (a picker such as fzf-lua's), or while
+                        another question is up waits too. One from a conversation in
                         another tab waits for you there, or for its
                         answers to be shown in the tab you are in. In
                         any mode, it
@@ -934,7 +937,11 @@ keys.copy               In the answers buffer: copy the code block under
                         line, the whole command it ran. To `"` and `+`
                         where there is a clipboard. Each block's first
                         line ends with a hint of the key
-                        (`RelayCopyHint`). Default `gy`.
+                        (`RelayCopyHint`). Default `gy`. `K` on a
+                        tool's line shows the whole command in a float,
+                        coloured and broken where it chains another, as
+                        the question whether it may run shows it;
+                        pressed again, into it, `q` back.
 keys.reply              In the answers buffer: reply to the answer under
                         the cursor, in its thread (|relay-reply|). In
                         the review: send a comment on an agent's edit

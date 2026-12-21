@@ -253,15 +253,26 @@ function M.pastes_of(shown, sent)
   return out
 end
 
+-- Defined with the line breaking further down.
+local unquoted
+
 -- The pasted text a collapsed paste at the cursor stands for, in a
--- hover; pressed again, into it. False where there is none.
-local function show_paste(buf, row, section)
+-- hover; pressed again, into it. False where there is none. `start`
+-- is the row the section's question starts on: a placeholder wider
+-- than the pane is broken over two rows of it, found in the question
+-- the rows were broken from.
+local function show_paste(buf, row, section, start)
   local pasted = section and section.pasted
   if not pasted then
     return false
   end
-  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
   local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+  local line = start and section.question and unquoted(section.question, buf, row - start, col)
+  if line then
+    line, col = line.text, line.col
+  else
+    line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+  end
   for a, name, b in line:gmatch("()(" .. PASTED .. ")()") do
     if col >= a and col < b then
       for _, p in ipairs(pasted) do
@@ -277,6 +288,58 @@ local function show_paste(buf, row, section)
   return false
 end
 
+-- The command a tool ran, under the cursor, in a hover: coloured and
+-- broken where it chains another, as the question whether it may run
+-- shows it, rather than cut to the line. Pressed again, into it.
+local command_hover = nil
+local function show_command(buf, row, section)
+  local command, tool
+  if section and section.command_at then
+    command, tool = section.command_at(row)
+  end
+  if not command then
+    return false
+  end
+  command_hover = command_hover or require("common.hover").new()
+  local key = buf .. ":" .. row .. ":" .. command
+  if command_hover:enter(key) then
+    return true
+  end
+  local shell = require("relay.shell")
+  local lines, marks = shell.lines(shell.painted(command, "bash"))
+  command_hover:open(
+    lines,
+    { key = key, title = tool ~= "" and " " .. tool .. " " or nil, marks = marks }
+  )
+  return true
+end
+
+-- What a turn changed, from its summary, in a hover: the diff of the
+-- file under the cursor, or of every file from the line over them --
+-- to read it where it is rather than in a tab of its own. Pressed
+-- again, into it.
+local change_hover = nil
+local function show_change(buf, row, section)
+  local at = section and section.change_at and section.change_at(row)
+  if not at then
+    return false
+  end
+  change_hover = change_hover or require("common.hover").new()
+  local key = buf .. ":" .. row .. ":" .. at.change.after .. ":" .. (at.path or "")
+  if change_hover:enter(key) then
+    return true
+  end
+  local lines = require("relay.changes").patch(at.change, at.path)
+  if #lines == 0 then
+    notify.warn("no difference left to show")
+    return true
+  end
+  local n = #at.change.files
+  local title = at.path or ("%d file%s changed"):format(n, n == 1 and "" or "s")
+  change_hover:open(lines, { key = key, title = " " .. title .. " ", filetype = "diff" })
+  return true
+end
+
 -- `<C-]>` on a reference goes to the code it names, on a collapsed
 -- paste shows what was pasted; anywhere else it is the tag jump it
 -- always was.
@@ -285,7 +348,8 @@ local function jump()
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
   do
     local found = vim.api.nvim_buf_get_extmarks(buf, quote_ns, { row, -1 }, { 0, 0 }, { limit = 1 })
-    if show_paste(buf, row, found[1] and sections[mark_key(buf, found[1][1])]) then
+    local section = found[1] and sections[mark_key(buf, found[1][1])]
+    if show_paste(buf, row, section, found[1] and found[1][2]) then
       return
     end
   end
@@ -457,11 +521,16 @@ local function make()
           { 0, 0 },
           { limit = 1 }
         )
-        if not show_paste(buf, row, found[1] and sections[mark_key(buf, found[1][1])]) then
+        local section = found[1] and sections[mark_key(buf, found[1][1])]
+        if
+          not show_paste(buf, row, section, found[1] and found[1][2])
+          and not show_command(buf, row, section)
+          and not show_change(buf, row, section)
+        then
           vim.cmd("normal! K")
         end
       end,
-      "on a [Pasted text], what was pasted, as <C-]> shows it",
+      "on a [Pasted text], what was pasted; on a tool, its command; on a change, its diff",
     },
     {
       "<C-]>",
@@ -946,9 +1015,9 @@ function M.reset()
 end
 
 --- Ends the conversation of this tab, or `opts.buf`, after asking
---- through `vim.ui.select` (not with `opts.ask = false`): its agent
---- stopped, its buffer wiped and nothing of it kept for the next
---- session. The windows that showed it show the one before it, or the
+--- yes or no through `common.confirm` (not with `opts.ask = false`):
+--- its agent stopped, its buffer wiped and nothing of it kept for the
+--- next session. The windows that showed it show the one before it, or the
 --- one after, where there is another; the pane is closed where there
 --- is none. `opts.after()` once answered, closed or not.
 function M.close(opts)
@@ -982,12 +1051,10 @@ function M.close(opts)
     finish()
     return opts.after and opts.after()
   end
-  -- Through `vim.ui.select`, so it is asked as the user's other
-  -- choices are.
-  vim.ui.select({ "No", "Yes" }, {
-    prompt = "End this conversation and forget it?",
-  }, function(choice)
-    if choice == "Yes" then
+  -- A question, answered with `y` or `n`: "No" first, the one `<CR>`
+  -- gives.
+  require("common.confirm").ask("End this conversation and forget it?", function(choice)
+    if choice == 2 then
       finish()
     end
     if opts.after then
@@ -1521,12 +1588,13 @@ end
 local drawn_ns = vim.api.nvim_create_namespace("relay.answer.drawn")
 local stopped_ns = vim.api.nvim_create_namespace("relay.answer.stopped")
 
--- The rows render.nvim drew, each run of them under one mark that keeps
--- to them as the buffer changes around it. Drawn, an answer is no
--- longer markdown, and the buffer's own markdown highlighting must keep
--- off it: a ruled table is a paragraph to the parser, which pairs the
--- `~` of `~8,500` with the one of `~6,300` rows below and strikes
--- through everything between, concealing the tildes too.
+-- The rows render.nvim drew, and the questions, each run of them under
+-- one mark that keeps to them as the buffer changes around it. Drawn,
+-- an answer is no longer markdown, and the buffer's own markdown
+-- highlighting must keep off it: a ruled table is a paragraph to the
+-- parser, which pairs the `~` of `~8,500` with the one of `~6,300` rows
+-- below and strikes through everything between, concealing the tildes
+-- too.
 local rendered_ns = vim.api.nvim_create_namespace("relay.answer.rendered")
 
 -- The markdown parser of `buf` told to read every row but the drawn
@@ -1658,6 +1726,26 @@ local function quoted(question, width)
     end
   end
   return out
+end
+
+-- Row `r` of a question quoted (`quoted`) as the answers in `buf` show
+-- it, counted from its first, at byte `col` (from 1): the question's
+-- line it is part of, `> ` before it, and the byte of that line there,
+-- as `{ text, col }`; nil past the question.
+function unquoted(question, buf, r, col)
+  if r < 0 then
+    return nil
+  end
+  local width = text_width(buf)
+  for _, line in ipairs(vim.split(question, "\n", { plain = true })) do
+    line = "> " .. line
+    local cut = pieces(line, width) or { { from = 0, to = #line, hang = "" } }
+    if r < #cut then
+      local p = cut[r + 1]
+      return { text = line, col = p.from + math.max(col - #p.hang, 1) }
+    end
+    r = r - #cut
+  end
 end
 
 --- `lines` broken to `width`, but for the rows in `keep` (by row from
@@ -2954,8 +3042,18 @@ function M.start(question, about)
   -- The waiting line empty: what it is doing is said in the bar.
   write(buf, start, stop_at, vim.list_extend(head, { "" }))
 
-  -- Over the question's lines, above the markdown highlighting.
+  -- Over the question's lines, above the markdown highlighting -- and
+  -- the question kept out of that highlighting, as a drawn answer is:
+  -- it is what was typed, not markdown, and the parser pairs the `~` of
+  -- a `cd ~/x` with the next one it finds and strikes out everything
+  -- between them, the tildes concealed.
+  local plain
   local function paint(group, row, id)
+    plain = vim.api.nvim_buf_set_extmark(buf, rendered_ns, row, 0, {
+      id = plain,
+      end_row = row + asked,
+    })
+    unparsed(buf)
     return vim.api.nvim_buf_set_extmark(buf, quote_ns, row, 0, {
       id = id,
       end_row = row + asked,
@@ -3288,7 +3386,10 @@ function M.start(question, about)
             row_refs[top] = t.ref
           end
           if t.command then
-            table.insert(row_code, { from = top, to = top, text = t.command, what = "the command" })
+            table.insert(
+              row_code,
+              { from = top, to = top, text = t.command, what = "the command", tool = t.name or "" }
+            )
           end
           if #lines - 1 > top then
             table.insert(folds, {
@@ -4202,6 +4303,20 @@ function M.start(question, about)
     end
     local b = above or below
     return b.text, b.what
+  end
+
+  -- The command of the tool on `row`, run or asked to be, and the tool's
+  -- name; nil off one.
+  function section.command_at(row)
+    local top = region()
+    if not top then
+      return nil
+    end
+    for _, b in ipairs(row_code) do
+      if b.tool and row - top == b.from then
+        return b.text, b.tool
+      end
+    end
   end
 
   -- The files `change` (`relay.changes.finish`) a finished turn

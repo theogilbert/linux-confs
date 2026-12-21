@@ -117,4 +117,34 @@ function M.broken(command, segs)
   return out
 end
 
+--- `command` coloured as `lang` and by what each part may do, broken
+--- where it chains another: segments `{ { text, group } }` with the
+--- breaks in their text. As the question whether it may run shows it,
+--- and wherever it is shown to be read rather than run past.
+function M.painted(command, lang)
+  local risk = require("relay.risk")
+  local segs = require("relay.highlight").segments(command, lang, "RelayCommand")
+  return M.broken(command, risk.paint(risk.commands(command), segs))
+end
+
+--- Segments with line breaks in their text as lines and the colours
+--- over them, `{ row, col, end_col, group }` from 0.
+function M.lines(segs)
+  local lines, marks = { "" }, {}
+  for _, s in ipairs(segs) do
+    local parts = vim.split(s[1], "\n", { plain = true })
+    for i, part in ipairs(parts) do
+      if i > 1 then
+        table.insert(lines, "")
+      end
+      local row, col = #lines - 1, #lines[#lines]
+      lines[#lines] = lines[#lines] .. part
+      if s[2] and #part > 0 then
+        table.insert(marks, { row, col, col + #part, s[2] })
+      end
+    end
+  end
+  return lines, marks
+end
+
 return M

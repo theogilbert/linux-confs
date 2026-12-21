@@ -203,17 +203,24 @@ local function diff_target(lines, row)
   return path, math.max(line, 1)
 end
 
---- A tab with the whole of what the turn changed, as one diff.
---- `<CR>` on a line goes to it in its file; `q` closes the tab.
-function M.show(change)
-  local out = git(
-    { "diff", "--no-renames", "--no-color", change.before, change.after },
-    { cwd = change.root }
-  ) or ""
-  local lines = vim.split(out, "\n", { plain = true })
+--- What the turn changed as the lines of a unified diff: in `path`
+--- alone where given, else in every file.
+function M.patch(change, path)
+  local args = { "diff", "--no-renames", "--no-color", change.before, change.after }
+  if path then
+    vim.list_extend(args, { "--", path })
+  end
+  local lines = vim.split(git(args, { cwd = change.root }) or "", "\n", { plain = true })
   if lines[#lines] == "" then
     table.remove(lines)
   end
+  return lines
+end
+
+--- A tab with the whole of what the turn changed, as one diff.
+--- `<CR>` on a line goes to it in its file; `q` closes the tab.
+function M.show(change)
+  local lines = M.patch(change)
   vim.cmd("tabnew")
   local tab = vim.api.nvim_get_current_tabpage()
   local buf = scratch("relay://changes/" .. change.after:sub(1, 8), lines, "diff")

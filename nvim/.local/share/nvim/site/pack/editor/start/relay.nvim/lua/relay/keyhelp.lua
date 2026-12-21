@@ -46,7 +46,7 @@ function M.rows(over)
   add(k.debug, "put in where the debugger is paused", EDIT)
   add("<M-BS>", "delete the word before the cursor", EDIT)
   add("<C-a> <C-e>", "start and end of the line", EDIT)
-  add("<BS>", "after a collapsed paste, delete it whole", EDIT)
+  add("<BS> <M-BS>", "after a collapsed paste, delete it whole", EDIT)
   add("<C-o>K", "on a collapsed paste, what was pasted (again: into it)", EDIT)
   add("g?", "these keys (<C-o>g? while typing)", EDIT)
   table.insert(rows, "")
@@ -59,10 +59,19 @@ end
 --- Binds `g?` in normal mode on the prompt `buf`.
 function M.bind(buf, over)
   vim.keymap.set("n", "g?", function()
-    require("common.help").float(M.rows(over), {
-      title = over and " relay prompt " or " relay prompt (docked) ",
-      close = "g?",
-    })
+    local function show()
+      require("common.help").float(M.rows(over), {
+        title = over and " relay prompt " or " relay prompt (docked) ",
+        close = "g?",
+      })
+    end
+    -- The docked prompt is `common.prompt`'s, which closes once left:
+    -- for the float, it is not.
+    if over then
+      show()
+    else
+      require("common.prompt").over(show)
+    end
   end, { buffer = buf, nowait = true, silent = true, desc = "relay: these keys" })
 end
 

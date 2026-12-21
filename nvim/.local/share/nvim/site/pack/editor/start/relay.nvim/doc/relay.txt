@@ -829,8 +829,9 @@ prompt.paste            A long paste into the prompt shown collapsed,
                         placeholder is what the answers show, `K` or
                         `<C-]>` on it there or in the prompt (`<C-o>`
                         first from insert mode) showing what was
-                        pasted, `<BS>` just after it in the prompt
-                        deleting it whole. Past
+                        pasted, `<BS>` or `<M-BS>` just after it in the
+                        prompt deleting it whole (the cursor jumps over
+                        it, so nothing is typed into it). Past
                         `file` bytes it is written to a file under
                         `stdpath("cache")/relay/paste` and the agent
                         told where (a session backend; a one-shot one

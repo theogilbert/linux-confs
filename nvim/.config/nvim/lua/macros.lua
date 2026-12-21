@@ -3,12 +3,14 @@
 
 -- Highlight when yanking (copying) text
 --  Try it with `yap` in normal mode
---  See `:help vim.hl.on_yank()`
+--  See `:help vim.hl.hl_op()`
+-- vim.hl.on_yank() warns from 0.13 on, where vim.hl.hl_op() replaces it.
+local hl_op = vim.hl.hl_op or vim.hl.on_yank
 vim.api.nvim_create_autocmd("TextYankPost", {
 	desc = "Highlight when yanking (copying) text",
 	group = vim.api.nvim_create_augroup("highlight-yank", { clear = true }),
 	callback = function()
-		vim.hl.on_yank()
+		hl_op()
 	end,
 })
 

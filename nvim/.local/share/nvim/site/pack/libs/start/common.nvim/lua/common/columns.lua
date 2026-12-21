@@ -19,7 +19,7 @@
 --     table live (on_change), so an accidental `<` already has --
 --     undo is what takes it back. Vim's own undo can't: the buffer is
 --     rewritten, not edited.
--- r   reset to the selection the picker was opened with.
+-- r   reset to the table's own: every column shown, in its order.
 -- Esc clears the search highlight; it never closes, so a stray Esc
 --     after a search keeps the picker open.
 -- q   close.
@@ -289,6 +289,12 @@ function M.open(all, visible, on_change, opts)
     shown[c] = true
   end
   local order = M.initial_order(all, visible)
+  -- What `r` goes back to is the table's own, not the selection the
+  -- picker opened with: that one is a `u` or two away already.
+  local everything = {}
+  for _, c in ipairs(all) do
+    everything[c] = true
+  end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
 
@@ -296,7 +302,7 @@ function M.open(all, visible, on_change, opts)
     buf = buf,
     order = order,
     shown = shown,
-    init = { order = vim.list_extend({}, order), shown = vim.deepcopy(shown) },
+    init = { order = vim.list_extend({}, all), shown = everything },
     on_change = on_change,
     history = {},
     redo = {},
@@ -360,7 +366,7 @@ function M.open(all, visible, on_change, opts)
   map("n", "<", function()
     set_all(false)
   end, "Hide every column")
-  map("n", "r", reset, "Reset to the initial selection")
+  map("n", "r", reset, "Show every column, in the table's order")
   map("n", "u", undo, "Undo the last change")
   map("n", "<C-r>", redo, "Redo")
   map("n", "g?", function()

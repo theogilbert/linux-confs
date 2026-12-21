@@ -1,5 +1,8 @@
 local M = {}
 
+-- vim.uri_* are deprecated from nvim 0.13 on, for vim.uri, which 0.12 lacks.
+local uri_util = vim.uri or { from_fname = vim.uri_from_fname, to_buf = vim.uri_to_bufnr }
+
 local lsp_sort = require("utilities.lsp_sort")
 lsp_sort.sort_workspace_symbols()
 lsp_sort.deprioritize_test_references()
@@ -212,7 +215,7 @@ local yaml_schemas_dir = vim.fn.stdpath("data") .. "/schemas/yaml"
 ---@return string # URI of its mirrored copy, keeping any `#fragment`
 local function yaml_mirror_uri(url)
     local location, fragment = url:match("^https?://([^#]*)(.*)$")
-    return vim.uri_from_fname(yaml_schemas_dir .. "/mirror/" .. location) .. fragment
+    return uri_util.from_fname(yaml_schemas_dir .. "/mirror/" .. location) .. fragment
 end
 
 -- yamlls only enables its Kubernetes mode for its own built-in schema URL:
@@ -336,7 +339,7 @@ M.peek_definition = function()
         local uri = location.targetUri or location.uri
         local range = location.targetRange or location.range
 
-        local def_bufnr = vim.uri_to_bufnr(uri)
+        local def_bufnr = uri_util.to_buf(uri)
         vim.fn.bufload(def_bufnr)
 
         local start_line = range.start.line

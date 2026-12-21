@@ -19,6 +19,12 @@ What changed each week for users of this Neovim configuration and its plugins.
   - The explorer's winbar shows whether a symbol index is built.
   - `<M-BS>` deletes the word before the cursor in form fields.
   - Driver help renders with render.nvim and can be browsed with outline plugins.
+- **relay**:
+  - `:RelaySandbox` or `/sandbox` sandboxes Claude's commands in the project, from a menu:
+    - `auto` runs sandboxed commands without asking.
+    - `on` sandboxes them but still asks.
+    - `off` turns the sandbox off.
+  - Switching mode with `<S-Tab>` while a tool question or an edit review is up no longer answers it: it stays up for you to answer, showing the new mode.
 
 ## Week of 2026-12-14
 

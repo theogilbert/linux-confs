@@ -213,7 +213,7 @@ require("nvim-tree").setup({
         api.config.mappings.default_on_attach(bufnr)
 
         local function map(lhs, fn, desc)
-            vim.keymap.set("n", lhs, fn, { buffer = bufnr, nowait = true, silent = true, desc = "nvim-tree: " .. desc })
+            vim.keymap.set("n", lhs, fn, { buf = bufnr, nowait = true, silent = true, desc = "nvim-tree: " .. desc })
         end
         local function is_dir(node) return node and node.nodes ~= nil end
 

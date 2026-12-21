@@ -183,7 +183,7 @@ vim.api.nvim_create_autocmd("FileType", {
 	callback = function(args)
 		local buf = args.buf
 		local function map(lhs, rhs, opts)
-			vim.keymap.set("n", lhs, rhs, vim.tbl_extend("force", opts, { buffer = buf }))
+			vim.keymap.set("n", lhs, rhs, vim.tbl_extend("force", opts, { buf = buf }))
 		end
 		require("which-key").add({ { "<leader>t", group = "[T]ests", buffer = buf } })
 
@@ -230,9 +230,9 @@ local function transformation_keymaps(buf)
 		{ "<leader>tt", group = "[T]ransformations - [T]erminal codes", buffer = buf },
 	})
 	vim.keymap.set("n", "<leader>tts", function() require("utilities.termcodes").strip(buf) end,
-		{ buffer = buf, desc = "[T]ransformations - [T]erminal codes - [S]trip" })
+		{ buf = buf, desc = "[T]ransformations - [T]erminal codes - [S]trip" })
 	vim.keymap.set("n", "<leader>ttd", function() require("utilities.termcodes").toggle_display(buf) end,
-		{ buffer = buf, desc = "[T]ransformations - [T]erminal codes - Toggle [D]isplay as colours" })
+		{ buf = buf, desc = "[T]ransformations - [T]erminal codes - Toggle [D]isplay as colours" })
 end
 vim.api.nvim_create_autocmd("FileType", {
 	pattern = { "text", "log" },

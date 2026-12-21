@@ -379,7 +379,7 @@ M.run_code_actions = function()
         local group = vim.api.nvim_create_augroup("RuffSortImportsAfterAction", { clear = true })
         vim.api.nvim_create_autocmd("TextChanged", {
             group = group,
-            buffer = 0,
+            buf = 0,
             once = true,
             callback = function()
                 vim.defer_fn(M.sort_imports, 100)

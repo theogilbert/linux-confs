@@ -69,9 +69,13 @@ local function command_items(line)
   end
   local found = {}
   -- `/btw` is relay's own where the agent has none, `/resume`, `/new`,
-  -- `/close`, `/fork` and `/rename` always.
+  -- `/close`, `/fork` and `/rename` always, `/sandbox` for claude.
   local commands = vim.deepcopy(require("relay.session").commands())
-  for _, own in ipairs({ "btw", "resume", "new", "close", "fork", "rename" }) do
+  local owns = { "btw", "resume", "new", "close", "fork", "rename" }
+  if require("relay.sandbox").supported() then
+    table.insert(owns, "sandbox")
+  end
+  for _, own in ipairs(owns) do
     if not vim.tbl_contains(commands, own) then
       table.insert(commands, own)
     end
@@ -91,7 +95,8 @@ local ongoing, post, propose
 -- Relay's own slash commands, as its commands are, wherever typed:
 -- `/resume [id]` (`:RelayResume`), `/new [message]` (`:RelayNew`) and
 -- `/close` (`:RelayClose`), `/fork [message]` (`:RelayFork`), `/rename
--- [name]` (`:RelayRename`). What runs the one typed, or nil.
+-- [name]` (`:RelayRename`), `/sandbox [mode]` (`:RelaySandbox`). What
+-- runs the one typed, or nil.
 local function own_command(typed)
   local id = typed:match("^%s*/resume%s*(%S*)%s*$")
   if id then
@@ -115,6 +120,12 @@ local function own_command(typed)
   if name then
     return function()
       require("relay.answer").rename(name)
+    end
+  end
+  local sandbox = typed:match("^%s*/sandbox%s+(%S+)%s*$") or typed:match("^%s*/sandbox%s*$") and ""
+  if sandbox then
+    return function()
+      require("relay.sandbox").pick(sandbox)
     end
   end
   if typed:match("^%s*/close%s*$") then

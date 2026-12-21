@@ -278,6 +278,11 @@ function M.cancel()
   return n
 end
 
+--- The sessions open.
+function M.all()
+  return vim.tbl_keys(open)
+end
+
 function M.close_all()
   for s in pairs(open) do
     s:close()

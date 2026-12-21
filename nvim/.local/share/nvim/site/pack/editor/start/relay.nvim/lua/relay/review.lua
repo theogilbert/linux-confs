@@ -151,6 +151,15 @@ local function place(range)
   }
 end
 
+-- The review's winbar: its title, the conversation's mode where there
+-- is one, and its keys.
+local function winbar(state)
+  local mode = state.mode and ("  mode: " .. state.mode) or ""
+  return (state.title .. mode):gsub("%%", "%%%%")
+    .. "  "
+    .. require("common.bar").hints(state.hints)
+end
+
 -- `proposal` is the whole file as the edit leaves it; `line` is where
 -- the edit starts, for the cursor.
 --
@@ -163,6 +172,9 @@ end
 -- was, for the agent. `opts.on_comment(text, sent)`, when given, is
 -- what `keys.reply` calls instead, at once, the review left open to be
 -- accepted or not; only `keys.redo` is `on_reply` then.
+-- `opts.mode` is the conversation's mode, shown with the title, and
+-- `opts.on_mode(state)` switches it on `keys.mode`, returning the mode
+-- it is then in.
 -- `opts.guard`: milliseconds after it opens that its keys do nothing,
 -- and while keys keep coming closer together than that (its commands
 -- are typed, not stray).
@@ -186,6 +198,7 @@ function M.open(buf, proposal, line, opts)
     on_accept = opts.on_accept,
     on_reject = opts.on_reject,
     on_reply = opts.on_reply,
+    mode = opts.mode,
     -- Where it goes back to once closed.
     from = vim.api.nvim_get_current_tabpage(),
   }
@@ -283,9 +296,15 @@ function M.open(buf, proposal, line, opts)
     table.insert(keys, {
       config.keys.mode,
       function()
-        opts.on_mode(state)
+        state.mode = opts.on_mode(state)
+        if state.winbar then
+          state.winbar = winbar(state)
+          for _, win in ipairs(vim.fn.win_findbuf(rb)) do
+            vim.wo[win].winbar = state.winbar
+          end
+        end
       end,
-      "switch the conversation's mode (accept edits accepts this one)",
+      "switch the conversation's mode (this edit is still to accept or drop)",
     })
   end
   require("common.help").bind(rb, keys, { title = " relay review ", prefix = "relay: " })
@@ -359,7 +378,8 @@ function M.open(buf, proposal, line, opts)
     local said = vim.tbl_map(function(h)
       return h[1] .. " " .. h[2]
     end, hints)
-    notify.info(title .. " · " .. table.concat(said, " · "))
+    local mode = state.mode and (" · mode: " .. state.mode) or ""
+    notify.info(title .. mode .. " · " .. table.concat(said, " · "))
     return state
   end
 
@@ -378,8 +398,8 @@ function M.open(buf, proposal, line, opts)
     end)
   end
   pcall(vim.api.nvim_win_set_cursor, right, { math.min(line, #proposal), 0 })
-  local bar = require("common.bar")
-  state.winbar = title:gsub("%%", "%%%%") .. "  " .. bar.hints(hints)
+  state.title, state.hints = title, hints
+  state.winbar = winbar(state)
   vim.wo[right].winbar = state.winbar
   -- One on the file's side too: a winbar on one window only would put
   -- the two sides a row apart.

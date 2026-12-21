@@ -16,6 +16,7 @@
 :RelayRename	relay.txt	/*:RelayRename*
 :RelayResume	relay.txt	/*:RelayResume*
 :RelayRevise	relay.txt	/*:RelayRevise*
+:RelaySandbox	relay.txt	/*:RelaySandbox*
 :RelaySend	relay.txt	/*:RelaySend*
 :RelayYank	relay.txt	/*:RelayYank*
 relay-bell	relay.txt	/*relay-bell*

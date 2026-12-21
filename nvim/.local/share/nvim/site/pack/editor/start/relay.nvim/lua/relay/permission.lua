@@ -5,7 +5,9 @@
 --
 --   "read"         reads and searches (`ask.tools`); anything else
 --                  asks whether to switch to "ask", and is asked about
---                  as there if so, refused if not
+--                  as there if so, refused if not; claude's sandbox
+--                  on auto-allow (`relay.sandbox`) runs its sandboxed
+--                  commands without asking relay, here too
 --   "ask"          reads and searches freely, the rest put to the
 --                  user: an edit as a diff in the review tab, anything
 --                  else in a question with deny, allow once and allow
@@ -552,14 +554,43 @@ local function cycle(req)
   return require("relay").cycle_mode(th)
 end
 
+-- The mode of the conversation `req` comes from, as the status line
+-- names it.
+local function mode_name(req)
+  local th = req.session and require("relay.history").holding(req.session)
+  local info = th and th:info() or req.session and req.session.info or {}
+  local name = M.name(info.mode or req.mode or M.mode())
+  if info.agent_mode then
+    name = name .. " (" .. info.agent_mode .. ")"
+  end
+  return name
+end
+
 -- `keys.mode` in `buf`, a question up: the conversation's mode switched
--- while it is asked, the question left as it is.
-local function mode_key(buf, req)
+-- while it is asked, the question left as it is. `shown(name)` with the
+-- mode it is in, now and after each switch.
+local function mode_key(buf, req, shown)
   local key = config.keys.mode
   if buf and key and key ~= "" and vim.api.nvim_buf_is_valid(buf) then
     vim.keymap.set("n", key, function()
       cycle(req)
+      shown(mode_name(req))
     end, { buffer = buf, nowait = true, silent = true, desc = "relay: switch the mode" })
+  end
+  shown(mode_name(req))
+end
+
+-- The mode in the footer of the question in `win`, with the key that
+-- switches it.
+local function mode_footer(win)
+  return function(name)
+    if not (win and vim.api.nvim_win_is_valid(win)) then
+      return
+    end
+    local key = config.keys.mode
+    local text = key and key ~= "" and (" mode: %s · %s to switch "):format(name, key)
+      or (" mode: %s "):format(name)
+    pcall(vim.api.nvim_win_set_config, win, { footer = text, footer_pos = "right" })
   end
 end
 
@@ -603,11 +634,12 @@ local function review(req, c, item, answer)
   end
   local state = require("relay.review").open(buf, new, first, {
     guard = M.GUARD,
-    -- Switched to accept edits, this one is accepted as it stands.
-    on_mode = function(st)
-      if cycle(req) == "acceptEdits" then
-        require("relay.review").accept(st)
-      end
+    -- Switched with the review left up, still to accept or not: the
+    -- mode only goes for what comes next.
+    mode = mode_name(req),
+    on_mode = function()
+      cycle(req)
+      return mode_name(req)
     end,
     on_comment = th and th:busy() and comment or nil,
     title = ("relay: %s wants to edit this file"):format(req.agent or "the agent"),
@@ -901,7 +933,7 @@ local function confirm(req, granted, item, answer)
     choices = labels(choices),
     guard = M.GUARD,
   })
-  mode_key(buf, req)
+  mode_key(buf, req, mode_footer(win))
   show = still(win, buf)
 end
 

@@ -139,6 +139,8 @@ hl.define({
   RelayStatusModeAcceptEdits = { fg = "#af87ff", ctermfg = 141 },
   RelayStatusModePlan = { fg = "#48968c", ctermfg = 30 },
   RelayStatusModeAuto = { link = "DiagnosticWarn" },
+  -- Claude's sandbox for its commands, where it is on.
+  RelayStatusSandbox = { link = "RelayStatusMode" },
 })
 -- The group a mode is drawn in, by its id; another agent's own modes
 -- in `RelayStatusMode`.
@@ -1353,6 +1355,10 @@ function M.statusline()
     end
     local group = MODE_GROUPS[info.mode] or "RelayStatusMode"
     table.insert(left, "%#" .. group .. "#" .. escape(mode))
+    local sandbox = require("relay.sandbox").label(info.sandbox)
+    if sandbox then
+      table.insert(left, "%#RelayStatusSandbox#" .. escape(sandbox))
+    end
   end
   local right = {}
   if info.context then

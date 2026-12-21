@@ -92,6 +92,17 @@ vim.api.nvim_create_user_command("RelayResume", function(o)
 end, { nargs = "?", desc = "relay: resume a conversation by its id" })
 
 -- What the agent may do in the conversation: read-only, ask, ...
+-- Claude's sandbox for its commands, for the project.
+vim.api.nvim_create_user_command("RelaySandbox", function(o)
+  require("relay.sandbox").pick(o.args)
+end, {
+  nargs = "?",
+  complete = function()
+    return { "auto", "on", "off" }
+  end,
+  desc = "relay: sandbox claude's commands in this project",
+})
+
 vim.api.nvim_create_user_command("RelayMode", function(o)
   require("relay").mode(o.args)
 end, {

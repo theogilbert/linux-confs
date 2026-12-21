@@ -92,6 +92,11 @@ function Session:event(ev)
     self:phase("sent")
     self.info.model = ev.model or self.info.model
     self.info.session_id = ev.session_id or self.info.session_id
+    -- Whether its commands are sandboxed (`relay.sandbox`), as claude
+    -- has it: on in the settings, it may not be able to.
+    if type(ev.sandbox_enabled) == "boolean" then
+      self.info.sandbox = ev.sandbox_enabled
+    end
     self.warned = self.warned or {}
     for _, server in ipairs(type(ev.mcp_servers) == "table" and ev.mcp_servers or {}) do
       if

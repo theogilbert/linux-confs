@@ -191,7 +191,11 @@ names giving way to it (`2/3` alone where there is no room for them). Colours: `
 `RelayStatusAgent`, `RelayStatusMode`, and each mode in its colour as
 Claude Code shows it: `RelayStatusModeRead` (dim), `RelayStatusModeAsk`,
 `RelayStatusModeAcceptEdits` (purple), `RelayStatusModePlan` (teal),
-`RelayStatusModeAuto` (yellow). For a statusline of your own,
+`RelayStatusModeAuto` (yellow). After the mode, with claude, `sandbox`
+where its commands are sandboxed and `sandbox, auto-allow` where they
+also run without asking (`RelayStatusSandbox`, |:RelaySandbox|): what
+the user's, project's and local settings say, and once claude has
+answered, whether it could start it. For a statusline of your own,
 `require("relay").usage()` is the account's line ("" until reported).
 
                                                                *relay-reply*
@@ -325,6 +329,9 @@ start of the prompt offers the commands the agent last listed.
 is relay's: the models it lists in |vim.ui.select|, with what each costs
 where it says (`3x`), or `/model <name>` straight to one.
 
+`/sandbox [mode]` to claude is relay's (|:RelaySandbox|): claude's own
+needs its terminal.
+
 `/btw <question>` goes to an agent that lists it; otherwise relay
 answers it itself (copilot over ACP): a one-off request to the
 backend's `cmd`, without tools, with the conversation so far. The
@@ -409,6 +416,26 @@ session, and it is taken out of the answers, leaving a
                         without an argument. `<S-Tab>` in the answers
                         goes round them. The agent is told with the next
                         message. See `ask.permissions` for the modes.
+
+                                                               *:RelaySandbox*
+:RelaySandbox [mode]    Sandboxes claude's commands in this project, as
+                        Claude Code's `/sandbox` does (which needs its
+                        terminal); a menu of its three choices without
+                        an argument. `auto`: sandboxed, and run without
+                        asking in every mode but `"plan"` and `"auto"`
+                        -- `"read"` included, so commands are no longer
+                        read-only. `on`: sandboxed, each still asked
+                        about. `off`: no sandbox. What claude still asks
+                        about (a deny or ask rule, a command it cannot
+                        sandbox) is put to you as before. Saved, as
+                        Claude Code saves it, in the project's
+                        `.claude/settings.local.json` (at the root of
+                        its git repository, or the working directory),
+                        the other settings there kept; claude reads it
+                        again at its next turn, so the conversations
+                        running, the next and your own `claude` there
+                        all have it. Claude only. `/sandbox [mode]` in
+                        a prompt does the same.
 
                                                                *:RelayBackend*
 :RelayBackend [name]    Switches to another of the configured backends;
@@ -633,7 +660,9 @@ ask.permissions         The mode a conversation starts in: what else the
                         relay asks whether to switch the conversation
                         to `"ask"` and puts the call to you as there if
                         so, refuses it if not; in a turn |:RelayEdit|
-                        started, it is asked as in `"ask"`. `"ask"`:
+                        started, it is asked as in `"ask"`. With
+                        claude's sandbox on auto-allow (|:RelaySandbox|),
+                        its sandboxed commands run unasked here too. `"ask"`:
                         anything, put to you first -- an edit as a diff
                         in the review tab (`<CR>` lets the agent write it,
                         as you left the proposal for claude; `q`
@@ -915,9 +944,10 @@ keys.mode               In the answers buffer, and in the prompt over it
                         (with the menu up, its previous item): the
                         conversation's next mode (|:RelayMode|). Also
                         in a command's question and an edit's review,
-                        for the conversation asking: the question stays
-                        up, but the edit is accepted as it stands once
-                        the mode is accept edits. Default `<S-Tab>`.
+                        for the conversation asking: the question or
+                        the review stays up, still to answer, and shows
+                        the mode in its footer or winbar. Default
+                        `<S-Tab>`.
 keys.hide, keys.close   In the answers buffer: close the window, the
                         conversations kept; end the one shown and forget
                         it, after asking through `vim.ui.select`.

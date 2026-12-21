@@ -16,6 +16,7 @@ What changed each week for users of this Neovim configuration and its plugins.
       `<C-s>` or `:w` keeps your edits, `q` discards them.
     - The field shows how many items it holds, e.g. `<3 parameters specified>`, instead of their raw text.
   - The connection picker matches search words in any order.
+  - `r` in the results' column picker brings back every column, in the table's order.
   - The explorer's winbar shows whether a symbol index is built.
   - `<M-BS>` deletes the word before the cursor in form fields.
   - Driver help renders with render.nvim and can be browsed with outline plugins.
@@ -24,6 +25,10 @@ What changed each week for users of this Neovim configuration and its plugins.
     - `auto` runs sandboxed commands without asking.
     - `on` sandboxes them but still asks.
     - `off` turns the sandbox off.
+  - In the answers, `K` shows more in a float (`K` again to enter it, `q` to leave):
+    - on a tool's line, the full command it ran, coloured and split where it chains commands;
+    - on a file in a turn's summary, that file's diff; on the summary's title, the diff of every file.
+  - `Q` in the answers asks a plain yes or no before ending the conversation.
   - Switching mode with `<S-Tab>` while a tool question or an edit review is up no longer answers it: it stays up for you to answer, showing the new mode.
 
 ### Bug fixes
@@ -35,6 +40,9 @@ What changed each week for users of this Neovim configuration and its plugins.
     - Typing never lands inside it: the cursor jumps over it, also after `<C-o>K`.
     - `<M-BS>` just after it deletes it in one go, like `<BS>`.
   - The pasted text shown by `<C-o>K` closes once you type, instead of staying stuck on screen.
+  - `K` on a collapsed paste in the answers works when its placeholder wraps over two lines.
+  - A question in the answers is shown as typed: a `~` in it (as in `cd ~/x`) no longer strikes out the text after it.
+  - A tool question waits while you are in a floating terminal such as an fzf-lua picker, instead of interrupting it.
 - **render**: `:e` on a rendered page no longer shows an error when git signs update.
 
 ## Week of 2026-12-14

@@ -304,7 +304,7 @@ end
 --- made once a pass.
 local function choose_walk()
   require("nemeton.checklist").open({
-    title = "]m stops at",
+    title = (config.keys.session.next or "the walk") .. " stops at",
     items = {
       { key = "overall", label = "conversations on the merge request" },
       { key = "resolved", label = "resolved conversations" },
@@ -531,12 +531,13 @@ function M.render()
     )
   else
     marks.clear_current()
+    local walk = config.keys.session.next
     chunks = {
       {
         {
           session.current.by_file
               and next(session.current.by_file)
-              and "no thread here — ]m for the next one."
+              and (walk and ("no thread here — %s for the next one."):format(walk) or "no thread here.")
             or "nothing has been said on this merge request yet.",
           "NemetonMeta",
         },
@@ -886,7 +887,7 @@ function M.open(at)
     {
       k.filter,
       choose_walk,
-      "what ]m stops at: the merge request's own conversations, resolved ones",
+      "what the walk stops at: the merge request's own conversations, resolved ones",
     },
     {
       k.refresh,

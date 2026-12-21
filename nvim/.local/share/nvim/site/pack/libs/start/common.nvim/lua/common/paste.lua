@@ -183,30 +183,38 @@ function M.attach(buf, opts)
     end,
   })
 
+  -- The placeholder `typed` ends with, where it is one.
+  local function ending(typed)
+    for _, p in ipairs(handle.pasted) do
+      if typed:sub(-#p.shown) == p.shown then
+        return p
+      end
+    end
+  end
+
   -- `<BS>` just after a placeholder takes it out whole, as it went in;
   -- anywhere else it deletes a character as ever. As keys, so it is
   -- undone as typing is.
   vim.keymap.set("i", "<BS>", function()
     local col = vim.api.nvim_win_get_cursor(0)[2]
-    local typed = vim.api.nvim_get_current_line():sub(1, col)
-    if handle.here() then
-      for _, p in ipairs(handle.pasted) do
-        if typed:sub(-#p.shown) == p.shown then
-          return ("<BS>"):rep(vim.fn.strchars(p.shown))
-        end
-      end
-    end
-    return "<BS>"
+    local p = handle.here() and ending(vim.api.nvim_get_current_line():sub(1, col))
+    return p and ("<BS>"):rep(vim.fn.strchars(p.shown)) or "<BS>"
   end, { buffer = buf, expr = true, nowait = true, desc = "delete, a pasted text whole" })
 
-  -- The paste whose placeholder the cursor is on, in the rows typed
-  -- in; nil where there is none.
-  function handle.under_cursor()
-    if vim.api.nvim_get_current_buf() ~= buf or not handle.here() then
-      return nil
-    end
-    local line = vim.api.nvim_get_current_line()
-    local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+  -- `<C-w>` likewise, as the word before the cursor it is: with the
+  -- blanks after it, as `<C-w>` takes them.
+  vim.keymap.set("i", "<C-w>", function()
+    local col = vim.api.nvim_win_get_cursor(0)[2]
+    local typed = vim.api.nvim_get_current_line():sub(1, col)
+    local blanks = typed:match("%s*$")
+    local p = handle.here() and ending(typed:sub(1, #typed - #blanks))
+    return p and ("<BS>"):rep(vim.fn.strchars(p.shown) + #blanks) or "<C-w>"
+  end, { buffer = buf, expr = true, nowait = true, desc = "delete a word, a pasted text whole" })
+
+  -- Each placeholder on the cursor's line: 0-based start, end
+  -- exclusive, and its paste.
+  local function spans(line)
+    local out = {}
     for _, p in ipairs(handle.pasted) do
       local from = 1
       while true do
@@ -214,13 +222,64 @@ function M.attach(buf, opts)
         if not a then
           break
         end
-        if col >= a and col <= b then
-          return p
-        end
+        table.insert(out, { a - 1, b, p })
         from = b + 1
       end
     end
-    return nil
+    return out
+  end
+
+  -- Typing goes before or after a placeholder, never into it, which
+  -- would leave it text like any other: in insert mode the cursor is
+  -- never inside one. Moved to the end it is nearer, coming back to
+  -- insert mode (from `<C-o>K`, say); past it, moving across one.
+  local last = nil
+  vim.api.nvim_create_autocmd({ "CursorMovedI", "ModeChanged" }, {
+    group = group,
+    callback = function(ev)
+      if
+        vim.api.nvim_get_current_buf() ~= buf
+        or not vim.api.nvim_get_mode().mode:find("^i")
+        or (ev.event == "CursorMovedI" and ev.buf ~= buf)
+        or not handle.here()
+      then
+        return
+      end
+      local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+      for _, s in ipairs(spans(vim.api.nvim_get_current_line())) do
+        if col > s[1] and col < s[2] then
+          local moving = ev.event == "CursorMovedI" and last and last[1] == row
+          if moving then
+            col = last[2] >= s[2] and s[1] or s[2]
+          else
+            col = col - s[1] < s[2] - col and s[1] or s[2]
+          end
+          vim.api.nvim_win_set_cursor(0, { row, col })
+          break
+        end
+      end
+      last = { row, col }
+    end,
+  })
+
+  -- The paste whose placeholder the cursor is on, or just after: where
+  -- `<C-o>` leaves it from the end of one, in the rows typed in; nil
+  -- where there is none.
+  function handle.under_cursor()
+    if vim.api.nvim_get_current_buf() ~= buf or not handle.here() then
+      return nil
+    end
+    local col = vim.api.nvim_win_get_cursor(0)[2]
+    local after = nil
+    for _, s in ipairs(spans(vim.api.nvim_get_current_line())) do
+      if col >= s[1] and col < s[2] then
+        return s[3]
+      end
+      if col == s[2] then
+        after = s[3]
+      end
+    end
+    return after
   end
 
   function handle.expand(s)
@@ -240,6 +299,7 @@ function M.attach(buf, opts)
     pcall(vim.api.nvim_del_augroup_by_id, group)
     if vim.api.nvim_buf_is_valid(buf) then
       pcall(vim.keymap.del, "i", "<BS>", { buffer = buf })
+      pcall(vim.keymap.del, "i", "<C-w>", { buffer = buf })
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
     end
   end
@@ -275,7 +335,7 @@ function M.show(p)
     if not a then
       break
     end
-    if col + 1 >= a and col + 1 <= b then
+    if col + 1 >= a and col + 1 <= b + 1 then
       first, last = a - 1, b
       break
     end

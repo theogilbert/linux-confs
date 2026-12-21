@@ -72,7 +72,17 @@ function Hover:close()
     pcall(vim.api.nvim_del_autocmd, self.dismiss)
   end
   if self:is_open() then
-    pcall(vim.api.nvim_win_close, self.win, true)
+    local win = self.win
+    -- Refused while text is locked (`InsertCharPre`, the key that
+    -- dismisses it being typed): closed as soon as it can be, rather
+    -- than left up with nothing holding it.
+    if not pcall(vim.api.nvim_win_close, win, true) then
+      vim.schedule(function()
+        if vim.api.nvim_win_is_valid(win) then
+          pcall(vim.api.nvim_win_close, win, true)
+        end
+      end)
+    end
   end
   self.win, self.buf, self.key, self.dismiss = nil, nil, nil, nil
 end

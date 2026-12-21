@@ -229,7 +229,9 @@ end
 --- still takes it down.
 function M.readline(buf)
   local o = { buffer = buf, nowait = true, silent = true }
-  vim.keymap.set("i", "<M-BS>", "<C-w>", o)
+  -- Through `<C-w>` as mapped: a pasted text's (`common.paste`) takes
+  -- it out whole.
+  vim.keymap.set("i", "<M-BS>", "<C-w>", vim.tbl_extend("force", o, { remap = true }))
   vim.keymap.set("i", "<C-a>", "<Home>", o)
   vim.keymap.set("i", "<C-e>", function()
     return vim.fn.pumvisible() == 1 and "<C-e>" or "<End>"
@@ -599,10 +601,14 @@ function M.open(opts, cb)
       return true
     end,
   })
+  -- Back in it. Not a window opened over it, which is entered showing
+  -- this buffer before it is given its own.
   vim.api.nvim_create_autocmd("WinEnter", {
     buffer = buf,
     callback = function()
-      away = false
+      if vim.api.nvim_get_current_win() == M.win then
+        away = false
+      end
     end,
   })
 

@@ -330,6 +330,11 @@ function M.signs(src)
   if not config.signs or not vim.api.nvim_buf_is_valid(src) then
     return
   end
+  -- Emptied by `:e` before the page is drawn again: its rows are not
+  -- this buffer's lines, and the redraw places the signs anyway.
+  if vim.api.nvim_buf_line_count(buf) ~= #view.rows then
+    return
+  end
   local found = git_signs(src)
   -- Everyone else's, as placed: gitsigns' own are left to the above.
   local skip = {}

@@ -26,6 +26,16 @@ What changed each week for users of this Neovim configuration and its plugins.
     - `off` turns the sandbox off.
   - Switching mode with `<S-Tab>` while a tool question or an edit review is up no longer answers it: it stays up for you to answer, showing the new mode.
 
+### Bug fixes
+
+- **relay**:
+  - `<C-o>g?` in the prompt lists its keys without closing the prompt.
+  - A collapsed paste (`[Pasted text #1 +8 lines]`) stays whole:
+    - Typing never lands inside it: the cursor jumps over it, also after `<C-o>K`.
+    - `<M-BS>` just after it deletes it in one go, like `<BS>`.
+  - The pasted text shown by `<C-o>K` closes once you type, instead of staying stuck on screen.
+- **render**: `:e` on a rendered page no longer shows an error when git signs update.
+
 ## Week of 2026-12-14
 
 ### New plugins

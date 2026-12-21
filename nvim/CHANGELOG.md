@@ -28,6 +28,7 @@ What changed each week for users of this Neovim configuration and its plugins.
 
 ### Bug fixes
 
+- On Neovim 0.13, yanking no longer shows a `vim.hl.on_yank is deprecated` warning.
 - **relay**:
   - `<C-o>g?` in the prompt lists its keys without closing the prompt.
   - A collapsed paste (`[Pasted text #1 +8 lines]`) stays whole:

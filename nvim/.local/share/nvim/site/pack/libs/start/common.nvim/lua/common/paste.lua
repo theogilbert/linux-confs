@@ -37,6 +37,19 @@ local function tidy(o)
   end
 end
 
+-- Where a paste not yet made goes: at the cursor, after it in normal
+-- mode.
+local function at_cursor()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  local line = vim.api.nvim_get_current_line()
+  if not vim.api.nvim_get_mode().mode:find("^i") and line ~= "" then
+    -- After the whole character, which may be several bytes.
+    local char = vim.fn.strcharpart(line:sub(col + 1), 0, 1)
+    col = math.min(col + math.max(#char, 1), #line)
+  end
+  return { row - 1, col, row - 1, col }
+end
+
 --- Watches `buf` for long pastes, and collapses each into a
 --- placeholder. Returns a handle: `expand(text)` is `text` with each
 --- placeholder still in it as what it stands for, `under_cursor()` the
@@ -84,6 +97,7 @@ function M.attach(buf, opts)
     return table.concat(vim.api.nvim_buf_get_lines(buf, a, b + 1, false), "\n"), a
   end
   local before = text()
+  local put
 
   -- `lines` pasted over `range` (`{ row, col, end_row, end_col }`,
   -- 0-based, end exclusive; the cursor, empty, for a paste not yet
@@ -110,7 +124,15 @@ function M.attach(buf, opts)
         stands = ("[the pasted text, %d lines, is in the file %s]"):format(#lines, path)
       end
     end
-    table.insert(handle.pasted, { shown = shown, text = stands, file = file })
+    put({ shown = shown, text = stands, file = file }, range)
+    return true
+  end
+
+  -- `p`, a paste as `pasted` keeps it, put over `range` as its
+  -- placeholder.
+  function put(p, range)
+    table.insert(handle.pasted, p)
+    local shown = p.shown
     local row, col, end_row, end_col = unpack(range)
     vim.api.nvim_buf_set_text(buf, row, col, end_row, end_col, { shown })
     vim.api.nvim_buf_set_extmark(buf, ns, row, col, {
@@ -123,7 +145,16 @@ function M.attach(buf, opts)
       vim.api.nvim_win_set_cursor(0, { row + 1, col + #shown - (insert and 0 or 1) })
     end
     before = text()
-    return true
+  end
+
+  --- Something pasted that is not text -- an image, say -- put at the
+  --- cursor as placeholder `shown`, which stands for `stands` in what
+  --- `expand` gives; `extra` is kept with it (`file`, and anything the
+  --- caller wants back from `pasted`).
+  function handle.place(shown, stands, extra)
+    local p = vim.tbl_extend("force", extra or {}, { shown = shown, text = stands })
+    put(p, at_cursor())
+    return p
   end
 
   -- Whether the cursor is in the rows typed in, for `vim.paste`.
@@ -349,7 +380,9 @@ function M.show(p)
       end
       return
     end
-    local file = p.file or p.text:match("is in the file (.-)%]$")
+    -- A placed paste that is no text (an image) shows what it stands
+    -- for, not its file read as lines.
+    local file = not p.binary and (p.file or p.text:match("is in the file (.-)%]$"))
     local lines = file and vim.fn.filereadable(file) == 1 and vim.fn.readfile(file)
       or vim.split(p.text, "\n", { plain = true })
     local win = hover:open(lines, {
@@ -379,17 +412,10 @@ function M.show(p)
   return going
 end
 
--- Where a paste not yet made goes: at the cursor, after it in normal
--- mode.
-local function at_cursor()
-  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-  local line = vim.api.nvim_get_current_line()
-  if not vim.api.nvim_get_mode().mode:find("^i") and line ~= "" then
-    -- After the whole character, which may be several bytes.
-    local char = vim.fn.strcharpart(line:sub(col + 1), 0, 1)
-    col = math.min(col + math.max(#char, 1), #line)
-  end
-  return { row - 1, col, row - 1, col }
+--- The handle `attach` gave for `buf`, while it is watched; nil
+--- otherwise.
+function M.handle(buf)
+  return attached[(buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf]
 end
 
 -- A paste into a buffer watched, whole: `vim.paste` hands a long one

@@ -297,8 +297,16 @@ and where a line went:
                         drawn on, or nil where it has no reader drawn.
 `to_source(buf, row)`   The file's line that the reader's line `row` was
                         drawn from, or nil where `buf` is no reader.
+`source_lines(buf, first, last)`
+                        The file, and the lines of it that the reader's
+                        lines `first`-`last` were drawn from: `src, a,
+                        b`, or nil where `buf` is no reader.
 `redraw(src)`           The reader of `src` drawn again, though neither
                         the file nor the window changed.
+
+With common.nvim installed, a reader also answers `common.source`: a
+plugin asking which file a buffer shows -- to send it, refer to it, edit
+it -- is told the file and its lines, not the page.
 
                                                          *User_RenderDrawn*
 `User RenderDrawn` is fired each time a reader is drawn again -- the file

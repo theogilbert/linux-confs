@@ -517,9 +517,53 @@ end
 --- The anchor a heading is gone to by (`render.markdown.slug`).
 M.slug = markdown.slug
 
+--- Draws the reader of `src` again whenever the file's text changes:
+--- typed in the next window over, put there by another plugin through
+--- the API, read again from disk. TextChanged would only tell of the
+--- current buffer, and while the file is read that is the reader.
+local function follow_changes(src)
+  local view = views[src]
+  local function changed()
+    if views[src] ~= view then
+      return true -- a reader since gone: let go of the file
+    end
+    -- Once for a burst of them -- a `:s`, a plugin's loop of edits --
+    -- and after it: no drawing under textlock, nor at the start of a
+    -- reload, the file not read in yet.
+    if not view.pending then
+      view.pending = true
+      vim.schedule(function()
+        view.pending = nil
+        if views[src] == view then
+          repaint_soon(src)
+        end
+      end)
+    end
+  end
+  view.attached = vim.api.nvim_buf_attach(src, false, {
+    on_lines = changed,
+    on_reload = changed,
+    -- `:e!` lets go as an unload does, and reads the file in again
+    -- after: held again, and drawn again, once it is back.
+    on_detach = function()
+      view.attached = nil
+      vim.schedule(function()
+        if views[src] == view and not view.attached and vim.api.nvim_buf_is_loaded(src) then
+          follow_changes(src)
+          repaint_soon(src)
+        end
+      end)
+    end,
+  })
+end
+
 --- The reader of `src`, made where there is none.
 local function ensure(src)
   if views[src] and vim.api.nvim_buf_is_valid(views[src].buf) then
+    -- Unloaded and loaded again since, the file let go of the reader.
+    if not views[src].attached then
+      follow_changes(src)
+    end
     return views[src]
   end
   local buf = vim.api.nvim_create_buf(false, true)
@@ -539,9 +583,8 @@ local function ensure(src)
     end,
   })
 
-  -- The file changes, the reader changes with it -- in the next window
-  -- over, as it is typed.
-  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufWritePost" }, {
+  follow_changes(src)
+  vim.api.nvim_create_autocmd("BufWritePost", {
     group = group,
     buffer = src,
     callback = function()
@@ -628,6 +671,56 @@ function M.to_source(buf, row)
     return nil
   end
   return view.rows[math.max(1, math.min(row, #view.rows))]
+end
+
+--- The lines of the source that reader rows `first`-`last` of `buf` were
+--- drawn from: from the first row's line to the line before the block
+--- after the last row's, blank lines at its end left out. nil where
+--- `buf` is not a drawn reader.
+function M.source_lines(buf, first, last)
+  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  local src = sources[buf]
+  local view = src and views[src]
+  if not (view and view.rows and #view.rows > 0) then
+    return nil
+  end
+  local a = M.to_source(buf, first)
+  local b = M.to_source(buf, last)
+  local after = nil
+  for i = math.max(1, last) + 1, #view.rows do
+    if view.rows[i] > b then
+      after = view.rows[i]
+      break
+    end
+  end
+  local to = after and after - 1 or vim.api.nvim_buf_line_count(src)
+  while to > b and vim.trim(vim.api.nvim_buf_get_lines(src, to - 1, to, false)[1] or "") == "" do
+    to = to - 1
+  end
+  return src, a, math.max(a, to)
+end
+
+-- What a reader shows, for a plugin acting on the file under the
+-- cursor (common.nvim's `source`, where it is installed): the file,
+-- with the lines the rows were drawn from.
+do
+  local ok, source = pcall(require, "common.source")
+  if ok then
+    source.register("render", function(buf, first, last)
+      local src, a, b = M.source_lines(buf, first, last)
+      if not src then
+        return nil
+      end
+      local name = vim.api.nvim_buf_get_name(src)
+      return {
+        path = name ~= "" and vim.fs.normalize(vim.fn.fnamemodify(name, ":p")) or nil,
+        first = a,
+        last = b,
+        buf = src,
+        editable = vim.bo[src].buftype == "" and vim.bo[src].modifiable,
+      }
+    end)
+  end
 end
 
 --- The winbar of the reader of `src`: that it is a reader, of which

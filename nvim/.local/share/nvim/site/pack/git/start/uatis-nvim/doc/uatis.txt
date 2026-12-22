@@ -1183,6 +1183,14 @@ is a job for the config that knows you run both: >lua
       },
     })
 <
+                                                              *uatis-source*
+uatis also answers common.nvim's `source`, which needs no introducing: a
+plugin asking `require("common.source").of(buf, first, last)` which file a
+buffer shows is told, for a commit's copy (|:UatisShow|, |:UatisAt|, a commit
+walk) and for the old side, the file where it is in the repository and the
+commit it is at -- not a path under the cache or a `uatis://` name -- and on
+the old side the file's lines, padding left out. A file under review is your
+own, and is left to say so itself.
 
 ==============================================================================
 17. HEALTH                                                      *uatis-health*

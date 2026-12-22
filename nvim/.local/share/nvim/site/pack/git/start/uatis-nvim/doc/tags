@@ -55,6 +55,7 @@ uatis-pick	uatis.txt	/*uatis-pick*
 uatis-quickstart	uatis.txt	/*uatis-quickstart*
 uatis-region	uatis.txt	/*uatis-region*
 uatis-requirements	uatis.txt	/*uatis-requirements*
+uatis-source	uatis.txt	/*uatis-source*
 uatis-statusline	uatis.txt	/*uatis-statusline*
 uatis-subtree	uatis.txt	/*uatis-subtree*
 uatis-tab-name	uatis.txt	/*uatis-tab-name*

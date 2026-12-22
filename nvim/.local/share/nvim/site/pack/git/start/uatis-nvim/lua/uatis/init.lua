@@ -1156,4 +1156,9 @@ function M.setup(opts)
   })
 end
 
+
+-- What a commit's copy is, for a plugin acting on the file under the
+-- cursor: every buffer of a revision is made through this module.
+require("uatis.source").register()
+
 return M

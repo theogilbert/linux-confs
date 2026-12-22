@@ -509,7 +509,7 @@ function Session:prompt(text)
   end
   self:request("session/prompt", {
     sessionId = self.id,
-    prompt = { { type = "text", text = text } },
+    prompt = require("relay.image").acp_prompt(text, self.can_image),
   }, function(err, result)
     if self.turn ~= turn then
       return
@@ -859,6 +859,8 @@ function M.start(cmd, opts)
     local caps = type((init or {}).agentCapabilities) == "table" and init.agentCapabilities or {}
     local scaps = type(caps.sessionCapabilities) == "table" and caps.sessionCapabilities or {}
     self.can_list = scaps.list ~= nil
+    local pcaps = type(caps.promptCapabilities) == "table" and caps.promptCapabilities or {}
+    self.can_image = pcaps.image == true
     if opts.listing then
       return self:ready(nil)
     end

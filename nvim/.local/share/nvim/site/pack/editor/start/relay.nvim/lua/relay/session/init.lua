@@ -196,6 +196,10 @@ function M.open(mode, opts)
   if vim.fn.executable(cmd[1]) == 0 then
     return nil, cmd[1] .. " is not on $PATH"
   end
+  local untrusted = require("relay.trust").refusal()
+  if untrusted then
+    return nil, untrusted
+  end
   local env, err = require("relay.backend").env()
   if err then
     return nil, err

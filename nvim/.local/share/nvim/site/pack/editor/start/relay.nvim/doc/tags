@@ -29,6 +29,7 @@ relay-keys.approvals	relay.txt	/*relay-keys.approvals*
 relay-keys.close_listed	relay.txt	/*relay-keys.close_listed*
 relay-keys.debug	relay.txt	/*relay-keys.debug*
 relay-keys.fork	relay.txt	/*relay-keys.fork*
+relay-keys.image	relay.txt	/*relay-keys.image*
 relay-keys.new_mode	relay.txt	/*relay-keys.new_mode*
 relay-keys.normal	relay.txt	/*relay-keys.normal*
 relay-keys.revert	relay.txt	/*relay-keys.revert*
@@ -42,6 +43,7 @@ relay-review-lsp	relay.txt	/*relay-review-lsp*
 relay-send	relay.txt	/*relay-send*
 relay-setup	relay.txt	/*relay-setup*
 relay-slash	relay.txt	/*relay-slash*
+relay-source	relay.txt	/*relay-source*
 relay-tabline	relay.txt	/*relay-tabline*
 relay-usage	relay.txt	/*relay-usage*
 relay-vllm	relay.txt	/*relay-vllm*

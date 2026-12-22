@@ -409,7 +409,13 @@ session, and it is taken out of the answers, leaving a
                         (the current line without a range, the format
                         `terminal.format`'s where set), into the
                         register given (unnamed by default), to paste
-                        into a prompt. Key: `<leader>rL`.
+                        into a prompt. Key: `<leader>rL`. From a buffer
+                        that shows another file (render's reader,
+                        uatis's copy of a file at a commit; see
+                        |relay-source|), the file's own path and lines;
+                        at a commit, `path#L10-20 at abc1234 `, without
+                        the `@` that would have the agent read the
+                        working copy.
 
                                                                   *:RelayMode*
 :RelayMode [mode]       Switches the mode of the conversation under the
@@ -536,6 +542,22 @@ terminal (`claude · grannos · ✳ Fix the cache (terminal 12)`); with
 none it goes to the unnamed register. With `terminal.focus` the cursor
 then moves to the agent.
 
+                                                                *relay-source*
+A buffer that shows a file without being it -- render.nvim's reader,
+uatis's copy of a file at a commit (`:UatisShow`, `:UatisAt`, a commit
+walk) or the old side of its diff -- says what it shows through
+common.nvim's `source`, and relay works on that: the yank, the send, the
+question and the edit are about the file and its own lines, not the page
+drawn or a copy under a cache directory. A file at a commit is named
+with it, `lua/x.lua at abc1234`.
+
+An edit in a reader is an edit of the file, reviewed as any. An edit in a
+copy at a commit asks first: "Edit HEAD" has the agent make the change in
+the working copy, finding the code there; "Amend abc1234" has it do that
+and then fold the change into the commit (`git commit --amend` where it is
+HEAD, else a fixup commit and an autosquash rebase), each git command asked
+about as usual. It needs an agent with a session.
+
 ==============================================================================
 5. SETUP                                                         *relay-setup*
 
@@ -605,6 +627,16 @@ timeout                 Milliseconds before a request is given up on;
                         nothing for that long, however long it has been
                         working. Default 120000.
 
+trust                   Whether to ask, the first time something is
+                        sent in a project (nvim's working directory),
+                        if you trust it, as claude does in a terminal:
+                        run with `-p` it does not ask, and loads the
+                        folder's settings, hooks and MCP servers. Yes
+                        keeps the folder, and those under it, trusted
+                        (in `stdpath("state")/relay/trusted.json`); no
+                        sends nothing. A folder trusted in claude's own
+                        dialog is not asked about. Default true.
+
 context.max_file_lines  A file up to this long is sent whole to a
                         backend without a session. Default 500. An agent
                         with a session is sent only the code around the
@@ -635,7 +667,8 @@ terminal.match          Process names that count as an agent. Default
                         `{ "claude" }`.
 terminal.focus          Move to the agent after sending. Default true.
 terminal.format         `function(ref)` returning the text to send;
-                        `ref` is `{ path, first, last }`.
+                        `ref` is `{ path, first, last, rev }`, `rev` the
+                        commit for a file at one.
 
 ask.tools               What an agent answering a question may use to
                         look further than the code it is sent: read-only,
@@ -660,8 +693,10 @@ ask.permissions         The mode a conversation starts in: what else the
                         agent may do (|:RelayMode| switches it).
                         `"read"` (default): nothing; for anything else,
                         relay asks whether to switch the conversation
-                        to `"ask"` and puts the call to you as there if
-                        so, refuses it if not; in a turn |:RelayEdit|
+                        to `"ask"` (or, with claude, `"acceptEdits"` or
+                        `"auto"`) and decides on the call as there if
+                        so (put to you after a switch to `"auto"`),
+                        refuses it if not; in a turn |:RelayEdit|
                         started, it is asked as in `"ask"`. With
                         claude's sandbox on auto-allow (|:RelaySandbox|),
                         its sandboxed commands run unasked here too. `"ask"`:
@@ -769,6 +804,16 @@ ask.permissions         The mode a conversation starts in: what else the
                         more request, billed as any other. With
                         `$RELAY_ACP_LOG` set to a file, every message
                         to and from an ACP agent is appended to it.
+                        A question claude has for you (its
+                        AskUserQuestion tool) comes up as a form, in
+                        any mode: its options numbered with what each
+                        means, "Type something else…" last. `1`-`9` or
+                        `<CR>` picks; where several may be, `1`-`9` or
+                        `<Space>` ticks and `<CR>` sends; `q` dismisses
+                        it, which claude is told. The turn waits on it,
+                        so nothing queued is sent before it is
+                        answered. With `session.builtin` set, list
+                        `AskUserQuestion` in it for claude to have it.
                         Questions come one at a time, and stopping the
                         answer withdraws the one open. claude itself
                         lets harmless read-only commands (`echo`, `ls`)
@@ -1039,6 +1084,19 @@ keys.steer                                         *relay-keys.steer*
                         answer's end (|relay-slash|). In the answers,
                         or with nothing typed: the messages queued sent
                         now. Default `<M-s>`.
+keys.image                                         *relay-keys.image*
+                        In the prompt, in insert mode: the clipboard's
+                        image pasted as `[Image #1]`, as in Claude Code
+                        -- read with `wl-paste` (Wayland), `xclip`
+                        (X11) or `pngpaste` (macOS), a terminal's paste
+                        carrying text only. Saved under
+                        `stdpath("cache")/relay/images` (deleted after
+                        `prompt.paste.keep` days) and sent with the
+                        message: to claude as the image, to an ACP
+                        agent as the image where it takes images, to
+                        any as `[Image #1: <file>]` in the text. With
+                        no image in the clipboard, the key does what it
+                        always does. Default `<C-v>`.
 
 ==============================================================================
 6. A MODEL ON VLLM                                                *relay-vllm*

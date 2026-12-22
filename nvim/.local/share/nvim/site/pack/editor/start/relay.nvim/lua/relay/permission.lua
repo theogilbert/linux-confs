@@ -4,8 +4,9 @@
 -- starts as `ask.permissions` and is switched with `:RelayMode`:
 --
 --   "read"         reads and searches (`ask.tools`); anything else
---                  asks whether to switch to "ask", and is asked about
---                  as there if so, refused if not; claude's sandbox
+--                  asks whether to switch to "ask" (or, for claude,
+--                  "acceptEdits" or "auto"), and is decided on as
+--                  there if so, refused if not; claude's sandbox
 --                  on auto-allow (`relay.sandbox`) runs its sandboxed
 --                  commands without asking relay, here too
 --   "ask"          reads and searches freely, the rest put to the
@@ -941,40 +942,58 @@ end
 local REFUSED_READ_ONLY =
   "The user's editor is in read-only mode: only reading and searching are allowed."
 
--- The conversation `req` comes from put in ask mode: its thread, so the
--- status line, the agent and the next agent agree; the agent alone
+-- The conversation `req` comes from put in mode `id`: its thread, so
+-- the status line, the agent and the next agent agree; the agent alone
 -- where no thread holds it.
-local function to_ask(req)
+local function to_mode(req, id)
   local th = req.session and require("relay.history").holding(req.session)
   if th then
-    th:set_mode("ask")
+    th:set_mode(id)
   elseif req.session then
-    req.session:set_mode("ask")
+    req.session:set_mode(id)
     require("relay.session").changed()
   end
 end
 
--- A call read-only mode refuses: whether to switch to ask mode for it,
--- `yes()` if so, refused if not.
-local function offer_ask(req, item, answer, yes)
-  ask(
-    item,
-    "The conversation is read-only. Switch to ask mode, and be asked about this?",
-    function(choice)
-      if choice == 2 then
-        to_ask(req)
-        return yes()
-      end
-      answer(false, REFUSED_READ_ONLY)
-    end,
-    {
-      title = (" %s wants to run "):format(req.agent or "the agent"),
-      detail = detail(req),
-      wrap = true,
-      choices = { "&Keep read-only", "&Switch to ask mode" },
-      guard = M.GUARD,
-    }
-  )
+-- The modes a read-only conversation may be switched to for a call it
+-- refuses, as `labels` takes them with the mode last: ask, and where
+-- the agent has them accept edits and auto.
+local function ways_out(req)
+  local has = {}
+  local modes = req.session and req.session.modes and req.session:modes()
+    or require("relay.session").modes()
+  for _, m in ipairs(modes) do
+    has[m.id] = true
+  end
+  local out = { { "&Ask mode", "&Ask", "ask" } }
+  if has.acceptEdits then
+    table.insert(out, { "Accept &edits", "&Edits", "acceptEdits" })
+  end
+  if has.auto then
+    table.insert(out, { "A&uto mode", "A&uto", "auto" })
+  end
+  return out
+end
+
+-- A call read-only mode refuses: whether to switch to another mode for
+-- it, `yes(id)` if so, refused if not.
+local function offer_modes(req, item, answer, yes)
+  local choices = { { "&Keep read-only", "&Keep read-only" } }
+  vim.list_extend(choices, ways_out(req))
+  ask(item, "The conversation is read-only. Switch modes to let it run this?", function(choice)
+    local id = choice and choices[choice][3]
+    if id then
+      to_mode(req, id)
+      return yes(id)
+    end
+    answer(false, REFUSED_READ_ONLY)
+  end, {
+    title = (" %s wants to run "):format(req.agent or "the agent"),
+    detail = detail(req),
+    wrap = true,
+    choices = labels(choices),
+    guard = M.GUARD,
+  })
 end
 
 --- Decides on `req` -- `{ name, kind, title, input, description, diff,
@@ -1056,8 +1075,10 @@ function M.decide(req, granted, reply)
       return answer(true)
     end
     if mode == "read" then
-      return offer_ask(req, item, answer, function()
-        mode = "ask"
+      -- Switched to auto, this call, which claude asked about before
+      -- its own auto mode could decide on it, is asked as in ask.
+      return offer_modes(req, item, answer, function(id)
+        mode = id
         item.run()
       end)
     end
@@ -1069,6 +1090,64 @@ function M.decide(req, granted, reply)
   end
   -- Taken back, refused for `why`: answered first, so that what the
   -- dismissed question says as it closes is not taken for the answer.
+  item.withdraw = function(why)
+    if answered then
+      return
+    end
+    for i, q in ipairs(queue) do
+      if q == item then
+        table.remove(queue, i)
+      end
+    end
+    item.withdrawn = true
+    answer(false, why)
+    mark()
+    if item.dismiss then
+      item.dismiss()
+    end
+  end
+  table.insert(queue, item)
+  advance()
+  return function()
+    item.withdraw("The turn was stopped.")
+  end
+end
+
+--- Puts the agent's questions to the user (claude's AskUserQuestion,
+--- `req.input` its input) as a form (`relay.question`), in turn with
+--- the other questions, the turn held meanwhile so that nothing queued
+--- is sent before it is answered. `reply(true, input)` with the input
+--- and the answers, `reply(false, why)` where the form is dismissed;
+--- whatever the mode, a question being no tool that changes anything.
+--- Returns a function that withdraws it.
+function M.question(req, reply)
+  req.input = type(req.input) == "table" and req.input or {}
+  local item = { tab = tab_of(req), session = req.session, agent = req.agent }
+  local release = req.turn and require("relay.session").hold(req.turn)
+  local answered = false
+  local function answer(ok, arg)
+    if answered then
+      return
+    end
+    answered = true
+    if release then
+      release()
+    end
+    reply(ok, arg)
+    done(item)
+  end
+  item.run = function()
+    if answered then
+      return done(item)
+    end
+    M.stop_typing()
+    item.dismiss = require("relay.question").open(req.input, req.agent, function(answers)
+      if not answers then
+        return answer(false, "The user dismissed the question without answering.")
+      end
+      answer(true, { questions = req.input.questions, answers = answers })
+    end)
+  end
   item.withdraw = function(why)
     if answered then
       return

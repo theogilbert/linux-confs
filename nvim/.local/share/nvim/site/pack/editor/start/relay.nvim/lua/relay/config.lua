@@ -8,8 +8,8 @@
 -- `ask.tools` and the starting mode as flags: every tool of `builtin`
 -- and `ask.tools` offered, so the mode can be switched later, the reads
 -- allowed beforehand and the rest asked of relay over stdio, which
--- refuses them in read-only mode. Not AskUserQuestion: a question is
--- asked in the answer, and replied to there.
+-- refuses them in read-only mode. AskUserQuestion comes over stdio
+-- too, and is put to the user as a form (`relay.question`).
 local function claude_tools(list, mode, builtin)
   -- Accepting edits is relay's, so that it sees each one.
   local claude_mode = ({ plan = "plan", auto = "auto" })[mode]
@@ -18,8 +18,6 @@ local function claude_tools(list, mode, builtin)
     claude_mode or "manual",
     "--permission-prompt-tool",
     "stdio",
-    "--disallowedTools",
-    "AskUserQuestion",
   }
   -- Its plan: `TodoWrite` allowed is what gives `-p` its task
   -- tools, which write nothing but the plan.
@@ -202,6 +200,13 @@ return {
   -- Milliseconds before a request is given up on; an agent's turn,
   -- once it has said nothing for that long.
   timeout = 120000,
+
+  -- Whether to ask, the first time in each project, if you trust it
+  -- before an agent is started there, as claude does in a terminal
+  -- (with `-p` it does not ask, and loads the folder's settings, hooks
+  -- and MCP servers). A folder trusted in claude's own dialog is not
+  -- asked about again.
+  trust = true,
 
   context = {
     -- A file up to this many lines is sent whole to a backend without
@@ -388,6 +393,11 @@ return {
     -- and is sent it then. In the answers, or with nothing typed, the
     -- messages queued sent now instead.
     steer = "<M-s>",
+    -- In the prompt, in insert mode: the clipboard's image pasted, as
+    -- `[Image #1]`, as in claude's own prompt; with no image there, the
+    -- key does what it always does. Needs `wl-paste` (Wayland), `xclip`
+    -- (X11) or `pngpaste` (macOS).
+    image = "<C-v>",
     -- In the answers buffer: reply to the answer under the cursor, in
     -- its thread (backends with a `session` only). In the review of an
     -- agent's edit: send a comment on it, which the agent acts on next;

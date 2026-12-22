@@ -79,6 +79,11 @@ function M.run(prompt, on_done, opts)
     on_done("no backend named " .. tostring(name))
     return false
   end
+  local untrusted = require("relay.trust").refusal()
+  if untrusted then
+    on_done(untrusted)
+    return false
+  end
   local env, env_err = own_env(spec)
   if env_err then
     on_done(env_err)

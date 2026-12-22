@@ -155,8 +155,11 @@ local function with_input(text, label, fn, draft)
     elseif how and how.new then
       require("relay.answer").new()
     end
-    -- `how.now` goes on: sent while it answers, not queued.
-    return given(typed, shown, how and how.now and { now = true } or nil)
+    -- `how.now` goes on: sent while it answers, not queued. Once the
+    -- project is trusted, asked the first time in it.
+    require("relay.trust").ensure(function()
+      given(typed, shown, how and how.now and { now = true } or nil)
+    end)
   end
   if text and text ~= "" then
     return fn(text)
@@ -262,6 +265,7 @@ local function with_input(text, label, fn, draft)
   if not buf then
     return
   end
+  require("relay.image").bind(buf)
   -- Dismissed, what was typed kept: answered as `dismissed`, so that a
   -- long paste comes back whole rather than as its placeholder.
   local function dismiss()
@@ -418,6 +422,69 @@ function ongoing()
   return th
 end
 
+-- What `context.gather` takes from lines `range` of `buf`, or its
+-- line `cursor`, gathered from the file the buffer shows (a reader's,
+-- a commit's copy's: `relay.source`), its lines and its name.
+local function gather_shown(buf, range, cursor, near)
+  local at = range and range[1] or cursor
+  local to = range and range[2] or cursor
+  local src = require("relay.source").at(buf, at, to)
+  if not (src.buf and src.first) or (src.buf == buf and not src.rev and src.first == at) then
+    return context.gather(buf, range, cursor, { near = near })
+  end
+  local here = require("relay.source").at(buf, cursor, cursor).first or src.first
+  local ctx =
+    context.gather(src.buf, range and { src.first, src.last } or nil, here, { near = near })
+  ctx.path, ctx.rev = src.path, src.rev
+  return ctx
+end
+
+-- Asked from a copy of a file at a commit: whether the change goes in
+-- the working copy (HEAD) or into that commit, and then to the agent,
+-- which makes it in the working copy; nothing without a session.
+local function edit_at_commit(buf, src, first, last, instruction)
+  if not require("relay.session").spec() then
+    return notify(
+      ("%s is the file at %s: editing it needs an agent with a session"):format(src.name, src.rev),
+      vim.log.levels.WARN
+    )
+  end
+  if not src.first then
+    return notify("these rows are padding: the commit has no lines there", vim.log.levels.WARN)
+  end
+  local origin = vim.api.nvim_get_current_win()
+  local where = src.first == src.last and src.first or (src.first .. "-" .. src.last)
+  local label = ("%s:%s"):format(src.path, where)
+  require("common.confirm").ask(
+    ("%s is the file at %s, not the working copy. Edit HEAD, or amend %s?"):format(
+      src.name,
+      src.rev,
+      src.rev
+    ),
+    function(choice)
+      local how = ({ "head", "amend" })[choice or 0]
+      if not how then
+        return
+      end
+      with_input(instruction, "edit · " .. label, function(text, shown)
+        local ctx = gather_shown(buf, { first, last }, nil, true)
+        local th = ongoing() or require("relay.thread").new(nil)
+        post(th, prompt.edit_at(ctx, text, src.name, how, th:known(ctx)), shown or text, {
+          label = label,
+          file = vim.api.nvim_buf_get_name(buf),
+          line = first,
+          origin = origin,
+          icon = config.answer.icons.edit,
+          edits = true,
+        })
+      end, { label = label, after = ongoing() and ongoing().last })
+    end,
+    { choices = { "Edit &HEAD", "&Amend " .. src.rev, "&Cancel" } }
+  )
+end
+
+local edit_lines
+
 -- Rewrites lines `first`-`last` of the current buffer as `instruction`
 -- asks. With a backend that has a session, the agent makes the edit
 -- in the conversation in the answers (the latest, else a new one) and
@@ -425,6 +492,21 @@ end
 -- in the diff tab.
 function M.edit(first, last, instruction)
   local buf = vim.api.nvim_get_current_buf()
+  -- The file the buffer shows: a reader's is edited as the file, a
+  -- commit's copy asks how.
+  local src = require("relay.source").at(buf, first, last)
+  if src.rev then
+    return edit_at_commit(buf, src, first, last, instruction)
+  end
+  if src.editable and src.buf and src.buf ~= buf and src.first then
+    buf, first, last = src.buf, src.first, src.last
+  end
+  edit_lines(buf, first, last, instruction)
+end
+
+-- Lines `first`-`last` of file buffer `buf`, edited as `instruction`
+-- says.
+function edit_lines(buf, first, last, instruction)
   local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":.")
   local label = ("edit · %s:%s"):format(
     name ~= "" and name or "[No Name]",
@@ -438,7 +520,7 @@ function M.edit(first, last, instruction)
     local th = ongoing()
     if th and th.restored then
       return settle(th, function()
-        M.edit(first, last, instruction)
+        edit_lines(buf, first, last, instruction)
       end)
     end
   end
@@ -534,10 +616,11 @@ function M.ask(first, last, question)
   local range = first and { first, last } or nil
   local cursor = vim.api.nvim_win_get_cursor(0)[1]
   local origin = vim.api.nvim_get_current_win()
-  local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":.")
-  name = name ~= "" and name or "[No Name]"
-  local label = range and ("ask · %s:%d-%d"):format(name, first, last)
-    or ("ask · %s:%d"):format(name, cursor)
+  local shown_at = require("relay.source").at(buf, first or cursor, last or cursor)
+  local name = shown_at.path
+  local label = range
+      and ("ask · %s:%d-%d"):format(name, shown_at.first or first, shown_at.last or last)
+    or ("ask · %s:%d"):format(name, shown_at.first or cursor)
   local going = ongoing()
   if going and going.restored then
     return settle(going, function()
@@ -545,10 +628,9 @@ function M.ask(first, last, question)
     end)
   end
   with_input(question, label, function(text, shown)
-    local ctx =
-      context.gather(buf, range, cursor, { near = require("relay.session").spec() ~= nil })
-    local ref = range and ("%s:%d-%d"):format(ctx.path, first, last)
-      or ("%s:%d"):format(ctx.path, cursor)
+    local ctx = gather_shown(buf, range, cursor, require("relay.session").spec() ~= nil)
+    local ref = ctx.range and ("%s:%d-%d"):format(ctx.path, ctx.range[1], ctx.range[2])
+      or ("%s:%d"):format(ctx.path, ctx.cursor)
     local icon = config.answer.icons.ask
     -- In the conversation already going, the code it is about sent
     -- along with the question.
@@ -623,15 +705,20 @@ local function selection(first, last)
   end
   local buf = vim.api.nvim_get_current_buf()
   local name = vim.api.nvim_buf_get_name(buf)
-  local path = name ~= "" and vim.fn.fnamemodify(name, ":.") or "[No Name]"
-  local lines = vim.api.nvim_buf_get_lines(buf, first - 1, last, false)
+  -- The file the buffer shows, a reader's or a commit's copy's.
+  local src = require("relay.source").at(buf, first, last)
+  local from, a, b = buf, first, last
+  if src.buf and src.first then
+    from, a, b = src.buf, src.first, src.last
+  end
+  local path = src.file and src.path or "[No Name]"
+  local lines = vim.api.nvim_buf_get_lines(from, a - 1, b, false)
   return {
-    label = first == last and ("%s:%d"):format(path, first)
-      or ("%s:%d-%d"):format(path, first, last),
+    label = a == b and ("%s:%d"):format(path, a) or ("%s:%d-%d"):format(path, a, b),
     file = name,
     line = first,
     origin = vim.api.nvim_get_current_win(),
-    attach = prompt.attachment(path, first, last, lines, vim.bo[buf].filetype),
+    attach = prompt.attachment(path, a, b, lines, vim.bo[from].filetype),
   }
 end
 
@@ -780,10 +867,12 @@ function M.send(first, last)
     end)
   end
   local terminal = require("relay.terminal")
+  local src = require("relay.source").at(0, first or 1, last or first or 1)
   terminal.send(terminal.reference({
-    path = vim.fn.fnamemodify(name, ":."),
-    first = first,
-    last = last,
+    path = src.name,
+    first = first and src.first,
+    last = first and src.last,
+    rev = src.rev,
   }))
 end
 
@@ -831,7 +920,7 @@ end
 --- agent's that it can load -- as a chat in the answers, with what was
 --- said in it. Without an id, a list of this project's conversations
 --- to choose from.
-function M.resume(id)
+local function resume(id)
   local session = require("relay.session")
   local spec = session.spec()
   if not spec then
@@ -904,6 +993,12 @@ function M.resume(id)
       end, agent.history or {}),
       agent
     )
+  end)
+end
+
+function M.resume(id)
+  require("relay.trust").ensure(function()
+    resume(id)
   end)
 end
 

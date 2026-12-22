@@ -319,6 +319,57 @@ function M.edit_request(ctx, instruction, known)
   return table.concat(parts, "\n")
 end
 
+-- An edit asked for from a copy of a file at a commit (`ctx.rev`):
+-- made in the working copy, and with `how` "amend" folded into that
+-- commit. `name` is the file as the agent is told it, without the
+-- commit.
+function M.edit_at(ctx, instruction, name, how, known)
+  local rev = ctx.rev
+  local parts = {
+    ("Edit %s of %s as it is at commit %s: %s"):format(
+      range_name(ctx.range),
+      name,
+      rev,
+      instruction
+    ),
+    "",
+    ("The code below is %s at commit %s, which may differ from the working copy. "):format(
+      name,
+      rev
+    )
+      .. "Make the change with your edit tool now, whatever mode the conversation is in, in "
+      .. ("the working copy of %s: find the code there, where it may have moved or "):format(name)
+      .. "changed since. The user reviews it as a diff before it is written. Keep the "
+      .. "indentation of the surrounding code. "
+      .. ("Paths are relative to %s."):format(vim.fn.getcwd()),
+  }
+  if how == "amend" then
+    table.insert(
+      parts,
+      ("Then fold the change into commit %s, committing %s only: where %s is HEAD, "):format(
+        rev,
+        name,
+        rev
+      )
+        .. ("`git commit --amend --no-edit -- %s`; otherwise `git commit --fixup=%s -- %s` "):format(
+          name,
+          rev,
+          name
+        )
+        .. ("then `git -c sequence.editor=: rebase -i --autosquash --autostash %s~1`. "):format(rev)
+        .. ("If %s has other uncommitted changes, which would go in too, ask the "):format(name)
+        .. "user before committing. If the rebase stops on a conflict, abort it and say so."
+    )
+  end
+  vim.list_extend(parts, { "Then say in a sentence what you did.", "" })
+  if known and not known.full then
+    vim.list_extend(parts, known_parts(ctx, known, true))
+  else
+    vim.list_extend(parts, header(ctx))
+  end
+  return table.concat(parts, "\n")
+end
+
 -- The first message of a chat: no code of its own, only where the user
 -- is, and what they wrote -- code they send along comes in the message.
 function M.chat(message, tools, mode)

@@ -26,6 +26,17 @@ function Session:can_use_tool(id, r)
   if not self.turn then
     return reply(false, "No turn is running.")
   end
+  -- A question for the user, as a form, rather than a tool to allow.
+  if r.tool_name == "AskUserQuestion" then
+    table.insert(
+      self.turn.asking,
+      require("relay.permission").question(
+        { input = r.input, agent = "claude", turn = self.turn, session = self },
+        reply
+      )
+    )
+    return
+  end
   local withdraw = require("relay.permission").decide({
     name = r.tool_name,
     input = r.input,
@@ -174,7 +185,8 @@ function Session:event(ev)
     -- sent mid-turn, taken into this turn, at its next step.
     if ev.isReplay then
       local steer = self.steers[1]
-      if said and steer and steer.text == said then
+      local replayed = require("relay.image").text_of((ev.message or {}).content)
+      if replayed and steer and steer.text == replayed then
         table.remove(self.steers, 1)
         steer.on_taken()
       end
@@ -284,7 +296,10 @@ function Session:steer(text, on_taken)
     return false
   end
   table.insert(self.steers, { text = text, on_taken = on_taken })
-  self:write({ type = "user", message = { role = "user", content = text } })
+  self:write({
+    type = "user",
+    message = { role = "user", content = require("relay.image").claude_content(text) },
+  })
   return true
 end
 
@@ -327,7 +342,10 @@ function Session:send(text, cbs)
   end)
   timer:start(config.timeout, 0, turn.expire)
   if not carry then
-    self:write({ type = "user", message = { role = "user", content = text } })
+    self:write({
+      type = "user",
+      message = { role = "user", content = require("relay.image").claude_content(text) },
+    })
     return true
   end
   -- Ended with what was carried, another message sent mid-turn after

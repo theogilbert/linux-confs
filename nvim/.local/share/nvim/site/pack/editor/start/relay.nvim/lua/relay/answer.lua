@@ -2505,6 +2505,7 @@ function M.draft(opts, on_text)
     if carried then
       pasting.pasted = carried.pasted
     end
+    require("relay.image").bind(buf)
   end
   decorate()
 

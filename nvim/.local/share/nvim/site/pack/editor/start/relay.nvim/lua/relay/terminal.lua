@@ -6,7 +6,9 @@ local notify = require("common.notify").new("relay")
 local M = {}
 
 -- `@path#L10-20 `: Claude Code and Copilot CLI both read it as the
--- file, and the lines when given.
+-- file, and the lines when given. A file at a commit (`ref.rev`) is
+-- `path#L10-20 at abc1234 `, without the `@`, which would have the
+-- agent read the working copy, whose lines are not those.
 function M.reference(ref)
   if config.terminal.format then
     return config.terminal.format(ref)
@@ -16,18 +18,22 @@ function M.reference(ref)
     lines = ref.first == ref.last and ("#L%d"):format(ref.first)
       or ("#L%d-%d"):format(ref.first, ref.last)
   end
+  if ref.rev then
+    return ("%s%s at %s "):format(ref.path, lines, ref.rev)
+  end
   return "@" .. ref.path .. lines .. " "
 end
 
 -- Lines `first`-`last` of the current buffer as a reference, yanked
 -- into the register the key was given (unnamed by default) to paste
--- into a prompt.
+-- into a prompt: of the file the buffer shows (`relay.source`), a
+-- reader's or a commit's copy's.
 function M.yank(first, last)
-  local name = vim.api.nvim_buf_get_name(0)
-  if name == "" then
+  local src = require("relay.source").at(0, first, last)
+  if not src.file then
     return notify.warn("this buffer has no file to refer to")
   end
-  local text = M.reference({ path = vim.fn.fnamemodify(name, ":."), first = first, last = last })
+  local text = M.reference({ path = src.name, first = src.first, last = src.last, rev = src.rev })
   vim.fn.setreg(vim.v.register, text)
   notify.info("yanked " .. vim.trim(text))
 end

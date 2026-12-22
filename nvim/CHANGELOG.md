@@ -30,6 +30,15 @@ What changed each week for users of this Neovim configuration and its plugins.
     - on a file in a turn's summary, that file's diff; on the summary's title, the diff of every file.
   - `Q` in the answers asks a plain yes or no before ending the conversation.
   - Switching mode with `<S-Tab>` while a tool question or an edit review is up no longer answers it: it stays up for you to answer, showing the new mode.
+  - When Claude asks you a question, it comes up as a form with numbered options and "Type something else…" last:
+    - `1`-`9` or `<CR>` picks an option; where several can be picked, `1`-`9` or `<Space>` ticks and `<CR>` sends.
+    - `q` dismisses it, and Claude is told.
+  - `<C-v>` in the prompt pastes the image in the clipboard, shown as `[Image #1]` and sent with the message. With no image in the clipboard, `<C-v>` works as before.
+  - The first time you send something in a project, relay asks whether you trust it, as Claude does in a terminal. Answering no sends nothing.
+  - When a call needs more than read-only, the question that offers to switch mode now also offers accept edits and auto.
+  - In a render.nvim reader or in a uatis copy of a file at a commit (`:UatisShow`, `:UatisAt`, the old side of a diff), relay works on the real file and its own line numbers:
+    - `<leader>ra`, `<leader>rs` and `<leader>rL` refer to the file, e.g. `lua/x.lua at abc1234` for a file at a commit.
+    - `<leader>re` in a reader edits the file. In a copy at a commit, it asks whether to edit the working copy (**Edit HEAD**) or also fold the change into that commit (**Amend abc1234**).
 
 ### Bug fixes
 
@@ -43,7 +52,9 @@ What changed each week for users of this Neovim configuration and its plugins.
   - `K` on a collapsed paste in the answers works when its placeholder wraps over two lines.
   - A question in the answers is shown as typed: a `~` in it (as in `cd ~/x`) no longer strikes out the text after it.
   - A tool question waits while you are in a floating terminal such as an fzf-lua picker, instead of interrupting it.
-- **render**: `:e` on a rendered page no longer shows an error when git signs update.
+- **render**:
+  - `:e` on a rendered page no longer shows an error when git signs update.
+  - A rendered page now updates when its file changes outside the reader, e.g. edited by relay or reloaded from disk.
 
 ## Week of 2026-12-14
 

@@ -35,6 +35,17 @@ local function old_lines(sh, first, last)
   return a, b
 end
 
+-- The commit whose change `sh`, an old side, is the before of: the one
+-- on show in this tab, where it is that commit's parent being compared
+-- with. Asked of the review rather than kept on the view, which stays
+-- open where a walk ends on the revision it was at.
+local function change_of(sh)
+  local pane = package.loaded["uatis.pane"] and require("uatis.pane").get()
+  if pane and pane.commit and pane.rev == sh.rev and pane.root == sh.root then
+    return pane.commit.sha
+  end
+end
+
 --- What `buf` shows of rows `first`-`last`, or nil for a buffer that is
 --- not a revision's: as `common.source` takes it.
 function M.resolve(buf, first, last)
@@ -64,6 +75,7 @@ function M.resolve(buf, first, last)
       path = join(sh.root, sh.path),
       root = sh.root,
       rev = sh.rev,
+      change = change_of(sh),
       first = a,
       last = b,
       buf = plain and buf or nil,

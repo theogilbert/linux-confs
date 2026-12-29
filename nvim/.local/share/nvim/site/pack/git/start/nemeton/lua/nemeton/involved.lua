@@ -25,6 +25,7 @@ local glab = require("nemeton.glab")
 local marks = require("nemeton.marks")
 local session = require("nemeton.session")
 local spin = require("nemeton.spin")
+local text = require("common.text")
 local threads = require("nemeton.threads")
 local win = require("nemeton.win")
 
@@ -35,8 +36,11 @@ M.buf = nil
 -- Every merge request found so far, by its forge-wide id: `{ mr =
 -- <GitLab's object>, why = { [reason] = true } }`.
 local found = {}
--- Row number (1-based) -> the entry on it.
+-- The entries drawn, in order. Each takes several lines of the buffer:
+-- `first[i]` is the line entry `i` starts on, and `owner[line]` the
+-- entry a line is of (all 1-based).
 local rows = {}
+local first, owner = {}, {}
 -- What is shown: `{ [reason] = true, [state] = true }`, by name in
 -- `M.REASONS` and `M.STATES`; nil is `M.SHOWN`. Back to that on every
 -- opening, like any filter: the next look is a fresh one.
@@ -65,6 +69,9 @@ local loaded = nil
 -- `glab.involved_facts` reads it; asked once a load, a batch at a time,
 -- once the rows have stopped arriving. `me` is whose token answered.
 local facts, asked_facts, me = {}, {}, nil
+-- Forge-wide id -> how many comments you have written on it and not
+-- sent, and the place (as `loaded`) those ids are of.
+local unsent, unsent_at = {}, nil
 -- How many merge requests one request asks about. See
 -- `glab.involved_facts`.
 local FACTS_BATCH = 12
@@ -357,6 +364,7 @@ function M.matches(e, q)
   end
   local st = status_of(e.status)
   table.insert(said, st and st.word or nil)
+  table.insert(said, (e.unsent or 0) > 0 and "unsent" or nil)
   local hay = table.concat(said, " ")
   for word in (q or ""):gmatch("%S+") do
     local n = word:match("^!?(%d+)$")
@@ -408,59 +416,81 @@ function M.reference(mr)
   return "!" .. tostring(mr.iid)
 end
 
-local function why_width(e)
-  local n = 0
-  for _, r in ipairs(M.REASONS) do
-    if e.why[r.name] then
-      n = n + #r.word + 1
+-- `pieces`, a list of coloured chunks, laid out in lines of `width`
+-- cells, two spaces between them: one that does not fit goes whole to
+-- the next line, and one wider than a line is broken over several.
+local function flow(pieces, width)
+  local lines, used = { {} }, 0
+  for _, piece in ipairs(pieces) do
+    for i, part in ipairs(text.wrap(piece[1], width)) do
+      local w = vim.fn.strdisplaywidth(part)
+      if i > 1 or (used > 0 and used + 2 + w > width) then
+        table.insert(lines, {})
+        used = 0
+      end
+      if used > 0 then
+        table.insert(lines[#lines], { "  " })
+        used = used + 2
+      end
+      table.insert(lines[#lines], { part, piece[2] })
+      used = used + w
     end
   end
-  return n
+  return lines
 end
 
---- One row, as coloured chunks: where your part in it has got to, why,
---- which, what, by whom, and when -- `when`, the time it is sorted by,
---- since that is the column that says why it is where it is. `widths`
---- is `{ why, ref }`, the widest of the rows shown. The status is a
---- column of its own and blank until it is known, so that the rows do
---- not move sideways when it lands.
-function M.row(e, widths, when)
+--- One merge request, as lines of coloured chunks none of them wider
+--- than `width`: where your part in it has got to and its whole title,
+--- then which it is, by whom, when -- `when`, the time it is sorted by,
+--- since that is what says why it is where it is -- how many comments of
+--- yours on it are unsent, where any are, and why it is here.
+---
+--- A bar down the left of them (`list.bar`) is what says they are one:
+--- the status starts one too, but it is blank until it is known, and
+--- for good on a merge request of your own. Its column is there either
+--- way, so that nothing moves sideways when it lands.
+function M.row(e, width, when)
+  local mr = e.mr
   local st = status_of(e.status)
   local word = st and st.word or ""
-  local chunks = {
-    { " " },
-    { word, st and st.hl or nil },
-    { (" "):rep(STATUS_WIDTH - #word + 2) },
-  }
-  for _, r in ipairs(M.REASONS) do
-    if e.why[r.name] then
-      table.insert(chunks, { r.word .. " ", r.hl })
-    end
-  end
-  table.insert(chunks, { (" "):rep(math.max(widths[1] - why_width(e), 0) + 1) })
-  local mr = e.mr
-  local ref = M.reference(mr)
-  table.insert(chunks, {
-    ref .. (" "):rep(math.max(widths[2] - vim.fn.strdisplaywidth(ref), 0) + 2),
-    "NemetonPath",
-  })
-  local title = vim.fn.strcharpart(mr.title or "", 0, 56)
+  local bar = config.list.bar or { " ", " ", " " }
+  local gutter = STATUS_WIDTH + 4
+  local room = math.max(width - gutter, 1)
+
   -- What it is, where that is not open and ready: said once, before
   -- the title, as the queue says it.
   local said = (mr.state == "closed" and "closed " or "") .. (mr.draft and "draft " or "")
-  if said ~= "" then
-    table.insert(chunks, { said, "NemetonMeta" })
-    title = vim.fn.strcharpart(title, 0, 56 - #said)
+  local out = {}
+  for i, part in ipairs(text.wrap(said .. vim.trim(mr.title or ""), room)) do
+    local lead = i == 1 and math.min(#said, #part) or 0
+    table.insert(out, {
+      { part:sub(1, lead), "NemetonMeta" },
+      { part:sub(lead + 1), "NemetonThread" },
+    })
   end
-  local author = (mr.author and mr.author.username or "?"):sub(1, 14)
-  vim.list_extend(chunks, {
-    { title, "NemetonThread" },
-    { (" "):rep(math.max(57 - vim.fn.strdisplaywidth(title) - #said, 1)) },
-    { author, "NemetonAuthor" },
-    { (" "):rep(math.max(15 - vim.fn.strdisplaywidth(author), 1)) },
+
+  local pieces = {
+    { M.reference(mr), "NemetonPath" },
+    { mr.author and mr.author.username or "?", "NemetonAuthor" },
     { when and detail.ago(when) or "-", "NemetonMeta" },
-  })
-  return chunks
+  }
+  if (e.unsent or 0) > 0 then
+    table.insert(pieces, { ("%d unsent"):format(e.unsent), "NemetonDraft" })
+  end
+  for _, r in ipairs(M.REASONS) do
+    if e.why[r.name] then
+      table.insert(pieces, { r.word, r.hl })
+    end
+  end
+  vim.list_extend(out, flow(pieces, room))
+
+  for i, line in ipairs(out) do
+    local status = i == 1 and word or ""
+    table.insert(line, 1, { (" "):rep(gutter - 2 - #status) })
+    table.insert(line, 1, { status, st and st.hl or nil })
+    table.insert(line, 1, { bar[i == 1 and 1 or i == #out and 3 or 2] .. " ", "NemetonMeta" })
+  end
+  return out
 end
 
 local function valid()
@@ -506,6 +536,7 @@ function M.close()
   -- What was found is kept for the next opening (`loaded`); only how
   -- it was being looked at goes.
   M.win, M.buf, rows, filter = nil, nil, {}, nil
+  first, owner = {}, {}
   query = ""
   checklist.close()
   spin.stop("involved")
@@ -515,7 +546,44 @@ local function current()
   if not valid() then
     return nil
   end
-  return rows[vim.api.nvim_win_get_cursor(M.win)[1]]
+  return rows[owner[vim.api.nvim_win_get_cursor(M.win)[1]]]
+end
+
+-- Every line of the merge request under the cursor on the cursor's
+-- ground, 'cursorline' being one of them only.
+local at_ns = vim.api.nvim_create_namespace("nemeton-involved-at")
+
+local function mark_current()
+  if not (valid() and vim.api.nvim_buf_is_valid(M.buf)) then
+    return
+  end
+  vim.api.nvim_buf_clear_namespace(M.buf, at_ns, 0, -1)
+  local i = owner[vim.api.nvim_win_get_cursor(M.win)[1]]
+  local line = i and first[i]
+  while line and owner[line] == i do
+    vim.api.nvim_buf_set_extmark(M.buf, at_ns, line - 1, 0, { line_hl_group = "CursorLine" })
+    line = line + 1
+  end
+end
+
+--- To the merge request `by` further down the list, or up it where
+--- that is negative. What is written under the rows -- a call that
+--- failed -- is a line at a time.
+local function step(by)
+  if not valid() then
+    return
+  end
+  local line, last = vim.api.nvim_win_get_cursor(M.win)[1], vim.api.nvim_buf_line_count(M.buf)
+  local i = owner[line]
+  local to
+  if not i then
+    to = line + by <= #owner and first[#rows] or math.max(line + by, 1)
+  elseif i == #rows and by > 0 then
+    to = #owner < last and #owner + 1 or first[i]
+  else
+    to = first[math.max(1, math.min(i + by, #rows))]
+  end
+  vim.api.nvim_win_set_cursor(M.win, { math.min(to, last), 0 })
 end
 
 local function set_title()
@@ -550,13 +618,17 @@ local function set_title()
   vim.api.nvim_win_set_config(M.win, { title = title, title_pos = "center" })
 end
 
---- Whether `mr` is of the repository this was opened in and its head
---- is the push you last reviewed here (`seen.last_review`).
+--- Whether `mr` is of the repository this was opened in.
+local function is_ours(mr)
+  return here ~= nil
+    and type(mr.references) == "table"
+    and mr.references.full == here .. "!" .. mr.iid
+end
+
+--- ...and its head is the push you last reviewed here
+--- (`seen.last_review`).
 local function reviewed_here(mr)
-  if not (here and where and where.root and mr.sha) then
-    return false
-  end
-  if not (type(mr.references) == "table" and mr.references.full == here .. "!" .. mr.iid) then
+  if not (where and where.root and mr.sha and is_ours(mr)) then
     return false
   end
   local last = require("nemeton.seen").last_review(where.root, mr.iid)
@@ -569,6 +641,7 @@ local function draw()
   end
   for _, e in pairs(found) do
     e.status = M.status(e.mr, facts[e.mr.id], me, reviewed_here(e.mr))
+    e.unsent = unsent[e.mr.id]
   end
   -- The cursor stays on the merge request it was on as rows arrive, or
   -- as the forge's answer replaces last time's.
@@ -579,26 +652,24 @@ local function draw()
       return M.matches(e, query)
     end, rows)
   end
-  local lines, hls = {}, {}
-  if #rows > 0 then
-    local widths = { 0, 0 }
-    for _, e in ipairs(rows) do
-      widths[1] = math.max(widths[1], why_width(e))
-      widths[2] = math.max(widths[2], vim.fn.strdisplaywidth(M.reference(e.mr)))
+  local drawn = {}
+  first, owner = {}, {}
+  local width = valid() and vim.api.nvim_win_get_width(M.win) or vim.o.columns
+  for i, e in ipairs(rows) do
+    first[i] = #drawn + 1
+    for _, line in ipairs(M.row(e, width, M.when(e, sort.by, dates))) do
+      table.insert(drawn, line)
+      owner[#drawn] = i
     end
-    widths[2] = math.min(widths[2], 32)
-    lines, hls = threads.flatten(
-      vim.tbl_map(function(e)
-        return M.row(e, widths, M.when(e, sort.by, dates))
-      end, rows),
-      0
-    )
   end
+  local lines, hls = threads.flatten(drawn, 0)
   -- What went wrong stays under the rows rather than instead of them:
   -- three of the four ways in having answered is three quarters of the
   -- list, and worth reading.
   for _, said in ipairs(failed) do
-    table.insert(lines, "  " .. said)
+    for _, line in ipairs(text.wrap(said, math.max(width - 2, 1))) do
+      table.insert(lines, "  " .. line)
+    end
   end
   if #lines == 0 then
     lines = {
@@ -614,10 +685,11 @@ local function draw()
   marks.paint(M.buf, hls)
   for i, e in ipairs(was and rows or {}) do
     if e.mr.id == was.mr.id then
-      vim.api.nvim_win_set_cursor(M.win, { i, 0 })
+      vim.api.nvim_win_set_cursor(M.win, { first[i], 0 })
       break
     end
   end
+  mark_current()
   set_title()
   update_preview()
 end
@@ -788,8 +860,45 @@ local function place()
   return where and (where.root or (where.host and "host:" .. where.host)) or nil
 end
 
+--- Counts your unsent comments on the merge requests `mrs`, each row
+--- drawn again as its own answer lands.
+---
+--- One call each, a few at a time: a draft note is in no list the forge
+--- sends, and GraphQL does not publish them. Quietly, as the queue asks
+--- it -- a GitLab before 15.10 has none to count, and that is not news
+--- on every row.
+local function count_unsent(mrs)
+  if not config.list.drafts then
+    return
+  end
+  local mine, from = M.buf, place()
+  local i = 0
+  local function ask_next()
+    i = i + 1
+    local mr = mrs[i]
+    if not mr or M.buf ~= mine or not valid() then
+      return
+    end
+    glab.draft_notes(glab.elsewhere(where, mr), mr.iid, function(data)
+      if unsent_at == from then
+        unsent[mr.id] = type(data) == "table" and #data or unsent[mr.id] or 0
+        if M.buf == mine then
+          draw()
+        end
+      end
+      ask_next()
+    end)
+  end
+  for _ = 1, math.min(math.max(config.list.concurrency or 6, 1), #mrs) do
+    ask_next()
+  end
+end
+
 local function load()
   local mine = M.buf
+  if unsent_at ~= place() then
+    unsent, unsent_at = {}, place()
+  end
   failed, pending = {}, 0
   asked_facts, loaded = {}, nil
   asked_closed = (filter or M.SHOWN).closed or false
@@ -849,6 +958,9 @@ local function load()
           end
         end
         table.sort(ids)
+        count_unsent(vim.tbl_map(function(id)
+          return found[id].mr
+        end, ids))
         for i = 1, #ids, FACTS_BATCH do
           local batch = vim.list_slice(ids, i, i + FACTS_BATCH - 1)
           ask("how far your reviews have got", function(cb2)
@@ -935,8 +1047,8 @@ local function load()
 end
 
 --- Asks again about the merge request of `e` alone: the merge request
---- itself, your part in it, and what has happened to it. Three calls
---- where `R` is a dozen, for the one row that has moved while you were
+--- itself, your part in it, your unsent comments, and what has happened
+--- to it. Four calls where `R` is a dozen, for the one row that has moved while you were
 --- looking at it. The rest of the list, and what is kept for next
 --- time, is left as it is: one row fresher than the others is not a
 --- list the forge has answered.
@@ -956,6 +1068,7 @@ local function refresh_one(e)
   -- Forgotten now, so the pane does not go on showing the old one; it
   -- asks again when it next draws this row.
   activities[mr.id] = nil
+  count_unsent({ mr })
   ask(function()
     glab.project_mrs(where, mr.project_id, { mr.iid }, "all", function(mrs)
       if M.buf ~= mine or not valid() then
@@ -988,8 +1101,7 @@ end
 
 local function open(e)
   local mr = e.mr
-  local ours = here and mr.references and mr.references.full == here .. "!" .. mr.iid
-  if ours then
+  if is_ours(mr) then
     M.close()
     require("nemeton").open(mr.iid)
   else
@@ -1066,8 +1178,8 @@ function M.search()
   local before = query
   local g = vim.api.nvim_win_get_config(M.win)
   local row = type(g.row) == "table" and g.row[false] or g.row
-  local function narrow(text)
-    query = vim.trim(text or "")
+  local function narrow(typed)
+    query = vim.trim(typed or "")
     draw()
     if valid() then
       vim.api.nvim_win_set_cursor(M.win, { 1, 0 })
@@ -1101,6 +1213,9 @@ local function show()
   })
   vim.wo[M.win].cursorline = true
   vim.wo[M.win].wrap = false
+  -- So that a merge request stepped to at the edge of the window comes
+  -- into it whole, and not by its first line.
+  vim.wo[M.win].scrolloff = 2
 
   local k = config.keys.involved
   vim.wo[M.win].winbar = detail.hint({
@@ -1125,9 +1240,23 @@ local function show()
       "open it: here if it is of this repository, on GitLab if not",
     },
     {
+      k.next,
+      function()
+        step(vim.v.count1)
+      end,
+      "the next merge request",
+    },
+    {
+      k.prev,
+      function()
+        step(-vim.v.count1)
+      end,
+      "the one before",
+    },
+    {
       k.search,
       M.search,
-      "search: its number, group/proj, title, author, open closed draft, why, status",
+      "search: its number, group/proj, title, author, open closed draft unsent, why, status",
     },
     {
       k.filter,
@@ -1207,7 +1336,10 @@ local function show()
   detail.bind(M.buf, bindings, k.help, " merge requests ")
   vim.api.nvim_create_autocmd("CursorMoved", {
     buffer = M.buf,
-    callback = update_preview,
+    callback = function()
+      mark_current()
+      update_preview()
+    end,
   })
   -- The list is the only thing holding the pane up.
   vim.api.nvim_create_autocmd({ "WinClosed", "BufWipeout" }, {
@@ -1223,6 +1355,15 @@ local function show()
     -- A call cut short by the window closing never said it had landed.
     pending, failed = 0, {}
     draw()
+    -- Except your unsent comments in this repository, which you change
+    -- by reviewing here, and any the window closed on before asking.
+    local again = {}
+    for id, e in pairs(found) do
+      if is_ours(e.mr) or not unsent[id] then
+        table.insert(again, e.mr)
+      end
+    end
+    count_unsent(again)
   else
     load()
   end

@@ -55,6 +55,9 @@ return {
     -- editor. It is still there tomorrow, and on a machine you are not
     -- sitting at, and this queue is the only place you would ever be
     -- told about it.
+    --
+    -- The merge requests you are in (`<leader>mM`) say it too, for the
+    -- same call each.
     drafts = true,
 
     -- How many of the per-row calls above -- `drafts`, the one GraphQL
@@ -131,6 +134,11 @@ return {
     -- keypress instead, replaced once the forge has said them all again.
     -- `false` to wait.
     cache_involved = true,
+
+    -- ...and the bar down the left of each of them there, which says
+    -- which lines are one merge request: its first line, the ones
+    -- between, and its last. One cell each; `false` for no bar.
+    bar = { "╭", "│", "╰" },
   },
 
   -- The project's issues, which are kept here whole -- every issue and
@@ -646,6 +654,9 @@ return {
     -- of, for a buffer this plugin did not open: a function taking a
     -- buffer number and returning `{ path = ..., sha = ... }`, or nil
     -- for an ordinary buffer.
+    --
+    -- Not needed for a view that tells common.nvim's `source` what its
+    -- buffers show, as uatis does: that is asked first.
     --
     -- What it is for: a line the change deleted is in no buffer of the
     -- branch, so the only place to put a cursor on one is a buffer
@@ -1561,6 +1572,9 @@ return {
     -- The merge requests you are in, across the forge.
     involved = {
       open = "<CR>", -- open it: here if it is of this repository, on GitLab if not
+      -- A merge request at a time, each being several lines.
+      next = "j",
+      prev = "k",
       -- Narrow the rows as you type: `12` or `!12` is its number, any
       -- other word is looked for in its project, title, author, state
       -- and the words for why it is there. Not `/`, which stays vim's

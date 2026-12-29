@@ -36,6 +36,7 @@ nemeton	nemeton.txt	/*nemeton*
 nemeton-activity-window	nemeton.txt	/*nemeton-activity-window*
 nemeton-checklist-window	nemeton.txt	/*nemeton-checklist-window*
 nemeton-commands	nemeton.txt	/*nemeton-commands*
+nemeton-commit-comment	nemeton.txt	/*nemeton-commit-comment*
 nemeton-config-backup-host	nemeton.txt	/*nemeton-config-backup-host*
 nemeton-config-browser	nemeton.txt	/*nemeton-config-browser*
 nemeton-config-checklist	nemeton.txt	/*nemeton-config-checklist*

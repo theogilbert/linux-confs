@@ -826,11 +826,18 @@ of you, a comment that named you -- a to-do, pending or done, since
 marking it done did not unsay it -- or one you have commented on, out
 of your last five hundred comments. It is asked of the same forge the
 to-do list is |nemeton-todos-window|, inside a repository or out
-|nemeton-config-backup-host|. One row
-a merge request however many of those found it: where your part in it
-has got to, why, a word each -- `review`, `assigned`, `@you`,
-`commented` -- then `group/proj!12`, its title, its author, and when it
-last moved, the most recent first.
+|nemeton-config-backup-host|. Each is
+there once however many of those found it, on two lines or more: where
+your part in it has got to and its title, whole; then, indented under
+that, `group/proj!12`, its author, when it last moved, how many comments
+you have written on it and not sent (`2 unsent`) where there are any, and
+why it is here, a word each -- `review`, `assigned`, `@you`,
+`commented`. What
+does not fit the window goes on to another indented line, so nothing is
+cut, and a bar down the left joins the lines of each: `╭` on its first,
+`╰` on its last (`list.bar`, `false` for none). The
+most recently moved is first, and the one the cursor is on is
+highlighted, all its lines.
 
 Where your part has got to is one word, in the order they are worth
 acting on:
@@ -844,7 +851,11 @@ acting on:
                     repository's) -- the ball is with the author
     approved        you have approved it
 
-It comes a moment after the rows, out of one GraphQL query for every
+The unsent comments are one call a merge request, a few at a time
+(`list.concurrency`), each drawn as it lands. `list.drafts = false` asks
+for none, here and in the queue.
+
+Your part comes a moment after the rows, out of one GraphQL query for every
 dozen of them, and the column is blank until it does. Your own merge
 requests say nothing there: nobody reviews what they wrote.
 
@@ -859,12 +870,14 @@ waits for the forge.
 
 That is the first opening of an editor session. Opened again from the
 same repository, or the same host outside one, it draws what it found
-then and asks nothing -- `r` asks again about one row and `R` about
+then and asks only for your unsent comments on this repository's -- `r` asks again about one row and `R` about
 all of them. A first opening whose calls did not all land asks again
 the next time.
 
     <CR>            open it: one of the repository you are in opens
                     here, anything else on GitLab
+    j k             the next merge request, and the one before, however
+                    many lines each is on
     i               narrow the rows as you type, see below
     f               what it shows, ticked in a float: which ways in,
                     and open, closed or both |nemeton-checklist-window|
@@ -881,8 +894,8 @@ the next time.
     <C-d> <C-u>     scroll that pane, from the list
     o               open it on GitLab
     r               ask again about the row under the cursor: the merge
-                    request, your part in it and its activity, three
-                    calls; the rest of the list is left as it is
+                    request, your part in it, your unsent comments and
+                    its activity; the rest of the list is left as it is
     R               ask again about every row
     q               close
     g?              these keys
@@ -913,7 +926,7 @@ searched, and the search is gone on the next opening.
 "Last pointed at you" is the newest to-do about it -- a review asked
 of you, an assignment, a comment that named you, pending or done -- or
 comment of yours on it; one with neither is last either way round.
-Sorted by anything but when it last moved, the last column is the time
+Sorted by anything but when it last moved, the time on each is the one
 sorted by and the title names the order. The order is kept for the
 editor session.
 
@@ -1638,7 +1651,9 @@ the same file beside it is the thing it exists not to be.
 
 What it does instead is take an old side from whoever drew one. Any
 buffer showing the file at the revision the merge request is measured
-against will do, and there are three ways of saying which:
+against will do. One drawn by uatis needs nothing said: it tells
+common.nvim's `source` what its buffers show, and nemeton asks there
+first. For the rest there are three ways of saying which:
 
     comments.old_side   a function of yours, given a buffer number and
                         returning `{ path = ..., sha = ... }` or nil
@@ -1655,8 +1670,8 @@ prove itself: it is taken only when the sha is one this merge request is
 compared with, so an ordinary file under a directory named like a sha is
 not mistaken for a revision of something.
 
-That check applies to all three. A buffer showing some *other* revision
--- one commit's parent, a stash, a tag -- would build a position against
+That check applies to all three. A buffer they say shows some *other*
+revision -- one commit's parent, a stash, a tag -- would build a position against
 a diff GitLab has never seen, and a comment anchored to one of those
 either bounces or lands where nobody meant; so it is refused, and the
 message says what the buffer is showing instead.
@@ -1680,8 +1695,29 @@ from the base, every line of it marked as gone, under the lines the
 buffer still has above it. Until the diff has arrived there is nothing
 to place it by, and for that round trip it sits on its old number.
 
-Wiring up a diff view -- the example is uatis, which puts the old
-revision in a window of its own: >lua
+                                                       *nemeton-commit-comment*
+ONE COMMIT of the merge request can be commented on as well, in a buffer
+showing a file as that commit left it, or as it was before: `:UatisShow`
+and uatis's commit walk draw both. `<leader>ma` there, on a line or a
+selection, is a comment on that commit, as one written on its page inside
+the merge request is: GitLab numbers it in the commit's own diff and
+shows it on the commit and in the merge request's discussions alike. It
+is kept as a draft or posted like any other. Here it is drawn on the
+branch, on the line its line has become, and the head of it names the
+commit.
+
+It has to be a commit of the merge request that is open, and a line that
+commit touches or the few around it; anything else is refused before the
+composer opens, with the reason. `<leader>ms` is refused, the branch being
+what a suggestion patches, and `<leader>mL` links to the line at that
+commit -- with no review open too.
+
+What says which commit is common.nvim's `source`, so any plugin that
+registers its buffers there will do: `rev` for a commit's copy, and on
+the old side `change`, the commit `rev` is the parent of.
+
+Wiring up a diff view that does not -- the example is uatis as it was
+before it did: >lua
 
     require("nemeton").setup({
       comments = {
@@ -2501,6 +2537,7 @@ LIST                                                     *nemeton-config-list*
       cache_review = true,    -- ...drawn off last time's answer, then refreshed
       cache = true,           -- the queue drawn off last time's list, then refreshed
       cache_involved = true,  -- |:Nemeton| involved, the same way
+      bar = { "╭", "│", "╰" }, -- down the left of each one there
     }
 <
 GitLab's merge request list carries no pipeline, no approvals and no

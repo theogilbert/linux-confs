@@ -148,6 +148,112 @@ function M.in_review(bufnr)
   return (mr.lines and mr.lines[path] ~= nil) or (mr.by_file and mr.by_file[path] ~= nil) or false
 end
 
+-- One git command in the checkout, waited for: what it wrote, or nil and
+-- what it said instead. Only for what a keypress asks and is a few
+-- milliseconds, like the `git rev-parse` of `M.caught_up`.
+local function git_now(root, args)
+  local cmd = vim.list_extend({ "git" }, args)
+  local done = log.exec(cmd, { cwd = root })
+  local res = vim.system(cmd, { text = true, cwd = root }):wait()
+  done(res.code, res.stderr)
+  if res.code ~= 0 then
+    return nil, vim.trim(res.stderr or "")
+  end
+  return res.stdout or ""
+end
+
+--- What of a revision rows `first`-`last` of `bufnr` show, as whoever
+--- drew the buffer told common.nvim's `source`: uatis does, of its copy
+--- of a file at a commit and of its old side. Nil for a buffer nobody
+--- claims, and for one showing the working tree or another repository.
+---
+---   `path`           the file, as the repository names it there
+---   `sha`            the commit it is at, whole
+---   `change`         on the old side of what one commit did, that commit
+---   `first`, `last`  the lines of the file; nil where the rows are
+---                    padding
+function M.revision(bufnr, first, last)
+  local ok, source = pcall(require, "common.source")
+  local info = ok and source.of(bufnr, first, last or first)
+  local root = M.root()
+  if not (info and info.rev and info.root and info.path and root) then
+    return nil
+  end
+  if vim.uv.fs_realpath(info.root) ~= vim.uv.fs_realpath(root) then
+    return nil
+  end
+  local under = vim.fs.normalize(info.root):gsub("/*$", "") .. "/"
+  if info.path:sub(1, #under) ~= under then
+    return nil
+  end
+  -- Abbreviated, as often as not, and a position names a commit whole.
+  local sha = info.rev
+  if #sha ~= 40 then
+    sha = vim.trim(git_now(root, { "rev-parse", "--verify", "--quiet", sha .. "^{commit}" }) or "")
+    if sha == "" then
+      return nil
+    end
+  end
+  return {
+    path = info.path:sub(#under + 1),
+    sha = sha,
+    change = info.change,
+    first = info.first,
+    last = info.last,
+  }
+end
+
+--- What a comment on `path` as commit `sha` left it is anchored with:
+--- the refs of that commit's own diff, which is measured from its
+--- parent, and the line map of the file in it. `path` is the name on
+--- `side`, "old" or "new". Nil and a sentence where there is nothing to
+--- anchor to: a commit that is not one of the merge request's, or a file
+--- it does not change.
+---
+--- Out of the checkout rather than off the forge: the commit is one of
+--- the branch's, and the branch is checked out. The diff is asked for as
+--- GitLab takes it, whatever the reader's git config says, since the
+--- line codes are counted out of it.
+function M.commit_diff(sha, path, side)
+  local mr = M.current
+  local short = sha:sub(1, 8)
+  local refs = mr.diff_refs or {}
+  local listed, err =
+    git_now(mr.root, { "rev-list", "--parents", ("%s..%s"):format(refs.base_sha, refs.head_sha) })
+  if not listed then
+    return nil, ("could not read the commits of !%d: %s"):format(mr.iid, err)
+  end
+  local parent = ("\n" .. listed):match("\n" .. sha .. " (%x+)")
+  if not parent then
+    return nil, ("%s is not a commit of !%d"):format(short, mr.iid)
+  end
+
+  local diff = { "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M" }
+  local function ask(...)
+    return git_now(mr.root, vim.list_extend(vim.list_slice(diff), { ... }))
+  end
+  -- The names first: a file the commit renamed has two, and asked for by
+  -- one of them git answers with a file added or a file deleted.
+  local fields = vim.split(ask("--name-status", "-z", parent, sha) or "", "\0", { plain = true })
+  local i, old_path, new_path = 1, nil, nil
+  while fields[i] and fields[i] ~= "" and not old_path do
+    local renamed = fields[i]:match("^[RC]") ~= nil
+    local was, now = fields[i + 1], fields[renamed and i + 2 or i + 1]
+    if path == (side == "old" and was or now) then
+      old_path, new_path = was, now
+    end
+    i = i + (renamed and 3 or 2)
+  end
+  local text = old_path
+    and ask("-U3", "--diff-algorithm=default", parent, sha, "--", old_path, new_path)
+  local map = text
+    and threads.line_map({ { old_path = old_path, new_path = new_path, diff = text } })
+  if not (map and map[new_path]) then
+    return nil, ("%s does not change the text of %s"):format(short, path)
+  end
+  return { base_sha = parent, start_sha = parent, head_sha = sha }, map
+end
+
 --- The old revision of a file, as some buffer that is showing one.
 ---
 --- A line the change deleted is in no buffer of the branch -- that is
@@ -157,10 +263,11 @@ end
 --- shape, and a second rendering of the same file is the thing it exists
 --- not to be. What it does instead is take one from whoever drew it.
 ---
---- Three ways of knowing, in the order they are believed:
+--- Four ways of knowing, in the order they are believed:
 ---
 ---   `comments.old_side`   your own function, asked with the buffer
 ---   `b:nemeton_old`       `{ path = ..., sha = ... }` on the buffer
+---   common.nvim's source  what the plugin that drew it told `M.revision`
 ---   the buffer's name     a 40-character sha in it, and a path after
 ---
 --- The last is what makes fugitive, diffview and gitsigns work with no
@@ -171,7 +278,7 @@ end
 --- file living under a directory named like a sha would be read as a
 --- revision of something.
 ---
---- The other two are told, not guessed, and are handed back whatever
+--- The others are told, not guessed, and are handed back whatever
 --- they said: a caller that gets a revision this review knows nothing
 --- about should say so rather than quietly do nothing.
 function M.old_side(bufnr)
@@ -183,6 +290,16 @@ function M.old_side(bufnr)
       path = told.path,
       sha = told.sha,
       line = type(told.line) == "function" and told.line or nil,
+    }
+  end
+  local shown = M.revision(bufnr, 1)
+  if shown then
+    return {
+      path = shown.path,
+      sha = shown.sha,
+      line = function(row)
+        return (M.revision(bufnr, row) or {}).first
+      end,
     }
   end
   local name = vim.api.nvim_buf_get_name(bufnr)
@@ -569,6 +686,19 @@ end
 -- redraw.
 local shifts = {}
 
+-- The file a thread's line is a number in: the commit, and the name the
+-- file has there. A thread on a line one commit took out is numbered in
+-- that commit's parent, nothing having placed it on the branch's side.
+local function numbered(mr, t)
+  if t.side ~= "old" then
+    return t.head_sha, t.path
+  end
+  if t.commit_id then
+    return t.base_sha, t.old_path or t.path
+  end
+  return (mr.diff_refs or {}).head_sha, t.path
+end
+
 --- `opts.row` for `marks.render`: where each line of the index is in
 --- this buffer.
 ---
@@ -591,18 +721,18 @@ function M.placer(bufnr, path)
   end
   local here
   return function(line, list)
-    local t = list[1]
-    local sha = t.side == "old" and (mr.diff_refs or {}).head_sha or t.head_sha
+    local sha, was = numbered(mr, list[1])
     if not sha then
       return line
     end
-    local shift = cache.by_sha[sha]
+    local key = sha .. ":" .. was
+    local shift = cache.by_sha[key]
     if shift == nil then
-      local old = blob_now(mr.root, sha, path)
+      local old = blob_now(mr.root, sha, was)
       if old then
         here = here or vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
         shift = threads.shift(old, here)
-        cache.by_sha[sha] = shift
+        cache.by_sha[key] = shift
       end
     end
     return shift and (shift(line)) or line
@@ -622,7 +752,7 @@ function M.row(thread)
   if bufnr ~= -1 and vim.api.nvim_buf_is_loaded(bufnr) then
     return marks.rows(bufnr)[thread.line] or thread.line
   end
-  local sha = thread.side == "old" and (mr.diff_refs or {}).head_sha or thread.head_sha
+  local sha, was = numbered(mr, thread)
   if not sha then
     return thread.line
   end
@@ -631,10 +761,10 @@ function M.row(thread)
   local stat = vim.uv.fs_stat(full)
   local stamp = stat and ("%d.%d:%d"):format(stat.mtime.sec, stat.mtime.nsec, stat.size)
   mr.disk_shifts = mr.disk_shifts or {}
-  local key = sha .. ":" .. thread.path
+  local key = sha .. ":" .. was .. ":" .. thread.path
   local at = mr.disk_shifts[key]
   if not (at and at.stamp == stamp) then
-    local old = blob_now(mr.root, sha, thread.path)
+    local old = blob_now(mr.root, sha, was)
     local ok, now = pcall(vim.fn.readfile, full)
     if not (old and ok) then
       return thread.line
@@ -828,6 +958,8 @@ end
 ---   `note_id`       the note being rewritten, for an edit
 ---   `discussion_id` the thread being answered, for a reply
 ---   `position`      the lines it is anchored to, for a new thread
+---   `commit_id`     the commit it is on, where that is one of them
+---                   rather than the whole merge request
 ---
 --- The function it returns is called with whether the forge took it.
 --- `true` leaves the comment on the screen and lets the refresh that

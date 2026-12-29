@@ -626,8 +626,19 @@ end
 --- against an added line, `resolved_by` on an unresolved thread -- and
 --- without it those arrive as `vim.NIL`, which is truthy. Every guard
 --- downstream would have to know that.
-local function json(args, opts, cb)
+---
+--- A read that succeeded and said nothing is asked once more: the API
+--- answers even an empty list with `[]`, so what it said was lost on the
+--- way, which Neovim 0.10 does to one of many calls ending together. Not
+--- a write, which has been done by then.
+local function json(args, opts, cb, again)
   run(args, opts, function(ok, out, err)
+    local reads = args[1] == "api" and not vim.tbl_contains(args, "--method")
+    if ok and reads and not again and vim.trim(out) == "" then
+      log.note("glab returned nothing, asking again")
+      json(args, opts, cb, true)
+      return
+    end
     if not ok then
       -- Reduced here rather than at each of the fifteen places that
       -- show one: an error goes into a notification or into a window,
@@ -1733,12 +1744,17 @@ end
 --- diff, the path on each side, and a line on one side. See
 --- `nemeton.position`, which is where one gets built out of a buffer and
 --- a cursor.
-function M.create_discussion(root, iid, body, position, cb)
+---
+--- `commit` is for a comment on one commit of the merge request: its sha,
+--- `position` then being in that commit's own diff. Without it GitLab
+--- takes the position all the same and files the thread under an old
+--- version of the merge request, saying nothing of the commit.
+function M.create_discussion(root, iid, body, position, cb, commit)
   with_position(
     "POST",
     root,
     ("projects/:fullpath/%s/discussions"):format(noteable(iid)),
-    { body = body, position = position },
+    { body = body, position = position, commit_id = commit },
     cb
   )
 end
@@ -1781,25 +1797,26 @@ end
 ---
 --- Only ever your own: GitLab shows a draft note to nobody but its
 --- author, which is what makes the whole feature safe to use in the
---- middle of a review.
+--- middle of a review. `root` may be a project of `M.elsewhere`.
 function M.draft_notes(root, iid, cb)
+  local project_, opts = addressed(root)
   json({
     "api",
     "--paginate",
-    ("projects/:fullpath/merge_requests/%d/draft_notes?per_page=100"):format(iid),
-  }, { cwd = root }, cb)
+    ("projects/%s/merge_requests/%d/draft_notes?per_page=100"):format(project_, iid),
+  }, opts, cb)
 end
 
 --- Writes one: against a line, against a thread already there, or
---- against the merge request as a whole.
-function M.create_draft(root, iid, body, position, discussion_id, cb)
-  with_position(
-    "POST",
-    root,
-    ("projects/:fullpath/merge_requests/%d/draft_notes"):format(iid),
-    { note = body, position = position, in_reply_to_discussion_id = discussion_id },
-    cb
-  )
+--- against the merge request as a whole. `commit` as it is for
+--- `M.create_discussion`; GitLab keeps it through a rewrite and a publish.
+function M.create_draft(root, iid, body, position, discussion_id, cb, commit)
+  with_position("POST", root, ("projects/:fullpath/merge_requests/%d/draft_notes"):format(iid), {
+    note = body,
+    position = position,
+    in_reply_to_discussion_id = discussion_id,
+    commit_id = commit,
+  }, cb)
 end
 
 --- Rewrites one that has not been sent.

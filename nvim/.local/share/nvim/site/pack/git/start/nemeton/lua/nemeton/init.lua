@@ -408,67 +408,81 @@ local function span(path, first, last)
   return ("%s:%d"):format(path, first)
 end
 
---- Which file a buffer is, and which side of the diff it is showing:
---- the path, "new" or "old", and the revision an old side is at.
+-- What a row of blank lines beside the branch's own gets said of it.
+local PADDING = "that row is padding — the old side has no line there"
+
+--- What rows `first`..`last` of a buffer show, for the verbs that act on
+--- the line under the cursor:
 ---
---- The old side is asked about first. Something that says outright
---- "this buffer is src/app.lua at a1b2c3d4" -- your own
---- `comments.old_side`, or the buffer's own `b:nemeton_old` -- knows
+---   `path`           the file, as the forge names it
+---   `side`           "new" or "old": which file the lines are lines of
+---   `first`, `last`  those lines. The rows, but for an old side laid out
+---                    against the branch: a side-by-side diff pads the old
+---                    revision with blank rows where the branch has lines
+---                    it has not. Padding at either end of a selection is
+---                    stepped over
+---   `sha`            the revision, where it is not the branch
+---   `commit`         the one commit whose change is being read, where it
+---                    is not the merge request's as a whole
+---
+--- A revision is asked about first. Something that says outright "this
+--- buffer is src/app.lua at a1b2c3d4" -- the plugin that drew it, your
+--- own `comments.old_side`, or the buffer's own `b:nemeton_old` -- knows
 --- better than a file name does, and a buffer of a revision is usually
---- not a file in the repository at all.
+--- not a file in the repository at all. And the plugin before your
+--- `comments.old_side`, which has no way of saying that the old side it
+--- names is one commit's.
 ---
 --- Nil and a sentence for a buffer there is nothing to be said about,
 --- which the caller says out loud: a key pressed in the wrong window
 --- should explain itself rather than do nothing.
-local function reading(bufnr)
-  local old = session.old_side(bufnr)
-  if old then
-    -- A revision that is not the one the review compares with is a
-    -- revision no thread can be anchored to. With no review open there
-    -- is nothing to compare with, and a link to it is a link to it.
-    if session.current and not session.against(old.sha) then
-      return nil,
-        nil,
-        nil,
-        ("that buffer is %s at %s, which is not what this merge request is compared with"):format(
-          old.path,
-          old.sha:sub(1, 8)
-        )
+local function reading(bufnr, first, last)
+  local at = session.revision(bufnr, first, last)
+  if at then
+    if not at.first then
+      return nil, PADDING
     end
-    return old.path, "old", old.sha
+    -- The revision the merge request is compared with is its old side,
+    -- and any other a commit: its copy of the file, or what was there
+    -- before it.
+    local whole = not at.change and session.against(at.sha)
+    at.side = (whole or at.change) and "old" or "new"
+    at.commit = not whole and (at.change or at.sha) or nil
+    return at
   end
-  local path = session.relpath(bufnr)
-  if not path then
-    return nil, nil, nil, "this buffer is not a file in the repository"
-  end
-  return path, "new", nil
-end
 
---- `first`..`last`, rows of `bufnr`, as lines of the file it shows.
----
---- The same numbers but for an old side laid out against the branch --
---- a side-by-side diff pads the old revision with blank rows where the
---- branch has lines it has not, and its rows stop being the file's line
---- numbers at the first of them. Such a buffer says so with `line(row)`
---- in what `comments.old_side` returns. Padding at either end of a
---- selection is stepped over; a selection of nothing but padding is no
---- lines, and the reason why.
-local function file_lines(bufnr, first, last)
   local old = session.old_side(bufnr)
-  if not (old and old.line) then
-    return first, last
+  if not old then
+    local path = session.relpath(bufnr)
+    if not path then
+      return nil, "this buffer is not a file in the repository"
+    end
+    return { path = path, side = "new", first = first, last = last }
   end
-  local from, to
-  for row = first, last do
-    local line = old.line(row)
-    if line then
-      from, to = from or line, line
+  -- A revision that is not the one the review compares with is a
+  -- revision no thread can be anchored to. With no review open there
+  -- is nothing to compare with, and a link to it is a link to it.
+  if session.current and not session.against(old.sha) then
+    return nil,
+      ("that buffer is %s at %s, which is not what this merge request is compared with"):format(
+        old.path,
+        old.sha:sub(1, 8)
+      )
+  end
+  local from, to = first, last
+  if old.line then
+    from, to = nil, nil
+    for row = first, last do
+      local line = old.line(row)
+      if line then
+        from, to = from or line, line
+      end
     end
   end
   if not from then
-    return nil, "that row is padding — the old side has no line there"
+    return nil, PADDING
   end
-  return from, to
+  return { path = old.path, side = "old", sha = old.sha, first = from, last = to }
 end
 
 --- The line under the cursor, as a link to it on the forge.
@@ -494,15 +508,13 @@ end
 --- A permalink to `first`..`last` of the file in `bufnr`, worked out the
 --- way the link key works it out: `cb(url, path)`, or `cb(nil, why)`.
 local function permalink(bufnr, first, last, cb)
-  local path, _, sha, why = reading(bufnr)
-  if path then
-    first, last = file_lines(bufnr, first, last)
-    why = first == nil and last or why
-  end
-  if not (path and first) then
+  local at, why = reading(bufnr, first, last)
+  if not at then
     cb(nil, why)
     return
   end
+  local path, sha = at.path, at.sha
+  first, last = at.first, at.last
   local follow = require("nemeton.follow")
   -- On the old side, a link against the revision that buffer is
   -- showing: the line numbers are that file's, and against the head
@@ -633,15 +645,13 @@ end
 --- A selection is anchored to its *last* line, which is where GitLab
 --- puts a multi-line thread and where the reviewer's cursor already is.
 local function comment_on(bufnr, first, last)
-  local path, side, _, why = reading(bufnr)
-  if path then
-    first, last = file_lines(bufnr, first, math.max(last or first, first))
-    why = first == nil and last or why
-  end
-  if not (path and first) then
+  local at, why = reading(bufnr, first, math.max(last or first, first))
+  if not at then
     session.notify(why, vim.log.levels.WARN)
     return
   end
+  local path, side, commit = at.path, at.side, at.commit
+  first, last = at.first, at.last
   local mr = session.current
   if not mr.diff_refs or not mr.diff_refs.head_sha then
     session.notify(
@@ -651,17 +661,26 @@ local function comment_on(bufnr, first, last)
     return
   end
 
-  last = math.max(last or first, first)
   local where = span(path, first, last)
   -- Worked out before the composer opens rather than after it is
   -- written: a line GitLab will not take a comment on is a paragraph
   -- you should not have been invited to type.
-  local position = threads.position(mr.diff_refs, path, last, mr.lines, first, side)
+  local refs, lines = mr.diff_refs, mr.lines
+  if commit then
+    where = ("%s at %s"):format(where, commit:sub(1, 8))
+    refs, lines = session.commit_diff(commit, path, side)
+    if not refs then
+      session.notify(lines, vim.log.levels.WARN)
+      return
+    end
+  end
+  local position = threads.position(refs, path, last, lines, first, side)
   if not position then
     local tail = side == "old" and " — on the old side that is a line the change removed"
       or " — GitLab anchors a comment to lines the change touches"
     session.notify(
-      ("%s is not in this merge request's diff"):format(where) .. tail,
+      ("%s is not in %s diff"):format(where, commit and "that commit's" or "this merge request's")
+        .. tail,
       vim.log.levels.WARN
     )
     return
@@ -675,13 +694,16 @@ local function comment_on(bufnr, first, last)
     -- What the composer's `suggest` key would put in the block, and the
     -- colours to draw it in once it is there. Only on the new side: a
     -- suggestion is a patch, and what it patches is the branch.
-    suggest = side ~= "old" and vim.api.nvim_buf_get_lines(bufnr, first - 1, last, false) or nil,
+    suggest = side ~= "old"
+        and not commit
+        and vim.api.nvim_buf_get_lines(bufnr, first - 1, last, false)
+      or nil,
     lang = side ~= "old" and require("nemeton.syntax").of_buf(bufnr) or nil,
     on_submit = function(body)
       -- Drawn on its line before the forge has it, with the head of it
       -- saying so: posting is a round trip, and half a second of
       -- nothing is half a second of wondering whether the key worked.
-      local sent = session.sending({ body = body, position = position })
+      local sent = session.sending({ body = body, position = position, commit_id = commit })
       glab.create_discussion(mr.root, mr.iid, body, position, function(data, err)
         if not data then
           sent(false)
@@ -691,9 +713,9 @@ local function comment_on(bufnr, first, last)
         session.notify("posted on " .. where)
         sent(true)
         session.refresh()
-      end)
+      end, commit)
     end,
-    on_draft = M.keep("kept for " .. where, position),
+    on_draft = M.keep("kept for " .. where, position, nil, commit),
   })
 end
 
@@ -710,8 +732,9 @@ end)
 
 --- What the composer does with a comment that is kept rather than
 --- sent: one draft note, which goes out with the rest of the review
---- when you publish it.
-function M.keep(said, position, discussion_id)
+--- when you publish it. `commit` is the one commit it is on, if it is
+--- on one.
+function M.keep(said, position, discussion_id, commit)
   return function(body)
     local mr = session.current
     -- Kept is a round trip like posted is: the draft lives on the forge
@@ -720,6 +743,7 @@ function M.keep(said, position, discussion_id)
       body = body,
       position = position,
       discussion_id = discussion_id,
+      commit_id = commit,
     })
     glab.create_draft(mr.root, mr.iid, body, position, discussion_id, function(data, err)
       if not data then
@@ -730,7 +754,7 @@ function M.keep(said, position, discussion_id)
       session.notify(said)
       sent(true)
       session.refresh()
-    end)
+    end, commit)
   end
 end
 
@@ -859,16 +883,19 @@ end
 --- lines to change one word is how a reviewer decides not to suggest
 --- anything at all.
 local function suggest_on(bufnr, first, last)
-  local path, side, _, why = reading(bufnr)
-  if not path then
+  local at, why = reading(bufnr, first, math.max(last or first, first))
+  if not at then
     session.notify(why, vim.log.levels.WARN)
     return
   end
+  local path = at.path
   -- A suggestion is a patch the author can apply with a button, and
   -- what it would patch is the branch. There is nothing on the old side
   -- for one to replace -- GitLab will not take it, and the answer to
   -- "this deleted line should have said X" is a comment.
-  if side == "old" then
+  -- Nor on a commit's copy, whose lines the branch may have changed
+  -- since.
+  if at.side == "old" or at.commit then
     session.notify(
       "a suggestion replaces code on the branch — say it in a comment instead",
       vim.log.levels.WARN

@@ -12,6 +12,9 @@
 --   first     its lines shown, as the file numbers them; nil where the
 --   last      rows shown are none of the file's (padding)
 --   rev       the commit it is at; nil for the working tree
+--   change    on the old side of what one commit did: that commit,
+--             `rev` being the parent it is compared with. nil for
+--             anything else, a commit's own copy of the file included
 --   root      the repository's root, where it is known
 --   buf       a buffer holding the file as it is at `rev`, numbered as
 --             the file is, where there is one; nil where its text has

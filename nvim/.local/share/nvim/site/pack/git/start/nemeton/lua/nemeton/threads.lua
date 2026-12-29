@@ -192,6 +192,10 @@ local function thread_of(discussion)
     -- the old side of the diff, and the old side is the base.
     head_sha = first and first.position and first.position.head_sha,
     base_sha = first and first.position and first.position.base_sha,
+    -- ...and the one commit it is on, for a comment on what that commit
+    -- did: its lines are counted in that commit's diff and not in the
+    -- merge request's.
+    commit_id = first and first.commit_id,
     -- `{ at, diff_id, version }` when a push has changed the code since.
     changed = changed,
     -- `{ at, ref, by, resolved }` per issue filed to follow it up, oldest
@@ -328,6 +332,7 @@ function M.parse_drafts(drafts)
       old_path = place and place.old_path,
       head_sha = d.position and d.position.head_sha,
       base_sha = d.position and d.position.base_sha,
+      commit_id = d.commit_id,
     }
     if into then
       table.insert(replies, { id = d.id, discussion_id = into, body = d.note or "" })
@@ -423,6 +428,7 @@ function M.attach_sending(inline, overview, list)
         old_path = place and place.old_path,
         head_sha = one.position and one.position.head_sha,
         base_sha = one.position and one.position.base_sha,
+        commit_id = one.commit_id,
       }
       table.insert(t.line and inline or overview, t)
     end
@@ -519,7 +525,10 @@ function M.attach_commits(list, versions)
     end
     for _, note in ipairs(t.notes or {}) do
       note.commit, note.pushed_at = nil, nil
-      if t.path and note.created_at then
+      if t.commit_id then
+        -- Said of that commit, whatever had been pushed by then.
+        note.commit = t.commit_id
+      elseif t.path and note.created_at then
         local at = note.created_at:sub(1, 19)
         for _, push in ipairs(pushes) do
           if push.at <= at then
@@ -640,6 +649,10 @@ end
 --- first line for a deletion at the top of the file, where there is
 --- nothing above the gap to sit on.
 ---
+--- Not one on a line a single commit took out: its number is in that
+--- commit's parent, which this map says nothing about, and
+--- `session.placer` finds its row.
+---
 --- The span is nothing, on purpose: no line of the branch is the code
 --- this thread is about. The code it is about is `old_first` to
 --- `old_line` of the base, which `session.quoted` reads from there.
@@ -652,7 +665,7 @@ function M.place(inline, map)
     return
   end
   for _, t in ipairs(inline or {}) do
-    if t.side == "old" and t.old_line then
+    if t.side == "old" and t.old_line and not t.commit_id then
       local file = map[t.path]
       if not file and t.old_path then
         for _, one in pairs(map) do
@@ -830,8 +843,10 @@ function M.line_map(changes)
         if a then
           in_hunk = true
           old, new = tonumber(a), tonumber(b)
-        elseif line:sub(1, 3) == "+++" or line:sub(1, 3) == "---" or line:sub(1, 1) == "\\" then -- luacheck: ignore
-          -- a header, or "\ No newline at end of file"
+        elseif not in_hunk or line:sub(1, 1) == "\\" then -- luacheck: ignore
+          -- a header, or "\ No newline at end of file". Only in front
+          -- of the first hunk: `--- old` inside one is a removed Lua or
+          -- SQL comment.
         elseif in_hunk and line:sub(1, 1) == "+" then
           lines[new], old_pos[new] = true, old
           new = new + 1

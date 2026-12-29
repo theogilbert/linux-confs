@@ -863,6 +863,7 @@ function M.replay(th, entries, opts)
       thread = th,
       after = th.last,
       restored = true,
+      own = e.own,
     })
     if type(e.items) == "table" then
       section.restore(e.items)
@@ -1239,7 +1240,7 @@ function M.state(buf)
   if th.held then
     return "waiting"
   end
-  return th:busy() and "working" or nil
+  return (th:busy() or th:background()) and "working" or nil
 end
 
 --- A conversation as a list of conversations previews it (`common.pick`
@@ -2089,6 +2090,12 @@ local function prompts(buf, width)
   end
   local first = th.sections[1] or th.entries[1]
   local last = th.last or th.entries[#th.entries]
+  -- Not a turn the agent began by itself: nobody typed its heading.
+  if last and last.own then
+    for _, said in ipairs(#th.sections > 0 and th.sections or th.entries) do
+      last = not said.own and said or last
+    end
+  end
   local out = {}
   local function add(label, said)
     local text = vim.trim((said.question:gsub("%s+", " ")))
@@ -3137,8 +3144,10 @@ end
 -- the reference shown under the question (none for a reply), the file
 -- and line `<C-]>` on it goes to, the window it was asked from, what
 -- the request is, the thread it belongs to, the section it follows
--- (the end of the buffer otherwise), and whether it is a side question
--- (`/btw`), set apart by its background.
+-- (the end of the buffer otherwise), whether it is a side question
+-- (`/btw`), set apart by its background, and whether it is a turn the
+-- agent began by itself (`own`), which moves no cursor but one already
+-- at the end.
 function M.start(question, about)
   local buf = conversation_of(about.thread)
   local start = insertion(buf, about.after)
@@ -3153,6 +3162,11 @@ function M.start(question, about)
     table.insert(head, 1, "")
   end
   local first = start + lead
+  local at_end = true
+  if about.own then
+    local w = vim.fn.win_findbuf(buf)[1]
+    at_end = not w or vim.api.nvim_win_get_cursor(w)[1] >= start
+  end
   local began = vim.uv.now()
   -- What it is doing right now, while a tool runs: "reading x.py".
   local activity
@@ -3309,7 +3323,21 @@ function M.start(question, about)
       table.insert(hls, { row = row, col = from, end_col = to, hl = group, priority = priority })
     end
     local dot = item.summary and "●" or "○"
-    local line = dot .. " " .. item.call
+    -- A subagent: how much it did, on the call's own line.
+    local call = item.call
+    if item.agent then
+      local n = math.max(#(item.subs or {}), item.uses or 0)
+      if n > 0 then
+        call = ("%s · %d tool%s"):format(call, n, n == 1 and "" or "s")
+      end
+      if item.took then
+        call = call .. " · " .. require("common.time").duration(item.took)
+      end
+      if item.background and not item.summary then
+        call = call .. " · in the background"
+      end
+    end
+    local line = dot .. " " .. call
     -- Failed or refused: said on the call's own line, in sight while
     -- it is folded.
     local failed = item.summary and item.error
@@ -3325,7 +3353,7 @@ function M.start(question, about)
     local status = not item.summary and "RelayToolRunning"
       or item.error and "RelayToolFailed"
       or "RelayToolDone"
-    local call_end = #dot + 1 + #item.call
+    local call_end = #dot + 1 + #call
     mark(#lines - 1, 0, #dot, status)
     mark(#lines - 1, #dot, call_end, "RelayToolCall")
     if failed then
@@ -3338,7 +3366,7 @@ function M.start(question, about)
         mark(#lines - 1, at + s[1], at + s[2], s[3], 201)
       end
     end
-    if item.summary and not failed then
+    if item.summary and not failed and not item.agent then
       local under = "  ⎿ " .. item.summary
       table.insert(lines, under)
       mark(#lines - 1, 0, #under, item.error and "RelayError" or "RelayToolResult")
@@ -3385,7 +3413,9 @@ function M.start(question, about)
     end
     if output[1] ~= "" then
       for i = 1, math.min(#output, OUTPUT) do
-        local l = "    " .. cut_line(output[i]:gsub("\t", "  "))
+        -- A subagent's report told from the output of its last call.
+        local before = item.agent and i == 1 and "  ⎿ " or "    "
+        local l = before .. cut_line(output[i]:gsub("\t", "  "))
         table.insert(lines, l)
         mark(#lines - 1, 0, #l, "RelayToolResult")
       end
@@ -3415,6 +3445,52 @@ function M.start(question, about)
     hint = hint and hint ~= "" and (" " .. require("common.bar").pretty(hint) .. " copy ") or nil
     local function mark(row, from, to, group, priority)
       table.insert(hls, { row = row, col = from, end_col = to, hl = group, priority = priority })
+    end
+    -- Rows `from` to `to` of a tool's block, under what is there.
+    local function put_rows(block, block_hls, from, to, indent)
+      local top = #lines - from
+      for r = from, to do
+        table.insert(lines, indent .. block[r + 1])
+      end
+      for _, h in ipairs(block_hls) do
+        if h.row < from or h.row > to then -- luacheck: ignore 542
+          -- Another part of it.
+        elseif h.line then
+          table.insert(hls, { row = top + h.row, line = h.line })
+        else
+          mark(top + h.row, h.col + #indent, h.end_col + #indent, h.hl, h.priority)
+        end
+      end
+    end
+    -- A tool call and what it gave, a fold of `level` in the one of
+    -- `parent`; a subagent's own calls between the two, folds in it.
+    local function put_tool(t, indent, level, parent)
+      local block, block_hls = tool_block(t)
+      local top = #lines
+      put_rows(block, block_hls, 0, 0, indent)
+      if t.ref then
+        row_refs[top] = t.ref
+      end
+      if t.command then
+        table.insert(
+          row_code,
+          { from = top, to = top, text = t.command, what = "the command", tool = t.name or "" }
+        )
+      end
+      local fold = { from = top, level = level, state = t, parent = parent }
+      table.insert(folds, fold)
+      for _, sub in ipairs(t.subs or {}) do
+        put_tool(sub, indent .. "  ", level + 1, t)
+      end
+      put_rows(block, block_hls, 1, #block - 1, indent)
+      fold.to = #lines - 1
+      if fold.to == top then
+        for i, f in ipairs(folds) do
+          if f == fold then
+            table.remove(folds, i)
+          end
+        end
+      end
     end
     local last
     -- The tools after the first of a run, drawn with it.
@@ -3459,15 +3535,15 @@ function M.start(question, about)
         -- fold for each.
         -- Text of nothing but blanks, which an agent may send between
         -- two calls, does not end the run. One that failed or was
-        -- refused stands apart, in sight.
-        local function refused(t)
-          return t.summary ~= nil and t.error
+        -- refused stands apart, in sight, as a subagent does.
+        local function apart(t)
+          return t.agent or t.summary ~= nil and t.error
         end
         local run = { item }
         local j = n + 1
-        while items[j] and not refused(item) do
+        while items[j] and not apart(item) do
           local next_item = items[j]
-          if next_item.kind == "tool" and refused(next_item) then
+          if next_item.kind == "tool" and apart(next_item) then
             break
           elseif next_item.kind == "tool" then
             table.insert(run, next_item)
@@ -3512,36 +3588,7 @@ function M.start(question, about)
           indent = "  "
         end
         for _, t in ipairs(run) do
-          local block, block_hls = tool_block(t)
-          local top = #lines
-          for _, l in ipairs(block) do
-            table.insert(lines, indent .. l)
-          end
-          for _, h in ipairs(block_hls) do
-            if h.line then
-              table.insert(hls, { row = top + h.row, line = h.line })
-            else
-              mark(top + h.row, h.col + #indent, h.end_col + #indent, h.hl, h.priority)
-            end
-          end
-          if t.ref then
-            row_refs[top] = t.ref
-          end
-          if t.command then
-            table.insert(
-              row_code,
-              { from = top, to = top, text = t.command, what = "the command", tool = t.name or "" }
-            )
-          end
-          if #lines - 1 > top then
-            table.insert(folds, {
-              from = top,
-              to = #lines - 1,
-              level = group and 2 or 1,
-              state = t,
-              parent = group,
-            })
-          end
+          put_tool(t, indent, group and 2 or 1, group)
         end
         if outer then
           outer.to = #lines - 1
@@ -3692,7 +3739,7 @@ function M.start(question, about)
   -- While it streams, the window follows the end of it -- unless the
   -- cursor is moved off it, which says it is being read, and again
   -- once the cursor is back on its last line (`G`).
-  local follow, placed = true, nil
+  local follow, placed = at_end, not at_end and -1 or nil
   local folds = {}
   -- The window it is shown in: this tab's pane, else one in another
   -- tab, followed there too, so that it is at its end when the user
@@ -4065,6 +4112,7 @@ function M.start(question, about)
     -- (`M.pastes_of`), shown on `<C-]>`.
     pasted = about.pasted,
     thread = about.thread,
+    own = about.own,
     label = about.label,
     file = about.file,
     line = about.line,
@@ -4144,17 +4192,59 @@ function M.start(question, about)
     render(true)
   end
 
+  -- The call `id`, and the subagent whose it is, if any.
+  local function called(id)
+    for _, item in ipairs(items) do
+      if item.kind == "tool" and item.id == id then
+        return item
+      end
+      for _, sub in ipairs(item.subs or {}) do
+        if sub.id == id then
+          return sub, item
+        end
+      end
+    end
+  end
+
+  -- Drawn again for a tool: with what else comes meanwhile, where the
+  -- answer is over and a subagent of its goes on in the background.
+  local again = false
+  local function render_tool()
+    if live() then
+      return render_soon()
+    end
+    if again then
+      return
+    end
+    again = true
+    vim.defer_fn(function()
+      again = false
+      if vim.api.nvim_buf_is_valid(buf) then
+        render(false, true)
+      end
+    end, LATEST_MS)
+  end
+
+  -- A tool called: by the agent, or by its subagent `call.parent`, which
+  -- may go on once the answer is over; one of a subagent's own is put
+  -- with it, under the agent's.
   function section.tool(call)
-    if not live() then
+    local by, over
+    if call.parent then
+      by, over = called(call.parent)
+      by = over or by
+    end
+    if not live() and not by or not vim.api.nvim_buf_is_valid(buf) then
       return
     end
     local t = tools.describe(call)
-    table.insert(items, {
+    local item = {
       kind = "tool",
       id = call.id,
       call = t.call,
       ref = t.ref,
       code = t.code,
+      agent = t.agent,
       command = t.code and type(call.input) == "table" and call.input.command or nil,
       name = call.name,
       sort = call.kind,
@@ -4162,9 +4252,41 @@ function M.start(question, about)
       -- "other", its glob "read").
       pattern = type(call.input) == "table" and call.input.pattern ~= nil or nil,
       change = tools.change(call),
-    })
-    activity = t.doing
-    render_soon()
+    }
+    if by then
+      by.subs = by.subs or {}
+      table.insert(by.subs, item)
+      activity = ("%s: %s"):format(by.agent or "agent", t.doing)
+    else
+      table.insert(items, item)
+      activity = t.doing
+    end
+    render_tool()
+  end
+
+  -- What the task the call `id` started came to: `info.status`
+  -- "background" as it is left running there, else how it ended, with
+  -- its report and what it took.
+  function section.task(id, info)
+    local item = called(id)
+    if not item or not item.agent then
+      return
+    end
+    if info.status == "background" then
+      item.background = true
+    else
+      item.uses, item.took = info.tools, info.duration
+      item.error = info.status ~= "completed"
+      item.summary = item.error and (info.status or "stopped") or "done"
+      item.output = info.report
+      item.reported = true
+      for _, sub in ipairs(item.subs or {}) do
+        if not sub.summary then
+          sub.summary, sub.error = "stopped", true
+        end
+      end
+    end
+    render_tool()
   end
 
   -- Asked whether a tool may run (`yes`), or answered.
@@ -4212,36 +4334,42 @@ function M.start(question, about)
   end
 
   function section.tool_done(id, result)
-    if not live() then
+    local item, by = called(id)
+    if not live() and not by or not vim.api.nvim_buf_is_valid(buf) then
       return
     end
-    for _, item in ipairs(items) do
-      if item.kind == "tool" and item.id == id then
-        -- Paths in it as the calls show them, from the project.
-        if type(result.content) == "string" then
-          local here = vim.pesc(vim.fn.getcwd() .. "/")
-          result = vim.tbl_extend("force", result, { content = result.content:gsub(here, "") })
-        end
-        item.summary = tools.summary(item.name, result)
-        item.error = result.error
-        -- An error's too: its summary is its first line, cut.
-        item.output = result.content
-        if result.diffs then
-          item.change = tools.change({ name = item.name, diffs = result.diffs }) or item.change
-        end
+    -- A subagent's report came before, without what claude tells itself
+    -- of it (`section.task`), or is still to come.
+    if item and not (item.agent and (item.reported or item.background)) then
+      -- Paths in it as the calls show them, from the project.
+      if type(result.content) == "string" then
+        local here = vim.pesc(vim.fn.getcwd() .. "/")
+        result = vim.tbl_extend("force", result, { content = result.content:gsub(here, "") })
+      end
+      item.summary = tools.summary(item.name, result)
+      item.error = result.error
+      -- An error's too: its summary is its first line, cut.
+      item.output = result.content
+      if result.diffs then
+        item.change = tools.change({ name = item.name, diffs = result.diffs }) or item.change
       end
     end
     activity = nil
-    render_soon()
+    render_tool()
   end
 
   local function settle()
     stop()
     activity = nil
-    -- A tool still running when the turn ends was cut short.
+    -- A tool still running when the turn ends was cut short, but for a
+    -- subagent in the background, until the agent is gone.
     for _, item in ipairs(items) do
-      if item.kind == "tool" and not item.summary then
-        item.summary, item.error = "stopped", true
+      if item.kind == "tool" and not (item.background and not about.restored) then
+        for _, t in ipairs(vim.list_extend({ item }, item.subs or {})) do
+          if not t.summary then
+            t.summary, t.error = "stopped", true
+          end
+        end
       end
     end
     if not vim.api.nvim_buf_is_valid(buf) then
@@ -4365,6 +4493,31 @@ function M.start(question, about)
     render(live(), true)
   end
 
+  local function kept_tool(item)
+    local output = vim.split(vim.trim(item.output or ""), "\n", { plain = true })
+    local more = math.max(0, #output - OUTPUT) + (item.more or 0)
+    return {
+      kind = "tool",
+      name = item.name,
+      sort = item.sort,
+      pattern = item.pattern,
+      call = item.call,
+      code = item.code,
+      command = item.command,
+      ref = item.ref,
+      summary = item.summary,
+      error = item.error,
+      change = item.change,
+      output = item.output and table.concat(vim.list_slice(output, 1, OUTPUT), "\n") or nil,
+      more = more > 0 and more or nil,
+      agent = item.agent,
+      background = item.background,
+      uses = item.uses,
+      took = item.took,
+      subs = item.subs and vim.tbl_map(kept_tool, item.subs) or nil,
+    }
+  end
+
   -- What the history keeps of the answer: its text, what the agent
   -- thought and its tool calls, in order, each tool's output cut to
   -- the lines it shows.
@@ -4374,23 +4527,7 @@ function M.start(question, about)
       if item.kind == "text" and vim.trim(item.text) ~= "" then
         table.insert(out, { kind = "text", text = item.text })
       elseif item.kind == "tool" then
-        local output = vim.split(vim.trim(item.output or ""), "\n", { plain = true })
-        local more = math.max(0, #output - OUTPUT) + (item.more or 0)
-        table.insert(out, {
-          kind = "tool",
-          name = item.name,
-          sort = item.sort,
-          pattern = item.pattern,
-          call = item.call,
-          code = item.code,
-          command = item.command,
-          ref = item.ref,
-          summary = item.summary,
-          error = item.error,
-          change = item.change,
-          output = item.output and table.concat(vim.list_slice(output, 1, OUTPUT), "\n") or nil,
-          more = more > 0 and more or nil,
-        })
+        table.insert(out, kept_tool(item))
       elseif item.kind == "thinking" and vim.trim(item.text) ~= "" then
         table.insert(out, { kind = "thinking", text = item.text })
       elseif item.kind == "plan" or item.kind == "changes" or item.kind == "steer" then

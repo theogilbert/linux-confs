@@ -189,6 +189,17 @@ function Thread:busy()
   return self.agent ~= nil and self.agent:busy()
 end
 
+-- How many subagents and commands its agent runs in the background.
+function Thread:tasks()
+  local agent = self.agent
+  return agent and agent.background and agent:background() or 0
+end
+
+-- Whether it runs any.
+function Thread:background()
+  return self:tasks() > 0
+end
+
 -- Whether the next message goes to a new agent with the thread resent.
 function Thread:resuming()
   return #self.turns > 0 and not (self.agent and self.agent:alive())
@@ -234,11 +245,26 @@ function Thread:idle()
     config.answer.idle,
     0,
     vim.schedule_wrap(function()
+      if self:background() then
+        return self:idle()
+      end
       if self.agent and not self.agent:busy() then
         self.agent:close()
       end
     end)
   )
+end
+
+-- Its next agent started, as `session.open` does with `opts`: what it
+-- goes on with by itself is shown in the conversation too.
+function Thread:open(opts)
+  local agent, err = session.open(self.mode, opts)
+  if agent then
+    agent.on_wake = function(finished, early)
+      return self:wake(finished, early)
+    end
+  end
+  return agent, err
 end
 
 -- Asks `question` (the first, or a reply) and streams the answer into
@@ -402,7 +428,7 @@ function Thread:model(name, section)
     return true
   end
   local resume, fork = self:pickup()
-  local agent, err = session.open(self.mode, { resume = resume, fork = fork })
+  local agent, err = self:open({ resume = resume, fork = fork })
   if not agent then
     return false, err
   end
@@ -457,6 +483,168 @@ function Thread:saw(ctx)
   if config.context.once and ctx.buf and vim.api.nvim_buf_is_valid(ctx.buf) then
     require("relay.known").saw(self:knows(), ctx)
   end
+end
+
+-- What a turn's agent reports, written into `section`. `state` is the
+-- turn's: `tooled` once a tool ran, `entry` what the history keeps of it
+-- once it is over, which a subagent of its may still add to.
+function Thread:writes(section, state)
+  return {
+    on_text = section.stream,
+    on_thinking = section.think,
+    on_plan = section.plan,
+    on_warning = section.warn,
+    on_tool = function(call)
+      state.tooled = true
+      section.tool(call)
+    end,
+    on_held = function(yes)
+      self.held = yes
+      section.held(yes)
+      session.changed()
+      if yes then
+        require("relay.bell").ring("held")
+      end
+    end,
+    on_tool_done = function(id, result)
+      section.tool_done(id, result)
+      -- A file it may have written is read again where it is open:
+      -- in read-only mode too, an agent having ways round it.
+      M.refresh()
+    end,
+    on_task = function(id, info)
+      section.task(id, info)
+      if state.entry and info.status ~= "background" then
+        state.entry.items = section.kept()
+        require("relay.history").save()
+      end
+    end,
+  }
+end
+
+-- A turn over: what it waited on the user for is, but for what a
+-- subagent in the background still asks.
+function Thread:over(state)
+  self.held = self.agent ~= nil and self.agent.waits_on_user ~= nil and self.agent:waits_on_user()
+    or nil
+  -- Stopped in the middle of a tool, or by one left running: what it
+  -- wrote is read too.
+  if state.tooled then
+    M.refresh()
+  end
+  -- No longer working, in the answers' header.
+  session.changed()
+end
+
+-- The end of a turn shown in its section, with the files changed since
+-- `snap` where a tool ran.
+function Thread:show(section, state, snap, err, text, meta)
+  if err then
+    section.fail(err)
+  else
+    section.done(text, meta)
+  end
+  if err ~= "cancelled" then
+    require("relay.bell").ring("done")
+  end
+  local changes = require("relay.changes")
+  local changed = snap and state.tooled and changes.finish(snap)
+  if changed then
+    section.changes(changed)
+  end
+  -- What is left in the background goes on writing: told of by the turn
+  -- the agent reports it in.
+  self.left = self:background() and config.answer.changes and changes.start() or nil
+end
+
+-- Kept of a turn that is over, for the history and to resend: `entry`
+-- (`{ question, sent, command, own }`) with what `section` shows added,
+-- `question` what the agent was sent. Returns it.
+function Thread:keep(section, err, text, question, entry)
+  entry = vim.tbl_extend("force", entry, {
+    -- The pastes collapsed in `question`, to show again.
+    pasted = section.pasted,
+    answer = section.raw or (not err and text) or "",
+    items = section.kept(),
+    error = err,
+    label = section.label,
+    file = section.file,
+    line = section.line,
+    -- When it was answered: how long ago the conversation was
+    -- last used, in the list of them.
+    at = os.time(),
+  })
+  -- What was said while it answered, in the turn as resent.
+  local resent = question
+  for _, item in ipairs(entry.items) do
+    if item.kind == "steer" then
+      resent = resent .. "\n\n(Said while you were answering:) " .. item.text
+    end
+  end
+  local turn = turn_of(entry, resent)
+  if turn then
+    table.insert(self.turns, turn)
+  end
+  table.insert(self.entries, entry)
+  require("relay.history").save()
+  return entry
+end
+
+-- A turn the agent begins by itself, what it left running in the
+-- background being over: a section of its own, under what `finished`
+-- was for, and not brought into sight. `early`: before the answer to
+-- the last message, sent as it began. Returns its callbacks.
+function Thread:wake(finished, early)
+  local n = #self.sections - (early and 1 or 0)
+  local before = self.sections[n]
+  local what = #finished > 0 and table.concat(finished, ", ") or "background work"
+  local question = "⚙ " .. what:gsub("%s+", " ")
+  local section = require("relay.answer").start(question, {
+    thread = self,
+    after = before,
+    own = true,
+    tab = before and before.tab or vim.api.nvim_get_current_tabpage(),
+    waiting = ("%s is replying"):format(require("relay.backend").label()),
+  })
+  table.insert(self.sections, n + 1, section)
+  if self.last == before then
+    self.last = section
+  end
+  if self.timer then
+    self.timer:stop()
+  end
+  -- Since the turn that left it running: a subagent's edits, made
+  -- between the two, are this one's to tell.
+  local snap = self.left or config.answer.changes and require("relay.changes").start() or nil
+  local state = { tooled = self.left ~= nil }
+  session.changed()
+  local cbs = self:writes(section, state)
+  cbs.on_done = function(err, text, meta)
+    self:over(state)
+    -- Nothing said before the message sent meanwhile was taken in.
+    if not err and vim.trim(text or "") == "" and #section.kept() == 0 then
+      section.remove()
+      self.sections = vim.tbl_filter(function(s)
+        return s ~= section
+      end, self.sections)
+      if self.last == section then
+        self.last = self.sections[#self.sections]
+      end
+    else
+      self:show(section, state, snap, err, text, meta)
+      local sent = ("(Your background work is over: %s)"):format(what)
+      state.entry = self:keep(section, err, text, sent, {
+        question = question,
+        sent = sent,
+        own = true,
+      })
+    end
+    self:idle()
+    vim.schedule(function()
+      self:send_queued()
+    end)
+  end
+  return cbs
 end
 
 -- `display` is the question as the answers show it, where that is not
@@ -563,7 +751,7 @@ function Thread:ask(question, section, attach, display, opts)
   -- is only asked once started.
   local unresumed
   if not self:alive() then
-    local agent, err = session.open(self.mode, { resume = resume, fork = fork })
+    local agent, err = self:open({ resume = resume, fork = fork })
     if not agent then
       self.seen = nil
       return false, err
@@ -578,8 +766,7 @@ function Thread:ask(question, section, attach, display, opts)
   -- The project as it was before the turn, to show what it changed
   -- once it is done; looked at again only where a tool ran.
   local snap = not command and config.answer.changes and require("relay.changes").start() or nil
-  local tooled = false
-  local bell = require("relay.bell")
+  local state = {}
   -- What the waiting line says at each step the agent reports.
   local who = require("relay.backend").label()
   local phases = {
@@ -591,45 +778,17 @@ function Thread:ask(question, section, attach, display, opts)
     sent = ("waiting for %s"):format(who),
     replying = ("%s is replying"):format(who),
   }
-  self.agent:send(message, {
+  local cbs = self:writes(section, state)
+  cbs = vim.tbl_extend("force", cbs, {
     edits = (opts or {}).edits,
     written = (opts or {}).written,
-    on_text = section.stream,
-    on_thinking = section.think,
-    on_plan = section.plan,
-    on_warning = section.warn,
     on_phase = function(phase)
       if phases[phase] then
         section.phase(phases[phase])
       end
     end,
-    on_tool = function(call)
-      tooled = true
-      section.tool(call)
-    end,
-    on_held = function(yes)
-      self.held = yes
-      section.held(yes)
-      session.changed()
-      if yes then
-        bell.ring("held")
-      end
-    end,
-    on_tool_done = function(id, result)
-      section.tool_done(id, result)
-      -- A file it may have written is read again where it is open:
-      -- in read-only mode too, an agent having ways round it.
-      M.refresh()
-    end,
     on_done = function(err, text, meta)
-      self.held = nil
-      -- Stopped in the middle of a tool, or by one left running: what
-      -- it wrote is read too.
-      if tooled then
-        M.refresh()
-      end
-      -- No longer working, in the answers' header.
-      session.changed()
+      self:over(state)
       -- Not picked up: asked again, the conversation resent instead.
       if err and unresumed then
         self.unresumable = resume
@@ -664,60 +823,26 @@ function Thread:ask(question, section, attach, display, opts)
           end
         )
       end
-      if err then
-        section.fail(err)
-      else
-        section.done(text, meta)
-      end
-      if err ~= "cancelled" then
-        bell.ring("done")
-      end
-      local changed = snap and tooled and require("relay.changes").finish(snap)
-      if changed then
-        section.changes(changed)
-      end
+      self:show(section, state, snap, err, text, meta)
       -- What it was sent may be gone: not resent to a next agent when
       -- the message failed, summarised when it was compacted.
       if (err and err ~= "cancelled") or (command and vim.trim(question) == "/compact") then
         self.seen = nil
       end
-      local entry = {
+      state.entry = self:keep(section, err, text, question, {
         question = shown,
         -- What was sent, where the answers show it otherwise: another
         -- text, or code sent along.
         sent = question ~= shown and question or nil,
-        -- The pastes collapsed in `question`, to show again.
-        pasted = section.pasted,
-        answer = section.raw or (not err and text) or "",
-        items = section.kept(),
-        error = err,
-        label = section.label,
-        file = section.file,
-        line = section.line,
         command = command or nil,
-        -- When it was answered: how long ago the conversation was
-        -- last used, in the list of them.
-        at = os.time(),
-      }
-      -- What was said while it answered, in the turn as resent.
-      local resent = question
-      for _, item in ipairs(entry.items) do
-        if item.kind == "steer" then
-          resent = resent .. "\n\n(Said while you were answering:) " .. item.text
-        end
-      end
-      local turn = turn_of(entry, resent)
-      if turn then
-        table.insert(self.turns, turn)
-      end
-      table.insert(self.entries, entry)
-      require("relay.history").save()
+      })
       self:idle()
       vim.schedule(function()
         self:send_queued()
       end)
     end,
   })
+  self.agent:send(message, cbs)
   -- Working, in the answers' header.
   session.changed()
   self.last = section
@@ -840,6 +965,10 @@ end
 
 -- The next message typed while it was answering, now sent.
 function Thread:send_queued()
+  -- One sent as the agent went on by itself is still to be answered.
+  if self:busy() then
+    return
+  end
   local q = table.remove(self.queued or {}, 1)
   if not q then
     return

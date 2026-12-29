@@ -120,7 +120,9 @@ numbers alone. Colours: `RelayHeader`, `RelayHeaderCurrent`,
 |:RelayAgents| lists the agents in the pane itself, in place of the
 conversation: a line each, with its number and name and how long ago it
 last answered, a spinner before one working and `!` before one waiting
-on you. The one highlighted is the current one, which `j`, `k`, `<Up>`
+on you, and after its name how many
+subagents and commands it runs in the background (`· 3 in background`),
+while it does. The one highlighted is the current one, which `j`, `k`, `<Up>`
 and `<Down>` change: what is asked goes to it, and the list stays up
 meanwhile. Its first and last prompts are at the bottom of the pane,
 under a rule, up to three lines of each, coloured as in the answers and
@@ -153,6 +155,17 @@ Several tool calls in a row, with nothing said between them, fold
 under one line that says what they did, as Claude Code says it:
 `● Read 2 files, ran 3 commands`. Opened, it shows a line for each
 call, each a fold of its own; a call alone is not grouped.
+
+A subagent claude starts is a line of its own, what it calls in its
+fold, each call a fold too, then its report:
+`● Agent  find callers of parse · 12 tools · 8s`. One left running in
+the background says so (`○ … · in the background`) and goes on being
+written once the answer is over: the conversation stays marked as
+working, and what it asks is put to you as ever. When it is over claude
+goes on by itself, in a section of its own headed `⚙` and what the
+subagent was for, which does not take the cursor; a command left in the
+background is told of the same way. With no answer being written,
+`<C-c>` (|:RelayCancel|) stops what runs in the background.
 
                                                                 *relay-plan*
 The agent's plan is a checklist in the answer, not the tool calls that
@@ -223,8 +236,8 @@ thread: the CLI is kept running, the answer streams in, and `r` on the
 thread asks a follow-up of the same process, which remembers the code
 and what was said. The answer lands under the thread's last one.
 |:RelayCancel| stops an answer and keeps the thread. The process is
-closed after `answer.idle`, when its conversation's buffer is wiped and
-when Neovim exits; a reply after that resends the thread to a new one.
+closed after `answer.idle` with nothing running in the background, when
+its conversation's buffer is wiped and when Neovim exits; a reply after that resends the thread to a new one.
 
                                                                 *:RelayAnswers*
 :RelayAnswers           Toggles the answers pane: shows it, or closes
@@ -484,7 +497,9 @@ session, and it is taken out of the answers, leaving a
                         answers' status line names the backend.
 
                                                                 *:RelayCancel*
-:RelayCancel            Stops every request in flight.
+:RelayCancel            Stops every request in flight, and in a
+                        conversation with none, what claude runs in the
+                        background.
 
 ==============================================================================
 3. THE REVIEW                                                   *relay-review*
@@ -743,7 +758,10 @@ ask.permissions         The mode a conversation starts in: what else the
                         with `;`, `&&`, `|`, `$(` or a redirection, only
                         as itself), the command shown whole and in its
                         colours, wrapped rather than cut, each command
-                        it chains on a line of its own. Above it, what
+                        it chains on a line of its own. The question of
+                        a subagent says so, and what it was started for;
+                        what is always allowed there is for the whole
+                        conversation. Above it, what
                         it may do: `▲ Destructive` with the commands that
                         delete, overwrite or send away (`rm`, `mv`, `git
                         push`), `● May change things` with those that

@@ -23,15 +23,23 @@ function Session:can_use_tool(id, r)
       response = { subtype = "success", request_id = id, response = response },
     })
   end
-  if not self.turn then
+  -- One of a subagent's (`agent_id`): in the background it asks for
+  -- itself, its question there however the turn goes.
+  local task = type(r.agent_id) == "string" and self.tasks[r.agent_id] or nil
+  local turn = self.turn
+  if task and (task.background or task.owner ~= turn) then
+    turn = task.asks
+  end
+  if not turn then
     return reply(false, "No turn is running.")
   end
+  local name = task and task.description
   -- A question for the user, as a form, rather than a tool to allow.
   if r.tool_name == "AskUserQuestion" then
     table.insert(
-      self.turn.asking,
+      turn.asking,
       require("relay.permission").question(
-        { input = r.input, agent = "claude", turn = self.turn, session = self },
+        { input = r.input, agent = "claude", task = name, turn = turn, session = self },
         reply
       )
     )
@@ -42,12 +50,110 @@ function Session:can_use_tool(id, r)
     input = r.input,
     description = r.description,
     agent = "claude",
+    task = name,
     mode = self.info.mode,
-    edits = self.turn.edits,
-    turn = self.turn,
+    edits = turn.edits,
+    turn = turn,
     session = self,
   }, self.granted, reply)
-  table.insert(self.turn.asking, withdraw)
+  table.insert(turn.asking, withdraw)
+end
+
+-- Whether the user is asked about anything, by the turn running or a
+-- subagent in the background.
+function Session:waits_on_user()
+  if self.turn and (self.turn.held or 0) > 0 then
+    return true
+  end
+  for _, t in pairs(self.tasks) do
+    if (t.asks.held or 0) > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+--- How many tasks (subagents, commands) it runs in the background.
+function Session:background()
+  return self:alive() and self.running or 0
+end
+
+-- A task over, as `info` (`{ status, report, tools, duration }`) says:
+-- what it still asked is withdrawn, and the turn it was started in told.
+function Session:task_over(id, info)
+  local task = self.tasks[id]
+  self.tasks[id] = nil
+  for _, withdraw in ipairs(task.asks.asking) do
+    withdraw()
+  end
+  if task.owner.on_task then
+    task.owner.on_task(task.call, info)
+  end
+end
+
+-- What claude says of its tasks: a subagent or a command started or
+-- over, and those left running in the background.
+function Session:task(ev)
+  if ev.subtype == "background_tasks_changed" then
+    self.running = type(ev.tasks) == "table" and #ev.tasks or 0
+    require("relay.session").changed()
+  elseif ev.subtype == "task_started" and ev.task_id and type(ev.tool_use_id) == "string" then
+    local owner = self.owners[ev.tool_use_id] or self.turn
+    if not owner then
+      return
+    end
+    self.owners[ev.tool_use_id] = owner
+    self.tasks[ev.task_id] = {
+      call = ev.tool_use_id,
+      description = type(ev.description) == "string" and ev.description or nil,
+      background = ev.is_backgrounded == true,
+      -- Started by a subagent, which it reports to.
+      nested = ev.owned_by_subagent == true or (tonumber(ev.spawn_depth) or 1) > 1,
+      owner = owner,
+      asks = {
+        asking = {},
+        edits = owner.edits,
+        on_held = function(yes)
+          if owner.on_held then
+            owner.on_held(yes)
+          end
+        end,
+      },
+    }
+  elseif ev.subtype == "task_notification" and self.tasks[ev.task_id] then
+    local task = self.tasks[ev.task_id]
+    if task.background and not task.nested then
+      table.insert(self.finished, task.description)
+    end
+    local usage = type(ev.usage) == "table" and ev.usage or {}
+    self:task_over(ev.task_id, {
+      status = ev.status,
+      report = ev.status == "completed" and type(ev.summary) == "string" and ev.summary or nil,
+      tools = tonumber(usage.tool_uses),
+      duration = tonumber(usage.duration_ms),
+    })
+  end
+end
+
+-- The model's reply begun in the main conversation. Claude goes on by
+-- itself when a task in the background is over: a message of the
+-- user's is echoed before its reply, so a reply to none is a turn of
+-- claude's own, which `on_wake(finished, early)` gives callbacks for,
+-- `finished` what the tasks over since were for. `early`: a message was
+-- sent as it began, whose turn waits for this one.
+function Session:reply_begun()
+  local turn = self.turn
+  if turn and (turn.own or turn.taken or turn.cancelled or not self.tasked) then
+    self.finished = {}
+    return
+  end
+  if not self.on_wake or self.dropped then
+    return
+  end
+  local finished = self.finished
+  self.finished = {}
+  self.waiting, self.turn = turn, nil
+  self:begin(self.on_wake(finished, turn ~= nil)).own = true
 end
 
 -- How much of the model's context the conversation fills, from a
@@ -86,6 +192,11 @@ function Session:event(ev)
   if not self.turn and self.carry then
     table.insert(self.carry, ev)
     return
+  end
+  -- The call of the subagent it comes from; nil for claude itself.
+  local parent = type(ev.parent_tool_use_id) == "string" and ev.parent_tool_use_id or nil
+  if ev.type == "stream_event" and not parent and (ev.event or {}).type == "message_start" then
+    self:reply_begun()
   end
   if ev.type == "control_request" and type(ev.request) == "table" then
     if ev.request.subtype == "can_use_tool" then
@@ -139,11 +250,22 @@ function Session:event(ev)
   if ev.type == "system" and ev.subtype == "compact_boundary" then
     self.info.compacted = (self.info.compacted or 0) + 1
   end
-  local turn = self.turn
+  if ev.type == "system" then
+    self:task(ev)
+  end
+  -- A subagent's calls are told to the turn that started it, over or
+  -- not.
+  local turn = parent and self.owners[parent] or self.turn
   if not turn then
+    if ev.type == "result" then
+      self.dropped = nil
+    end
     return
   end
   if ev.type == "stream_event" then
+    if parent then
+      return
+    end
     local e = ev.event or {}
     local delta = e.delta or {}
     -- The model's reply begun: no longer waiting on the request.
@@ -168,9 +290,16 @@ function Session:event(ev)
     -- A tool it calls, whole: the partial events carry no input yet.
     for _, c in ipairs((ev.message or {}).content or {}) do
       if type(c) == "table" and c.type == "tool_use" then
-        local call = { id = c.id, name = c.name, input = c.input or {} }
-        -- Its plan, as a checklist rather than tool calls.
-        if self.plan:tool(call) then
+        local call = { id = c.id, name = c.name, input = c.input or {}, parent = parent }
+        if c.name == "Agent" or c.name == "Task" then
+          self.owners[c.id] = turn
+          self.tasked = true
+        elseif type(c.input) == "table" and c.input.run_in_background then
+          self.tasked = true
+        end
+        -- Its plan, as a checklist rather than tool calls; a
+        -- subagent's own is not it.
+        if not parent and self.plan:tool(call) then
           if turn.on_plan then
             turn.on_plan(self.plan:entries())
           end
@@ -189,6 +318,13 @@ function Session:event(ev)
       if replayed and steer and steer.text == replayed then
         table.remove(self.steers, 1)
         steer.on_taken()
+      elseif self.waiting then
+        -- The message sent as claude went on by itself, taken in: what
+        -- comes now is the answer to it.
+        self:finish(nil, table.concat(turn.chunks))
+        self.turn.taken = true
+      else
+        turn.taken = true
       end
       return
     end
@@ -219,6 +355,16 @@ function Session:event(ev)
         end
         content = type(content) == "string" and content or ""
         local meta = type(ev.tool_use_result) == "table" and ev.tool_use_result or {}
+        -- A subagent that goes on in the background: what its call
+        -- gives back only says so.
+        for _, task in pairs(self.tasks) do
+          if task.call == c.tool_use_id and self.owners[task.call] and not c.is_error then
+            task.background = true
+            if turn.on_task then
+              turn.on_task(task.call, { status = "background" })
+            end
+          end
+        end
         if not self.plan:tool_done(c.tool_use_id, content) and turn.on_tool_done then
           turn.on_tool_done(
             c.tool_use_id,
@@ -231,6 +377,7 @@ function Session:event(ev)
     -- The account's quota, which comes with every turn.
     require("relay.usage").claude(ev.rate_limit_info)
   elseif ev.type == "result" then
+    self.dropped = nil
     self:context(ev)
     require("relay.session").changed()
     if turn.cancelled then
@@ -255,7 +402,11 @@ function Session:finish(err, text, meta)
   if not turn then
     return
   end
-  self.turn = nil
+  -- One that waited for this one, a turn of claude's own, is next.
+  self.turn, self.waiting = self.waiting, nil
+  if self.turn then
+    require("relay.session").heard(self.turn)
+  end
   if turn.timer then
     turn.timer:stop()
     turn.timer:close()
@@ -314,33 +465,7 @@ function Session:send(text, cbs)
     table.remove(self.steers, 1)
     carry, self.carry = self.carry or {}, nil
   end
-  self.turn = {
-    chunks = {},
-    asking = {},
-    on_text = cbs.on_text,
-    on_thinking = cbs.on_thinking,
-    on_tool = cbs.on_tool,
-    on_tool_done = cbs.on_tool_done,
-    on_held = cbs.on_held,
-    on_plan = cbs.on_plan,
-    on_phase = cbs.on_phase,
-    on_done = cbs.on_done,
-    edits = cbs.edits,
-  }
-  self:phase(self.inited and "sent" or "starting")
-  -- A turn the agent goes quiet in for `timeout` is stopped like a
-  -- cancelled one, and says why.
-  local timer = vim.uv.new_timer()
-  self.turn.timer = timer
-  local turn = self.turn
-  turn.expire = vim.schedule_wrap(function()
-    if self.turn == turn then
-      self:cancel()
-      turn.cancelled = false
-      self:finish(("nothing from the agent for %ds: stopped"):format(config.timeout / 1000))
-    end
-  end)
-  timer:start(config.timeout, 0, turn.expire)
+  self:begin(cbs)
   if not carry then
     self:write({
       type = "user",
@@ -360,13 +485,53 @@ function Session:send(text, cbs)
   return true
 end
 
+-- A turn begun, the one running now, told of to `cbs`.
+function Session:begin(cbs)
+  self.turn = {
+    chunks = {},
+    asking = {},
+    on_text = cbs.on_text,
+    on_thinking = cbs.on_thinking,
+    on_tool = cbs.on_tool,
+    on_tool_done = cbs.on_tool_done,
+    on_held = cbs.on_held and function(yes)
+      cbs.on_held(yes or self:waits_on_user())
+    end,
+    on_task = cbs.on_task,
+    on_plan = cbs.on_plan,
+    on_phase = cbs.on_phase,
+    on_done = cbs.on_done,
+    edits = cbs.edits,
+  }
+  self:phase(self.inited and "sent" or "starting")
+  -- A turn the agent goes quiet in for `timeout` is stopped like a
+  -- cancelled one, and says why.
+  local timer = vim.uv.new_timer()
+  self.turn.timer = timer
+  local turn = self.turn
+  turn.expire = vim.schedule_wrap(function()
+    if self.turn == turn then
+      self:cancel()
+      turn.cancelled = false
+      -- What is still to come of it is no turn of claude's own.
+      self.dropped = true
+      self:finish(("nothing from the agent for %ds: stopped"):format(config.timeout / 1000))
+    end
+  end)
+  timer:start(config.timeout, 0, turn.expire)
+  return turn
+end
+
 -- Claude's interrupt: the turn ends in an error result and the process
--- stays, with what was said so far.
+-- stays, with what was said so far. With no turn running, it stops the
+-- tasks in the background.
 function Session:cancel()
-  if not self.turn then
+  if not self.turn and self:background() == 0 then
     return
   end
-  self.turn.cancelled = true
+  if self.turn then
+    self.turn.cancelled = true
+  end
   self.requests = self.requests + 1
   self:write({
     type = "control_request",
@@ -412,6 +577,18 @@ function Session:busy()
   return self.turn ~= nil
 end
 
+-- The process gone, for `why`: with it the turn, the one waiting for it
+-- and the tasks.
+function Session:gone(why)
+  self.running = 0
+  while self.turn do
+    self:finish(why)
+  end
+  for _, id in ipairs(vim.tbl_keys(self.tasks)) do
+    self:task_over(id, { status = "stopped" })
+  end
+end
+
 function Session:close()
   local handle = self.handle
   self.handle = nil
@@ -419,7 +596,7 @@ function Session:close()
     pcall(handle.write, handle, nil)
     pcall(handle.kill, handle, 15)
   end
-  self:finish("closed")
+  self:gone("closed")
 end
 
 -- Runs `cmd`, which must speak stream-json both ways; `opts` is
@@ -438,6 +615,13 @@ function M.start(cmd, opts)
     steers = {},
     stderr = {},
     granted = {},
+    -- The tasks running, by their id, how many of them in the
+    -- background, and what those over since the last turn were for.
+    tasks = {},
+    running = 0,
+    finished = {},
+    -- The turn each subagent was started in, by its call's id.
+    owners = {},
     info = { agent = opts.agent or "claude", model = opts.model, mode = opts.mode or "read" },
   }, Session)
   local pending = ""
@@ -477,9 +661,9 @@ function M.start(cmd, opts)
     vim.schedule(function()
       local was = self.handle
       self.handle = nil
-      if was and self.turn then
+      if was then
         local why = vim.trim(table.concat(self.stderr))
-        self:finish(
+        self:gone(
           ("%s exited %d%s"):format(cmd[1], res.code, why ~= "" and ": " .. why:sub(1, 300) or "")
         )
       end

@@ -25,11 +25,12 @@ local function short(s, n)
   return s
 end
 
--- `{ call, doing, ref, code }` for `{ name, input }`; `ref` is the file
+-- `{ call, doing, ref, code, agent }` for `{ name, input }`; `ref` is the file
 -- and line `<C-]>` on the call goes to, for a read; `code` is
 -- `{ from, lang }`, where in `call` a command starts and its language,
 -- for colouring it. `opts.whole`: a command as it is, line breaks and
 -- all, rather than cut to fit a line (asking whether it may run).
+-- `agent` is what a subagent is started for.
 function M.describe(call, opts)
   local name, input = call.name or "?", call.input or {}
   local whole = opts and opts.whole
@@ -81,6 +82,11 @@ function M.describe(call, opts)
       doing = (name == "Write" and "writing " or "editing ") .. path,
       ref = input.file_path and { file = input.file_path, line = 1 } or nil,
     }
+  end
+  -- A subagent, by what it is for: what it calls is shown under it.
+  if (name == "Agent" or name == "Task") and type(input.description) == "string" then
+    local what = short(input.description, 60)
+    return { call = "Agent  " .. what, doing = "agent: " .. what, agent = what }
   end
   -- claude loading tools it was not given up front: the tools by name,
   -- or what it looked for.

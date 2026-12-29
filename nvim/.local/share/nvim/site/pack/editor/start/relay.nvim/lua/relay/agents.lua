@@ -68,7 +68,11 @@ local function draw()
     local last = entries[#entries]
     rows[i] = c.buf
     lines[i] = ("  %d %s"):format(i, (answer.name(c.buf):gsub("%s+", " ")))
-    marks[i] = { mark = mark, ago = last and last.at and require("common.time").ago(last.at) }
+    marks[i] = {
+      mark = mark,
+      ago = last and last.at and require("common.time").ago(last.at),
+      tasks = c.thread and c.thread:tasks() or 0,
+    }
   end
   if not vim.deep_equal(lines, vim.api.nvim_buf_get_lines(list_buf, 0, -1, false)) then
     vim.bo[list_buf].modifiable = true
@@ -92,6 +96,14 @@ local function draw()
       vim.api.nvim_buf_set_extmark(list_buf, ns, i - 1, 0, {
         virt_text = { m.mark },
         virt_text_pos = "overlay",
+        hl_mode = "combine",
+      })
+    end
+    -- What it left running in the background, for as long as it runs.
+    if m.tasks > 0 then
+      vim.api.nvim_buf_set_extmark(list_buf, ns, i - 1, 0, {
+        virt_text = { { ("· %d in background"):format(m.tasks), "RelayAgentAge" } },
+        virt_text_pos = "eol",
         hl_mode = "combine",
       })
     end

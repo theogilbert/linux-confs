@@ -71,7 +71,8 @@ function M.asked()
     or {}
   for _, t in ipairs(type(data.threads) == "table" and data.threads or {}) do
     for _, e in ipairs(type(t.entries) == "table" and t.entries or {}) do
-      local q = type(e.question) == "string" and e.question or ""
+      -- Not the heading of a turn the agent began by itself (`own`).
+      local q = type(e.question) == "string" and not e.own and e.question or ""
       for _, icon in ipairs(icons) do
         if q:sub(1, #icon) == icon then
           q = q:sub(#icon + 1)

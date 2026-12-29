@@ -487,6 +487,20 @@ vim.api.nvim_create_autocmd({ "TabEnter", "TabClosed", "BufWinEnter" }, {
   end,
 })
 
+-- Who asks for `req`: the agent, or the subagent of its that does, by
+-- what it was started for.
+local function who(req)
+  local agent = req.agent or "the agent"
+  if not req.task then
+    return agent
+  end
+  local task = vim.trim((req.task:gsub("%s+", " ")))
+  if vim.fn.strchars(task) > 40 then
+    task = vim.fn.strcharpart(task, 0, 39) .. "…"
+  end
+  return ("%s's subagent (%s)"):format(agent, task)
+end
+
 -- The tab of the conversation `req` comes from: where its last
 -- question was asked.
 local function tab_of(req)
@@ -646,7 +660,7 @@ local function review(req, c, item, answer)
       return mode_name(req)
     end,
     on_comment = th and th:busy() and comment or nil,
-    title = ("relay: %s wants to edit this file"):format(req.agent or "the agent"),
+    title = ("relay: %s wants to edit this file"):format(who(req)),
     on_accept = function(lines)
       tidy()
       local text, input = updated(req, c, lines)
@@ -709,10 +723,7 @@ local function overwrite(req, c, buf, item, answer, go)
     "Save my changes, and have it redo the edit on them",
     "Discard my changes and go on",
   }, {
-    prompt = ("%s wants to edit %s, which has unsaved changes"):format(
-      req.agent or "the agent",
-      name
-    ),
+    prompt = ("%s wants to edit %s, which has unsaved changes"):format(who(req), name),
   }, function(_, choice)
     -- The turn stopped meanwhile: nothing to make way for.
     if item.withdrawn then
@@ -858,7 +869,7 @@ local function confirm(req, granted, item, answer)
       end
     end
     local _, buf = prompt.open({
-      title = ("deny · tell %s why"):format(req.agent or "the agent"),
+      title = ("deny · tell %s why"):format(who(req)),
       multiline = true,
       at = at,
       submit = config.keys.submit,
@@ -904,7 +915,10 @@ local function confirm(req, granted, item, answer)
       end,
     },
     {
-      ("&Always allow %s here"):format(what),
+      -- What is allowed is for the conversation, not the subagent alone.
+      (req.task and "&Always allow %s, for all agents here" or "&Always allow %s here"):format(
+        what
+      ),
       ("&Always %s"):format(what),
       function()
         granted[key] = true
@@ -929,7 +943,7 @@ local function confirm(req, granted, item, answer)
     end
     answer(false, "The user refused this.")
   end, {
-    title = (" %s wants to run "):format(req.agent or "the agent"),
+    title = (" %s wants to run "):format(who(req)),
     detail = detail(req),
     wrap = true,
     choices = labels(choices),
@@ -988,7 +1002,7 @@ local function offer_modes(req, item, answer, yes)
     end
     answer(false, REFUSED_READ_ONLY)
   end, {
-    title = (" %s wants to run "):format(req.agent or "the agent"),
+    title = (" %s wants to run "):format(who(req)),
     detail = detail(req),
     wrap = true,
     choices = labels(choices),
@@ -1141,7 +1155,7 @@ function M.question(req, reply)
       return done(item)
     end
     M.stop_typing()
-    item.dismiss = require("relay.question").open(req.input, req.agent, function(answers)
+    item.dismiss = require("relay.question").open(req.input, who(req), function(answers)
       if not answers then
         return answer(false, "The user dismissed the question without answering.")
       end

@@ -270,11 +270,12 @@ function M.heard(turn)
   end
 end
 
--- Stops the turns running in every session; how many there were.
+-- Stops the turns running in every session, and where none is, what it
+-- left running in the background; how many there were.
 function M.cancel()
   local n = 0
   for s in pairs(open) do
-    if s:busy() then
+    if s:busy() or s.background and s:background() > 0 then
       s:cancel()
       n = n + 1
     end

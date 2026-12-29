@@ -1852,7 +1852,7 @@ local function centre(win, path, line, row)
 end
 
 --- Shows the pane the thread the cursor has just been put on, opening
---- it when it is shut. Arriving at a conversation -- by `]m`, from a
+--- it when it is shut. Arriving at a conversation -- by `]r`, from a
 --- list, down a link -- is asking to read it, and a gutter marker
 --- answers only that there is one. The mode goes with the pane, as it
 --- does everywhere the pane is opened.
@@ -2273,6 +2273,16 @@ function M.walks_mine_resolved()
   return M.walk_mine_resolved
 end
 
+--- ...and only at the conversations you started, out of those the rest
+--- lets through. Off unless `comments.walk_started` says otherwise, and
+--- changed the same way.
+function M.walks_started()
+  if M.walk_started == nil then
+    return require("nemeton.config").comments.walk_started and true or false
+  end
+  return M.walk_started
+end
+
 --- ...and in which order: `"owed"`, what is waiting on you first, or
 --- `"file"`, the order of the files. `comments.walk_order` to start
 --- with, and changed the same way.
@@ -2284,13 +2294,17 @@ function M.walk_order()
 end
 
 --- Says what the walk stops at, for the rest of the editor session:
---- `{ resolved = bool, overall = bool, mine = bool, order = string }`.
---- `mine` or `order` left out keeps what it was.
+--- `{ resolved = bool, overall = bool, mine = bool, started = bool,
+--- order = string }`. `mine`, `started` or `order` left out keeps what
+--- it was.
 function M.set_walk(on)
   M.walk_resolved = on.resolved and true or false
   M.walk_overall = on.overall and true or false
   if on.mine ~= nil then
     M.walk_mine_resolved = on.mine and true or false
+  end
+  if on.started ~= nil then
+    M.walk_started = on.started and true or false
   end
   if on.order ~= nil then
     M.walk_by = on.order == "file" and "file" or "owed"
@@ -2298,7 +2312,7 @@ function M.set_walk(on)
   require("nemeton.pane").redraw()
 end
 
---- Every stop `]m` makes, in the order it makes them: what is waiting
+--- Every stop `]r` makes, in the order it makes them: what is waiting
 --- on you first (`threads.owed`), and within each of those the
 --- conversations on the merge request as a whole, then by file, then
 --- by row. A review is walked to be unblocked, and the reply somebody
@@ -2315,7 +2329,7 @@ end
 --- Not the overall ones at all where `M.walks_overall()` says so: a
 --- pass over the code is a pass over the code.
 ---
---- Unresolved only, unless `M.walks_resolved()`. `]m` is how a reviewer
+--- Unresolved only, unless `M.walks_resolved()`. `]r` is how a reviewer
 --- walks a review, and a settled conversation is, most of the time,
 --- not a stop on that walk -- it is history, still drawn in the gutter
 --- for whoever wants to read it. Most of the time: reading what was
@@ -2324,6 +2338,12 @@ end
 --- always a stop: it is owed a send. So, unless `M.walks_mine_resolved()`
 --- says not, is a conversation you started that somebody else resolved:
 --- settled for them, but you have not seen how.
+---
+--- Where `M.walks_started()` says so, only the ones you started, and
+--- that goes for all of the above: an unsent reply in somebody else's
+--- conversation is not a stop then. Until the forge has said who you
+--- are nothing is narrowed, since an empty walk would read as a review
+--- with nothing left in it.
 ---
 --- By the row the marker is on now, not the line the thread was written
 --- against. An edit above a thread moves its marker and not the index,
@@ -2339,21 +2359,21 @@ end
 local function stops()
   local walk_settled = M.walks_resolved()
   local me = M.walks_mine_resolved() and M.current.me or nil
+  local owner = M.current.me
+  local only_started = M.walks_started() and owner ~= nil
   local function owed(list)
     for _, t in ipairs(list) do
-      if
-        walk_settled
+      local due = walk_settled
         or not t.resolved
         or threads.unsent(t)
         or threads.resolved_by_other(t, me)
-      then
+      if due and (not only_started or threads.started_by(t, owner)) then
         return true
       end
     end
     return false
   end
 
-  local owner = M.current.me
   local function rank(list)
     local best = math.huge
     for _, t in ipairs(list) do
@@ -2478,7 +2498,7 @@ end
 --- -- or nil when the merge request has no stop to make.
 ---
 --- Across files, not just down this one. A review is a walk through a
---- change, and the change is not one file: `]m` stopping at the last
+--- change, and the change is not one file: `]r` stopping at the last
 --- comment in app.lua and then going back to the first one in app.lua
 --- is a key that says "you are done here" when there are eleven threads
 --- in the next file. What it means is "the next thing owed an answer",
@@ -2526,7 +2546,7 @@ function M.jump(dir)
     target = dir > 0 and list[1] or list[#list]
   else
     -- Anywhere else the cursor says where to start, whatever the
-    -- order: `[m` is the conversation above where you are, and one
+    -- order: `[r` is the conversation above where you are, and one
     -- that is the most owed but three files away is not that. From
     -- there the walk goes on in its own order.
     if by_owed then
@@ -2613,9 +2633,9 @@ function M.open_beside(thread)
   return nil
 end
 
---- `]m` from wherever the review is being read: the window the cursor
+--- `]r` from wherever the review is being read: the window the cursor
 --- is in, or, in the pane, the window the pane was opened from -- the
---- pane has no cursor on the code to walk, and its own `]m` makes the
+--- pane has no cursor on the code to walk, and its own `]r` makes the
 --- same trip.
 function M.walk_on()
   local pane = require("nemeton.pane")

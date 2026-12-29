@@ -55,6 +55,12 @@ local dates = {}
 -- round. Kept across opening and closing it, for the editor session.
 local sort = { by = "moved", newest = true }
 local where, here, back = nil, nil, nil
+-- Where the rows in memory were found -- the repository, or the host
+-- outside one -- once a load has landed whole, nil until then. Opening
+-- the window again from the same place draws them and asks nothing:
+-- the list is a dozen calls, and closing it to read the code and
+-- coming back is not a question for the forge. `R` asks.
+local loaded = nil
 -- Forge-wide id -> what your part in it has come to, as
 -- `glab.involved_facts` reads it; asked once a load, a batch at a time,
 -- once the rows have stopped arriving. `me` is whose token answered.
@@ -497,8 +503,9 @@ function M.close()
   if valid() then
     vim.api.nvim_win_close(M.win, true)
   end
-  M.win, M.buf, found, rows, filter, asked_closed = nil, nil, {}, {}, nil, false
-  facts, asked_facts = {}, {}
+  -- What was found is kept for the next opening (`loaded`); only how
+  -- it was being looked at goes.
+  M.win, M.buf, rows, filter = nil, nil, {}, nil
   query = ""
   checklist.close()
   spin.stop("involved")
@@ -776,10 +783,15 @@ local function unkept(k)
   return { found = f, facts = fa, dates = type(k.dates) == "table" and k.dates or {}, me = k.me }
 end
 
+--- Where the window is asked from, as `loaded` names it.
+local function place()
+  return where and (where.root or (where.host and "host:" .. where.host)) or nil
+end
+
 local function load()
   local mine = M.buf
   failed, pending = {}, 0
-  asked_facts = {}
+  asked_facts, loaded = {}, nil
   asked_closed = (filter or M.SHOWN).closed or false
   -- What the forge says goes in here, and is drawn as it lands -- or,
   -- where there are rows from last time up instead, once every row has
@@ -852,8 +864,11 @@ local function load()
             end
           end)
         end
-        if pending <= 0 and #failed == 0 and not asked_closed then
-          require("nemeton.snapshot").write_involved(where, kept())
+        if pending <= 0 and #failed == 0 then
+          loaded = place()
+          if not asked_closed then
+            require("nemeton.snapshot").write_involved(where, kept())
+          end
         end
       end
       draw()
@@ -916,6 +931,58 @@ local function load()
       M.dated(fresh.dates, nil, data)
     end, landed)
   end
+  draw()
+end
+
+--- Asks again about the merge request of `e` alone: the merge request
+--- itself, your part in it, and what has happened to it. Three calls
+--- where `R` is a dozen, for the one row that has moved while you were
+--- looking at it. The rest of the list, and what is kept for next
+--- time, is left as it is: one row fresher than the others is not a
+--- list the forge has answered.
+local function refresh_one(e)
+  local mine, mr = M.buf, e.mr
+  local function landed()
+    pending = pending - 1
+    if pending <= 0 then
+      spin.stop("involved")
+    end
+  end
+  local function ask(call)
+    pending = pending + 1
+    spin.start("involved", set_title)
+    call()
+  end
+  -- Forgotten now, so the pane does not go on showing the old one; it
+  -- asks again when it next draws this row.
+  activities[mr.id] = nil
+  ask(function()
+    glab.project_mrs(where, mr.project_id, { mr.iid }, "all", function(mrs)
+      if M.buf ~= mine or not valid() then
+        return
+      end
+      landed()
+      for _, got in ipairs(type(mrs) == "table" and mrs or {}) do
+        if got.id == mr.id and found[mr.id] then
+          found[mr.id].mr = got
+        end
+      end
+      draw()
+    end)
+  end)
+  ask(function()
+    glab.involved_facts(where, { mr.id }, function(got, who)
+      if M.buf ~= mine or not valid() then
+        return
+      end
+      landed()
+      if got then
+        me = who or me
+        facts[mr.id] = got[mr.id] or facts[mr.id]
+      end
+      draw()
+    end)
+  end)
   draw()
 end
 
@@ -1113,10 +1180,20 @@ local function show()
     {
       k.refresh,
       function()
+        local e = current()
+        if e then
+          refresh_one(e)
+        end
+      end,
+      "ask again about the row under the cursor",
+    },
+    {
+      k.refresh_all,
+      function()
         activities = {}
         load()
       end,
-      "refetch",
+      "ask again about every row",
     },
     {
       k.quit,
@@ -1142,7 +1219,13 @@ local function show()
       M.preview, full_height = { win = nil, buf = nil }, nil
     end,
   })
-  load()
+  if loaded and loaded == place() then
+    -- A call cut short by the window closing never said it had landed.
+    pending, failed = 0, {}
+    draw()
+  else
+    load()
+  end
   return M.win
 end
 

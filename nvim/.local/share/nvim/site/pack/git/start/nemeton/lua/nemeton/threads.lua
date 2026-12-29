@@ -200,6 +200,16 @@ local function thread_of(discussion)
   }
 end
 
+--- Whether `thread` is one `me` started: its first comment is theirs,
+--- or it is not sent yet, which only its author can see. Pure.
+function M.started_by(thread, me)
+  if thread.draft then
+    return true
+  end
+  local first = thread.notes and thread.notes[1]
+  return me ~= nil and first ~= nil and first.author == me
+end
+
 --- Whether `thread` is one `me` started and somebody else resolved.
 --- Pure.
 function M.resolved_by_other(thread, me)
@@ -213,7 +223,7 @@ function M.resolved_by_other(thread, me)
 end
 
 --- How much `thread` is waiting on `me`, as a rank: the lower, the
---- sooner `]m` gets to it. Pure.
+--- sooner `]r` gets to it. Pure.
 ---
 --- 1. somebody answered in a conversation you are in, and you have not
 ---    answered back -- the one thing in a review only you can unblock;

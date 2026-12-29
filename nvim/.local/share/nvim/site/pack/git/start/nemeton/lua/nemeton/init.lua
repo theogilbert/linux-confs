@@ -1352,7 +1352,7 @@ end
 -- Bound twice over while a review is on: globally, and again on every
 -- file of the repository.
 --
--- Globally, because of where a review is actually conducted from. `]m`
+-- Globally, because of where a review is actually conducted from. `]r`
 -- means "the next thing owed an answer" and the thing it walks to is in
 -- whichever file it is in -- so the key has to work from the quickfix
 -- list you were reading the threads in, from the terminal you ran the
@@ -1366,8 +1366,9 @@ end
 --
 -- And again per buffer, because a global mapping is the weakest kind
 -- there is: a filetype plugin maps into the buffer it is loaded for,
--- and Neovim's own ftplugin/python.vim takes `]m` and `[m` for its
--- method motions. Only a buffer-local mapping wins that, which is why
+-- and Neovim's own ftplugin/python.vim takes `]m` and `[m` -- which
+-- is why the walk is not on those -- and any other is free to take
+-- these. Only a buffer-local mapping wins that, which is why
 -- the per-file half of this is not redundant.
 --
 -- Nothing of this is bound when no review is on.
@@ -1464,8 +1465,8 @@ end
 --- again every time something else has had a turn at that buffer.
 ---
 --- Again, rather than once: a filetype plugin maps into the buffer it
---- is loaded for, and Neovim's own ftplugin/python.vim takes `]m` and
---- `[m` for its method motions. It runs on every FileType -- which
+--- is loaded for, and Neovim's own ftplugin/python.vim took `]m` and
+--- `[m`, which the walk was on then. It runs on every FileType -- which
 --- means on every re-read, and a checkout is a re-read of every file it
 --- changed, which is most of the ones you had open. Attaching once left
 --- the ftplugin with the last word: `]m` walked functions again, and
@@ -1502,7 +1503,7 @@ end
 ---
 --- Bound when it opens and taken away when it closes, so that nothing
 --- of this plugin is on a key when there is no review: an editor with
---- no merge request open should be an editor with `]m` meaning what it
+--- no merge request open should be an editor with `]r` meaning what it
 --- has always meant.
 --- Taken away before they are put back, rather than only when they are
 --- being taken away for good: `setup{}` called in the middle of a

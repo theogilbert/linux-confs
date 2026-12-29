@@ -38,7 +38,7 @@ written on. The gutter marker goes where that line is in the file in
 front of you -- the commit's file diffed against the buffer -- so a pull
 or an edit since that added lines above it moves it down, and a line
 that was itself changed puts it on the first line of what replaced it.
-`]m`, the lists and the quickfix list all go where the marker is.
+`]r`, the lists and the quickfix list all go where the marker is.
 
 It talks to GitLab through the `glab` command line client. There is no
 HTTP client in here and no token in a config file: every call is a
@@ -54,7 +54,7 @@ What it does:
   - marks the lines carrying a thread, in every file you open, for as
     long as the review is on;
   - shows a thread in a float, and one at a time in a pane beside the
-    code that reads whatever `]m` walks to and answers it from there;
+    code that reads whatever `]r` walks to and answers it from there;
   - writes new threads, replies, suggestions and overall comments, and
     keeps them unsent until you publish the review as a whole;
   - resolves and reopens threads, approves the merge request, and says
@@ -112,7 +112,7 @@ A review, end to end:
      the cursor, `d` what it says it is for.
   2. `<CR>` -- check that one out and fetch its threads. The window
      stays up, saying what it is doing, until the review is loaded.
-  3. Read the code. Threads are marked in the gutter; `]m` and `[m`
+  3. Read the code. Threads are marked in the gutter; `]r` and `[r`
      walk them, `<leader>mp` peeks at one, `<leader>mx` opens the pane
      beside the code and reads them there -- and answers them, where
      `r`, `x`, `e` and `d` are reply, resolve, edit and delete.
@@ -354,10 +354,10 @@ the history of the selected lines.
 THE REVIEW                                          *nemeton-mappings-session*
 
 Bound while a merge request is open and taken away again by `:Nemeton
-close`. An editor with no review on is an editor where `]m` means what
+close`. An editor with no review on is an editor where `]r` means what
 it has always meant.
 
-Everywhere, and not only on the files of the repository. `]m` means "the
+Everywhere, and not only on the files of the repository. `]r` means "the
 next thing owed an answer", and the thing it walks to is in whichever
 file it is in: the question is asked as often from the quickfix list the
 threads were read in, from the terminal the tests ran in, from the
@@ -371,7 +371,8 @@ Bound twice over, in fact: globally, and again on every file of the
 repository whenever something else has had a turn at the buffer. A
 global mapping is the weakest kind there is, and a filetype plugin maps
 into the buffer it is loaded for -- Neovim's own ftplugin/python.vim
-takes `]m` and `[m` for its method motions. Only a buffer-local mapping
+takes `]m` and `[m` for its method motions, which is why the walk is
+not on those -- and any other may take `]r`. Only a buffer-local mapping
 wins that, and the file is loaded again every time it is re-read, which
 a checkout makes it do.
 
@@ -384,7 +385,7 @@ a checkout makes it do.
                     that is not about the line under the cursor
     <leader>mq      end the review -- the markers and these keys go
                     away, and the branch stays checked out
-    ]m  [m          next / previous thread, across the whole merge
+    ]r  [r          next / previous thread, across the whole merge
                     request -- not just this file -- what is waiting
                     on you first
 
@@ -715,7 +716,7 @@ request. A draft is sent as a `Draft:` in front of the title, which is
 how GitLab has always read it.
 
 The threads that are on the code are not here: they are read where the
-code is -- in the gutter, on `]m`, in the quickfix list.
+code is -- in the gutter, on `]r`, in the quickfix list.
 
 THE ISSUES                                             *nemeton-issues-window*
 
@@ -856,6 +857,12 @@ one, under `involved/` beside `merge-requests.json`, 0600 since they
 hold what people wrote; `list.cache_involved = false` writes none and
 waits for the forge.
 
+That is the first opening of an editor session. Opened again from the
+same repository, or the same host outside one, it draws what it found
+then and asks nothing -- `r` asks again about one row and `R` about
+all of them. A first opening whose calls did not all land asks again
+the next time.
+
     <CR>            open it: one of the repository you are in opens
                     here, anything else on GitLab
     i               narrow the rows as you type, see below
@@ -873,7 +880,10 @@ waits for the forge.
                     of; `a` again closes it, `d` turns it over
     <C-d> <C-u>     scroll that pane, from the list
     o               open it on GitLab
-    r               ask again
+    r               ask again about the row under the cursor: the merge
+                    request, your part in it and its activity, three
+                    calls; the rest of the list is left as it is
+    R               ask again about every row
     q               close
     g?              these keys
 
@@ -1116,7 +1126,7 @@ file and line across the top.
 
 One at a time, because the pane is where a thread is read, and a window
 holding every thread in the file is a window to navigate before anything
-in it can be read. `]m` and `[m` are the navigation -- they are the walk
+in it can be read. `]r` and `[r` are the navigation -- they are the walk
 through what the review is owed anyway -- and they are the only thing
 that changes what is in there. `<CR>` on a thread in the every-thread
 window, the comments window or the quickfix list puts that one in it.
@@ -1127,16 +1137,16 @@ does `<CR>` on one in the comments window. The pane is headed `on the
 merge request` where the file and line would be, with nothing to quote
 and nothing marked in any gutter but the whole of the thread to read
 and the same keys to answer it. The cursor stays where it was -- there
-is no line to put it on -- and the next `]m` goes on from the thread
+is no line to put it on -- and the next `]r` goes on from the thread
 the pane holds. The mode goes with it: opened this way, the pane is
 what expanded means until `<leader>mx` folds it away.
 
 The walk is by where the markers are now, not by the line a thread was
-written on: an edit above a thread moves its marker, and `]m` lands on
+written on: an edit above a thread moves its marker, and `]r` lands on
 the marker. Two threads pinned to the last row of a file that has got
-shorter since are two stops on that row, one `]m` each.
+shorter since are two stops on that row, one `]r` each.
 
-The walk opens it, too. `]m` with the pane shut opens it on the thread
+The walk opens it, too. `]r` with the pane shut opens it on the thread
 it lands on, and so does arriving at a thread from a list or down a
 link: arriving at a conversation is asking to read it, and a gutter
 marker answers only that there is one. The mode goes with the pane, as
@@ -1217,16 +1227,17 @@ enough.
     +               react to the comment under the cursor
     K               who reacted, when, what commit, where a link goes
     <leader>mL      a link to the comment under the cursor, copied
-    f               what ]m stops at, ticked in a float: the merge
-                    request's own conversations, resolved ones -- the
-                    header says which ("]m open", "]m all · code"),
+    f               what ]r stops at, ticked in a float: the merge
+                    request's own conversations, resolved ones, only
+                    the ones you started -- the
+                    header says which ("]r open", "]r all · code"),
                     and whether what is waiting on you goes first
     R               refetch
     q               fold the conversations away
-    ]m  [m          the next thread owed an answer, and the previous
+    ]r  [r          the next thread owed an answer, and the previous
     g?              all of the above, in a float
 
-`<CR>` lands the way `]m` lands |nemeton-mappings-session|: on the
+`<CR>` lands the way `]r` lands |nemeton-mappings-session|: on the
 anchor line, with the whole span of a comment written over a selection
 in the middle of the window rather than its last line wherever the
 scroll left it. A conversation is read beside its code, and the code
@@ -1244,7 +1255,7 @@ in it: an argument is settled as a whole. Settled on the keypress -- the
 tick, the gutter, the dimming -- and confirmed by the forge after, with
 a refusal putting it back: the verdict is the reviewer's own, and four
 round trips between the key and the tick was a key that seemed not to
-work. And it moves on, to the next thread owed an answer, the way `]m`
+work. And it moves on, to the next thread owed an answer, the way `]r`
 would, since resolving is the end of reading a thread; reopening is the
 start of one and stays put. Where another thread on the same line is
 still open, it stays on that one instead. `comments.resolve_next =
@@ -1257,26 +1268,32 @@ queue: nothing in this window is a motion, and the one key here that
 adds something without opening a window to write it in should not look
 like the letters that read.
 
-`]m` and `[m` in here move the cursor of the window the pane was opened
+`]r` and `[r` in here move the cursor of the window the pane was opened
 from -- the walk happens in the code, and your reading position stays
 in the prose.
 
 `f` is which threads the walk stops at, and so which the pane shows: a
-float of three boxes |nemeton-checklist-window|, each applied as it is
+float of five boxes |nemeton-checklist-window|, each applied as it is
 ticked. "Conversations on the merge request" are the ones on no line,
 which the walk visits before the code; untick it for a pass over the
-code alone. "Resolved conversations" is off out of the box: `]m` is
+code alone. "Resolved conversations" is off out of the box: `]r` is
 "what is left", and a settled conversation is history. A second pass
 is the other question -- what was settled, and whether it was settled
 right -- and ticking it makes every thread a stop. "Mine, resolved by
 someone else" is on out of the box: a conversation you started that
 somebody else resolved is settled for them, but its answer is one you
 have not read, so it stays a stop while the resolved ones are stepped
-over. Each holds for the rest of the editor session. It is a mode, so the pane's header says it
-on the right: `]m open` or `]m all`, with `· code` after it when the
-merge request's own are left out. `comments.walk_resolved = true`,
-`comments.walk_overall = false` and `comments.walk_mine_resolved =
-false` start the session that way.
+over. "Only the ones I started" is off out of the box, and narrows what
+the other boxes let through to the conversations whose first comment is
+yours, sent or not: a pass over what became of your own comments. An
+unsent reply in somebody else's conversation is not a stop then. The
+fifth box is the order, below. Each holds for the rest of the editor
+session. It is a mode, so the pane's header says it on the right:
+`]r open` or `]r all`, with `· mine` after it when it is only the ones
+you started, and `· code` when the merge request's own are left out.
+`comments.walk_resolved = true`, `comments.walk_overall = false`,
+`comments.walk_mine_resolved = false` and `comments.walk_started = true`
+start the session that way.
 
 The walk goes to what is waiting on you first, and in the order of the
 files within each of these:
@@ -1290,8 +1307,8 @@ files within each of these:
   6. a resolved one, where those are stops at all.
 
 From a line that is one of them it goes on from there in that order.
-From a line that is not, it starts from the cursor: `]m` goes to the
-first one below it and `[m` to the first one above, by file and line,
+From a line that is not, it starts from the cursor: `]r` goes to the
+first one below it and `[r` to the first one above, by file and line,
 and the walk goes on in its order from that one. "What is waiting on me
 first", unticked, is the order of the files instead -- the merge
 request's own conversations, then file by file and line by line -- and
@@ -2598,12 +2615,13 @@ COMMENTS                                             *nemeton-config-comments*
         pipeline = true,     -- true: the jobs window, for the review open
       },
       show_resolved = true,  -- draw resolved threads at all
-      walk_resolved = false, -- `]m` stops at resolved threads too
+      walk_resolved = false, -- `]r` stops at resolved threads too
       walk_overall = true,   -- ...and at the merge request's own
       walk_mine_resolved = true, -- ...and at yours someone else resolved
+      walk_started = false,  -- ...but only at the ones you started
       walk_order = "owed",   -- what is waiting on you first; or "file"
       short_commits = true,  -- a link to a commit as its short sha
-      resolve_next = true,   -- resolving a thread walks on, as `]m` would
+      resolve_next = true,   -- resolving a thread walks on, as `]r` would
       syntax = true,         -- a suggestion in its language's colours
       rail = "▎",            -- the rail drawn down a thread
       reply_indent = "  ",   -- what a reply is indented by
@@ -2745,10 +2763,11 @@ something there to answer.
 `show_resolved` is a redraw, not a refetch: resolved threads are fetched
 either way.
 
-`walk_resolved` is where an editor session starts: whether `]m` and
-`[m` stop at a resolved thread or step over it. `walk_overall` is the
+`walk_resolved` is where an editor session starts: whether `]r` and
+`[r` stop at a resolved thread or step over it. `walk_overall` is the
 same for a conversation on the merge request as a whole, and
 `walk_mine_resolved` for one you started that somebody else resolved.
+`walk_started` narrows all of those to the conversations you started.
 `walk_order` is the order it goes in: "owed", what is waiting on you
 first, or "file" |nemeton-pane-window|.
 `f` in the pane changes any of them for the rest of the session |nemeton-pane-window|.

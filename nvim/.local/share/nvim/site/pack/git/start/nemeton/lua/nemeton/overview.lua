@@ -41,7 +41,7 @@ end
 --
 -- Reading every thread is not among the bindings. `c` is already the
 -- window for what has been said off the code, and the threads that are
--- *on* the code are read where the code is -- in the gutter, on `]m`,
+-- *on* the code are read where the code is -- in the gutter, on `]r`,
 -- in the quickfix list. `:Nemeton conversation` still reads all of it.
 --
 -- Drawn again with the window, because a word changes: a merge waiting

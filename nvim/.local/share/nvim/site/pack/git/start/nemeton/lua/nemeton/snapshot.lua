@@ -3,7 +3,7 @@
 -- An editor started on the branch of a merge request opens its review
 -- by itself (`nemeton.resume`), and until this it opened it on the
 -- forge's answer: five calls and a diff, a second or several, with the
--- gutter empty in the meantime and the first `]m` a key that did
+-- gutter empty in the meantime and the first `]r` a key that did
 -- nothing. What it is drawn from is written down here instead, as the
 -- payloads came, and drawn from the moment the editor is up; the forge
 -- is asked all the same, and what it says replaces every table of it.

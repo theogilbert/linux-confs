@@ -11,7 +11,7 @@
 --
 -- One conversation at a time: the pane is where a thread is *read*, and
 -- a window holding every thread in the file is a window you have to
--- navigate before you can read anything. `]m` and `[m` are the
+-- navigate before you can read anything. `]r` and `[r` are the
 -- navigation -- they are already the walk through what a review is owed
 -- -- and they are the only thing that changes what is in here. The
 -- gutter still says which lines carry a thread: the pane is the
@@ -289,6 +289,9 @@ end
 local function walking()
   local key = config.keys.session.next or "walk"
   local stops = ("%s %s"):format(key, session.walks_resolved() and "all" or "open")
+  if session.walks_started() then
+    stops = stops .. " · mine"
+  end
   if not session.walks_overall() then
     stops = stops .. " · code"
   end
@@ -309,12 +312,14 @@ local function choose_walk()
       { key = "overall", label = "conversations on the merge request" },
       { key = "resolved", label = "resolved conversations" },
       { key = "mine", label = "mine, resolved by someone else" },
+      { key = "started", label = "only the ones I started" },
       { key = "owed", label = "what is waiting on me first" },
     },
     on = {
       overall = session.walks_overall() or nil,
       resolved = session.walks_resolved() or nil,
       mine = session.walks_mine_resolved() or nil,
+      started = session.walks_started() or nil,
       owed = session.walk_order() == "owed" or nil,
     },
     on_change = function(on)
@@ -322,6 +327,7 @@ local function choose_walk()
         overall = on.overall,
         resolved = on.resolved,
         mine = on.mine or false,
+        started = on.started or false,
         order = on.owed and "owed" or "file",
       })
     end,
@@ -363,7 +369,7 @@ local function header(list, place, width)
   -- for the four keys that have since been added. `g?` is what vim
   -- already asks this with, and it costs seven columns.
   --
-  -- ...and before it, which way the walk goes: whether `]m` stops at a
+  -- ...and before it, which way the walk goes: whether `]r` stops at a
   -- settled conversation too. Said here because it is a mode, and a
   -- mode nothing on the screen admits to is a key that skips threads
   -- for no reason anybody can see. Kept longer than the help.
@@ -661,7 +667,7 @@ end
 --- that answered the cursor would spend that walk showing everything
 --- except the thing being read.
 ---
---- So the conversation changes when you say so, and `]m` and `[m` are
+--- So the conversation changes when you say so, and `]r` and `[r` are
 --- how you say so.
 ---
 --- Nor the file changing, on its own. A jump to a definition in the
@@ -859,7 +865,7 @@ function M.open(at)
       "copy a link to the comment under the cursor",
     },
   }
-  -- The walk, from inside the pane. `]m` and `[m` are bound everywhere
+  -- The walk, from inside the pane. `]r` and `[r` are bound everywhere
   -- while a review is on, and out in the code they move the cursor,
   -- which is what brings the next conversation in here. In here there
   -- is no cursor to move: the jump is made in the window the pane was
@@ -1007,7 +1013,7 @@ function M.open(at)
   -- What it opens on: what it was asked for, else the thread under the
   -- cursor, and otherwise the next one in this file. A pane that opens
   -- empty because the cursor happened to be on line 1 is a pane whose
-  -- first keypress is `]m`, and that is a keypress the plugin can make
+  -- first keypress is `]r`, and that is a keypress the plugin can make
   -- for itself.
   if at then
     M.at = at

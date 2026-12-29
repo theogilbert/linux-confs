@@ -443,7 +443,7 @@ end
 --- back and says so.
 ---
 --- ...and moves on. Resolving is the end of reading a thread, and the
---- next thing owed an answer is where `]m` was about to go anyway
+--- next thing owed an answer is where `]r` was about to go anyway
 --- (`comments.resolve_next`). Not on reopening, which is the start of
 --- one.
 function M.resolve(thread)

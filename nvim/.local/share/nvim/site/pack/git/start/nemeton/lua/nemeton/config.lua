@@ -382,11 +382,11 @@ return {
     references = true,
 
     -- Whether resolving a thread walks on to the next one owed an
-    -- answer, as `]m` would.
+    -- answer, as `]r` would.
     --
     -- Resolving is the end of reading a thread, and the next thing
     -- owed an answer is where the key in the hand was about to go
-    -- anyway; the pane follows, as it follows `]m`. Not while another
+    -- anyway; the pane follows, as it follows `]r`. Not while another
     -- thread on the same line is still open: that is in the pane being
     -- read, and the cursor goes to it. Reopening is the start of
     -- reading one and stays put. `false` stays put either way.
@@ -682,7 +682,7 @@ return {
     -- either way -- toggling this is a redraw, not a refetch.
     show_resolved = true,
 
-    -- Whether `]m` and `[m` stop at a resolved thread as well. Off: the
+    -- Whether `]r` and `[r` stop at a resolved thread as well. Off: the
     -- walk is "what is left", and a settled conversation is history.
     -- This is only where an editor session starts -- `f` in the pane
     -- changes it, and the pane's header says which way it is.
@@ -695,6 +695,10 @@ return {
     -- even while resolved ones are stepped over: settled for them, but
     -- an answer you have not read. Changed by the same `f`.
     walk_mine_resolved = true,
+    -- ...and only at the conversations you started, whatever the boxes
+    -- above let through: the pass that asks what became of your own
+    -- comments. Off, and changed by the same `f`.
+    walk_started = false,
     -- ...and in which order. "owed": what is waiting on you first -- an
     -- answer to you in a conversation you are in, then the ones you
     -- have not joined, then yours somebody else resolved, then your
@@ -1148,7 +1152,7 @@ return {
     -- The review keys, bound while a merge request is open and taken
     -- away again when it is closed.
     --
-    -- Everywhere, not only on the files of the repository: `]m` means
+    -- Everywhere, not only on the files of the repository: `]r` means
     -- "the next thing owed an answer", and that is a question asked as
     -- often from the quickfix list, the terminal the tests ran in or a
     -- file of another project as from the code itself. The ones that
@@ -1170,8 +1174,12 @@ return {
       -- window to do, and a mode you cannot leave from where you are
       -- standing is a mode you leave by restarting the editor.
       close = "<leader>mq", -- put the review away: markers, keys and all
-      next = "]m",
-      prev = "[m",
+      -- Not `]m`: that is the method motion Neovim's own ftplugins
+      -- give Python and Ruby, and taking it while a review is on is a
+      -- review that cannot get round the code it is about. Nor `]t`,
+      -- which Neovim has bound to the tag list since 0.11.
+      next = "]r",
+      prev = "[r",
 
       -- The rest are here, unbound, because a review is a dozen keys
       -- under one prefix and a dozen keys under one prefix is a menu
@@ -1197,7 +1205,7 @@ return {
       -- which comment in it. Answering out of a picker what you could
       -- have answered by putting the cursor on it is the long way
       -- round, and a review is read in the pane anyway -- the gutter
-      -- says where the conversations are, `]m` walks them, and the one
+      -- says where the conversations are, `]r` walks them, and the one
       -- you are reading is the one in front of you.
       --
       -- What stays bound on the code is what the pane cannot do: start
@@ -1487,7 +1495,7 @@ return {
       -- it is the same gesture, and a comment is what is under the
       -- cursor in here.
       link = "<leader>mL",
-      -- What `]m` stops at, ticked in a float: the conversations on the
+      -- What `]r` stops at, ticked in a float: the conversations on the
       -- merge request as a whole, and the resolved ones -- for the rest
       -- of the session (`comments.walk_overall`, `.walk_resolved`). On
       -- the pane because the pane's header is where it is said which.
@@ -1566,7 +1574,8 @@ return {
       scroll_down = "<C-d>", -- the pane, scrolled from the list
       scroll_up = "<C-u>",
       browser = "o", -- open it on GitLab
-      refresh = "r",
+      refresh = "r", -- ask again about the row under the cursor
+      refresh_all = "R", -- ask again about every row
       quit = "q",
       help = "g?", -- every key above, in a float
     },

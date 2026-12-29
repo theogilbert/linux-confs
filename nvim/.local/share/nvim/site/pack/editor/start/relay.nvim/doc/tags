@@ -1,4 +1,5 @@
 :RelayAccept	relay.txt	/*:RelayAccept*
+:RelayAgents	relay.txt	/*:RelayAgents*
 :RelayAnswers	relay.txt	/*:RelayAnswers*
 :RelayAsk	relay.txt	/*:RelayAsk*
 :RelayBackend	relay.txt	/*:RelayBackend*
@@ -19,6 +20,7 @@
 :RelaySandbox	relay.txt	/*:RelaySandbox*
 :RelaySend	relay.txt	/*:RelaySend*
 :RelayYank	relay.txt	/*:RelayYank*
+relay-agents	relay.txt	/*relay-agents*
 relay-bell	relay.txt	/*relay-bell*
 relay-changes	relay.txt	/*relay-changes*
 relay-commands	relay.txt	/*relay-commands*

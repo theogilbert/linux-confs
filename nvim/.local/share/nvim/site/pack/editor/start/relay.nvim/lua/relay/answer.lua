@@ -38,6 +38,7 @@ local ns = vim.api.nvim_create_namespace("relay.answer")
 -- The spinner before the waiting line: drawn, not text, so turning it
 -- touches no line and the line reads the same in the buffer.
 local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+M.SPINNER = SPINNER
 -- How often it turns, in milliseconds.
 local SPIN_MS = 100
 -- What streams is drawn at most this often, in milliseconds: nvim parses
@@ -409,14 +410,18 @@ local function is_answers(buf)
   return buf ~= nil and vim.api.nvim_buf_is_valid(buf) and vim.b[buf].relay_answers == true
 end
 
+-- The list of agents (`relay.agents`), shown in the pane in place of a
+-- conversation.
+local function is_list(buf)
+  return vim.b[buf].relay_agents == true
+end
+
 --- The window showing a conversation in tab `tab` (this one by
---- default), or -1.
+--- default), or the list of them; -1 where there is none.
 function M.pane(tab)
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab or 0)) do
-    if
-      vim.api.nvim_win_get_config(w).relative == ""
-      and is_answers(vim.api.nvim_win_get_buf(w))
-    then
+    local buf = vim.api.nvim_win_get_buf(w)
+    if vim.api.nvim_win_get_config(w).relative == "" and (is_answers(buf) or is_list(buf)) then
       return w
     end
   end
@@ -583,9 +588,9 @@ local function make()
     {
       config.keys.list_conversations,
       function()
-        M.pick()
+        require("relay.agents").toggle()
       end,
-      "list the conversations, to show one",
+      "list the agents in the pane, to go over them or show one",
     },
     {
       config.keys.fork_conversation,
@@ -718,6 +723,7 @@ local function make()
           break
         end
       end
+      M.refresh_list()
       if th and th.agent then
         pcall(th.agent.close, th.agent)
       end
@@ -766,30 +772,47 @@ local function bind(buf, th)
   th.answers = buf
 end
 
--- The conversation of this tab: the one its pane shows, else the one
--- it showed last, else the one shown last anywhere. With `create`, the
--- conversations of the last session put back the first time, each in
--- a buffer of its own, and an empty one made where there are none.
-local function current(create)
-  local pane = M.pane(0)
-  if pane ~= -1 then
-    return vim.api.nvim_win_get_buf(pane)
-  end
-  if is_answers(vim.t.relay_conv) then
-    return vim.t.relay_conv
-  end
-  if is_answers(last_used) then
-    return last_used
+--- The conversation of tab `tab`: the one its pane shows, else the one
+--- it showed last (or gone to in the list of agents), else the one
+--- shown last anywhere; nil where there is none.
+function M.selected(tab)
+  local pane = M.pane(tab)
+  local shown = pane ~= -1 and vim.api.nvim_win_get_buf(pane) or nil
+  for _, buf in ipairs({ shown or false, vim.t[tab].relay_conv or false, last_used or false }) do
+    if buf and is_answers(buf) then
+      return buf
+    end
   end
   for i = #order, 1, -1 do
     if is_answers(order[i]) then
       return order[i]
     end
   end
-  if not create then
-    return nil
+end
+
+-- Whether this tab's pane shows the list of agents.
+local function listing()
+  local pane = M.pane(0)
+  return pane ~= -1 and is_list(vim.api.nvim_win_get_buf(pane))
+end
+
+M.listing = listing
+
+-- The list of agents drawn again, where it is shown.
+function M.refresh_list()
+  vim.schedule(function()
+    require("relay.agents").refresh()
+  end)
+end
+
+-- The conversation of this tab (`M.selected`). With `create`, the
+-- conversations of the last session put back the first time, each in
+-- a buffer of its own, and an empty one made where there are none.
+local function current(create)
+  local buf = M.selected(0)
+  if buf or not create then
+    return buf
   end
-  local buf
   for _, saved in ipairs(require("relay.history").restore()) do
     buf = make()
     bind(buf, saved.thread)
@@ -871,6 +894,7 @@ local function redraw()
 end
 usage.on_change(redraw)
 require("relay.session").on_change(redraw)
+require("relay.session").on_change(M.refresh_list)
 
 -- The pane's window options. Not wrapped: what is written in it is
 -- broken to its width but for code, which scrolls sideways. No gutter
@@ -922,6 +946,33 @@ local function to_end(win, buf)
   end)
 end
 
+-- A new pane in this tab, showing `buf`.
+local function open_pane(buf)
+  local split = config.answer.split
+  local win
+  local wo = pane_options()
+  if split == "tab" then
+    vim.cmd("tab split")
+    win = vim.api.nvim_get_current_win()
+    vim.api.nvim_win_set_buf(win, buf)
+    for name, value in pairs(wo) do
+      vim.wo[win][name] = value
+    end
+  else
+    -- A side pane against the editor's edge (`common.pane`), the cursor
+    -- left in the code: an answer is read while the code stays in front.
+    local vertical = split ~= "horizontal"
+    win = require("common.pane").open({
+      buf = buf,
+      side = vertical and "right" or "below",
+      edge = "editor",
+      size = config.answer.size or (vertical and 80 or 15),
+      wo = wo,
+    })
+  end
+  return win
+end
+
 -- Shows conversation `buf` in this tab's pane, in place of the one it
 -- shows, or in a new pane: at its end where it was left there.
 local function show(buf)
@@ -945,27 +996,7 @@ local function show(buf)
     return win
   end
   remember(buf)
-  local split = config.answer.split
-  local wo = pane_options()
-  if split == "tab" then
-    vim.cmd("tab split")
-    win = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_set_buf(win, buf)
-    for name, value in pairs(wo) do
-      vim.wo[win][name] = value
-    end
-  else
-    -- A side pane against the editor's edge (`common.pane`), the cursor
-    -- left in the code: an answer is read while the code stays in front.
-    local vertical = split ~= "horizontal"
-    win = require("common.pane").open({
-      buf = buf,
-      side = vertical and "right" or "below",
-      edge = "editor",
-      size = config.answer.size or (vertical and 80 or 15),
-      wo = wo,
-    })
-  end
+  win = open_pane(buf)
   build_folds(win, 0, vim.api.nvim_buf_line_count(buf))
   if vim.b[buf].relay_at_end then
     to_end(win, buf)
@@ -1010,6 +1041,7 @@ function M.reset()
     pcall(vim.api.nvim_buf_delete, c.buf, { force = true })
   end
   resetting = false
+  require("relay.agents").wipe()
   last_used = nil
   return shown
 end
@@ -1086,6 +1118,26 @@ function M.toggle()
 end
 
 M.show = show
+
+--- Shows `buf`, the list of agents, in this tab's pane in place of the
+--- conversation, or in a new pane. Its window.
+function M.put(buf)
+  local win = M.pane(0)
+  if win == -1 then
+    return open_pane(buf)
+  end
+  vim.api.nvim_win_set_buf(win, buf)
+  for name, value in pairs(pane_options()) do
+    vim.wo[win][name] = value
+  end
+  return win
+end
+
+--- The conversation of this tab, those of the last session put back the
+--- first time and an empty one made where there is none.
+function M.current()
+  return current(true)
+end
 
 --- The conversation `by` places after this tab's (before it where
 --- negative), round the list, shown in its pane.
@@ -1466,6 +1518,10 @@ local STATE_MARKS = {
   waiting = { "!", "RelayHeaderWaiting" },
 }
 
+-- The characters of a conversation's name in the header: the one
+-- shown, and the others.
+local TAB_HERE, TAB_OTHER = 24, 12
+
 --- The pane's header: each conversation by its number and name, the
 --- one shown highlighted, `…` after one working and `!` after one
 --- waiting on the user. Where they do not all fit, the others by
@@ -1479,7 +1535,7 @@ function M.header()
   if winid == -1 then
     return ""
   end
-  local here = vim.api.nvim_win_get_buf(winid)
+  local here = M.selected(vim.api.nvim_win_get_tabpage(winid))
   local width = vim.api.nvim_win_get_width(winid)
   local status = ""
   if vim.o.laststatus == 3 then
@@ -1489,8 +1545,8 @@ function M.header()
   end
   local list = M.conversations()
   local function part(i, c, named)
-    local name = named and (" " .. vim.fn.strcharpart(M.name(c.buf), 0, c.buf == here and 60 or 24))
-      or ""
+    local most = c.buf == here and TAB_HERE or TAB_OTHER
+    local name = named and " " .. vim.trim(vim.fn.strcharpart(M.name(c.buf), 0, most)) or ""
     local mark = STATE_MARKS[M.state(c.buf)]
     local group = c.buf == here and "RelayHeaderCurrent" or "RelayHeaderOther"
     local out = {
@@ -1565,8 +1621,7 @@ end
 -- The thread a selection goes to with `:RelaySend`: that of the
 -- conversation shown in this tab; nil where none is.
 function M.thread_in_tab()
-  local pane = M.pane(0)
-  local buf = pane ~= -1 and vim.api.nvim_win_get_buf(pane)
+  local buf = M.shown_here() and current(false)
   return buf and convs[buf] and convs[buf].thread or nil
 end
 
@@ -1626,6 +1681,10 @@ local function text_width(buf)
   local win = vim.fn.bufwinid(buf)
   if win == -1 then
     win = vim.fn.win_findbuf(buf)[1] or -1
+  end
+  -- Not shown: this tab's pane, where it will be.
+  if win == -1 then
+    win = M.pane(0)
   end
   if win == -1 then
     return math.floor(vim.o.columns / 2) - 1
@@ -2015,11 +2074,62 @@ local function draft_rows(tab, pane)
   return draft and draft.over and draft.over(pane) or 0
 end
 
+-- At most this many lines of a prompt are shown under the list of
+-- agents.
+local PROMPT_LINES = 3
+
+-- The first prompt of conversation `buf` and its last, where there is
+-- more than one, as rows of the bar `width` columns wide, under a rule:
+-- coloured as in the answers, the icon in its action's colour and one
+-- not answered yet in bold.
+local function prompts(buf, width)
+  local th = buf and convs[buf].thread
+  if not th then
+    return {}
+  end
+  local first = th.sections[1] or th.entries[1]
+  local last = th.last or th.entries[#th.entries]
+  local out = {}
+  local function add(label, said)
+    local text = vim.trim((said.question:gsub("%s+", " ")))
+    local broken = pieces(text, width - 8) or { { from = 0, to = #text } }
+    local group = said.live and said.live() and "RelayQuestionPending" or "RelayAgentPrompt"
+    local icon, icon_group = "", nil
+    for action, i in pairs(config.answer.icons or {}) do
+      if i ~= "" and ICON_GROUPS[action] and vim.startswith(text, i .. " ") then
+        icon, icon_group = i, ICON_GROUPS[action]
+      end
+    end
+    for i = 1, math.min(#broken, PROMPT_LINES) do
+      local more = i == PROMPT_LINES and #broken > i and "…" or ""
+      local line = text:sub(broken[i].from + 1, broken[i].to)
+      local lead = i == 1 and icon or ""
+      table.insert(out, {
+        { ("%-7s"):format(i == 1 and label or ""), "RelayAgentLabel" },
+        { lead, icon_group },
+        { line:sub(#lead + 1), group },
+        { more, "RelayAgentLabel" },
+      })
+    end
+  end
+  if first then
+    add("first", first)
+  end
+  if last and last ~= first then
+    add("last", last)
+  end
+  if #out > 0 then
+    table.insert(out, 1, { { ("─"):rep(width), "RelayAgentRule" } })
+  end
+  return out
+end
+
 -- The bar across the bottom of the pane in `tab`, above the question
 -- typed there: an empty line, then what the answer being written in
 -- the conversation shown is doing with an empty line under it where
 -- the question is. Only the empty line with no answer being written,
--- and none at all with no question either. Its height.
+-- and none at all with no question either. Under the list of agents,
+-- the prompts of the current one instead. Its height.
 local function place_bar(tab)
   local bar = bars[tab] or {}
   bars[tab] = bar
@@ -2027,6 +2137,9 @@ local function place_bar(tab)
   local status = pane ~= -1 and statuses[vim.api.nvim_win_get_buf(pane)]
   local under = pane ~= -1 and draft_rows(tab, pane) or 0
   local rows = status and { { { "" } }, status.line } or {}
+  if pane ~= -1 and is_list(vim.api.nvim_win_get_buf(pane)) then
+    rows = prompts(M.selected(tab), vim.api.nvim_win_get_width(pane))
+  end
   if under > 0 then
     table.insert(rows, { { "" } })
   end
@@ -2151,6 +2264,8 @@ local function make_room(buf)
   end
 end
 
+M.make_room = make_room
+
 -- The room and the bar for the conversation the pane shows: in the tab
 -- gone to, one shown in the pane, and the pane resized.
 local function room_here()
@@ -2214,6 +2329,22 @@ function clear_of_draft(win)
       vim.cmd(("normal! %d\5"):format(line - above))
     end
   end)
+end
+
+M.clear_of_draft = clear_of_draft
+
+--- Conversation `buf` made this tab's, as the list of agents goes over
+--- them: the prompt over the list is for it.
+function M.select(buf)
+  if vim.t.relay_conv == buf and last_used == buf then
+    return
+  end
+  remember(buf)
+  local draft = drafting()
+  if draft and draft.place then
+    draft.place()
+  end
+  redraw()
 end
 
 -- A line is one line, whatever an agent or a tool put in it: a
@@ -2428,7 +2559,7 @@ function M.draft(opts, on_text)
       return -1
     end
     local pane = M.pane(tab)
-    local shown = pane ~= -1 and vim.api.nvim_win_get_buf(pane)
+    local shown = pane ~= -1 and M.selected(tab)
     if shown and shown ~= answers then
       if vim.api.nvim_buf_is_valid(answers) then
         vim.api.nvim_buf_clear_namespace(answers, room_ns, 0, -1)
@@ -2496,8 +2627,12 @@ function M.draft(opts, on_text)
       end)
     end
     make_room(answers)
+    if listing() then
+      room_here()
+    end
     keep_end(answers)
   end
+  me.place = place
 
   -- A long paste collapsed, as in the docked prompt.
   if opts.paste then
@@ -2556,6 +2691,9 @@ function M.draft(opts, on_text)
       vim.api.nvim_buf_delete(buf, { force = true })
     end
     make_room(answers)
+    if listing() then
+      room_here()
+    end
     return lines, pasted
   end
 
@@ -2967,9 +3105,12 @@ function M.draft(opts, on_text)
     end,
   })
 
-  -- The pane at its end, the question under the last answer.
-  local pane = show(answers)
-  vim.api.nvim_win_set_cursor(pane, { vim.api.nvim_buf_line_count(answers), 0 })
+  -- The pane at its end, the question under the last answer; the list
+  -- of agents left as it is, the question for the one gone to in it.
+  if not listing() then
+    local pane = show(answers)
+    vim.api.nvim_win_set_cursor(pane, { vim.api.nvim_buf_line_count(answers), 0 })
+  end
   enter()
   return win
 end
@@ -3868,7 +4009,11 @@ function M.start(question, about)
   end
 
   -- Shown, unless put back from before (`M.replay` shows it once).
-  if not about.restored and not about.tab then
+  -- The list of agents stays up, on this one.
+  if not about.restored and not about.tab and listing() then
+    M.select(buf)
+    M.refresh_list()
+  elseif not about.restored and not about.tab then
     local win = show(buf)
     vim.api.nvim_win_set_cursor(win, { first + 1, 0 })
     placed = first + 1

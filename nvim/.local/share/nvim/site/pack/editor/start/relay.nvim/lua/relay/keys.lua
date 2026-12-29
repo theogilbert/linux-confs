@@ -21,6 +21,7 @@ local plain = {
   prompt = "RelayPrompt",
   new = "RelayNew",
   conversations = "RelayConversations",
+  agents = "RelayAgents",
 }
 
 -- What `:map` and which-key say of a key, where its name says too
@@ -29,6 +30,7 @@ local DESC = {
   answers = "toggle the answers pane",
   new = "new conversation",
   conversations = "list the conversations",
+  agents = "list the agents in the answers pane",
   yank = "yank a reference to the lines",
 }
 

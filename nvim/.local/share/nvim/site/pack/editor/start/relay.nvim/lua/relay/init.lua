@@ -167,7 +167,7 @@ local function with_input(text, label, fn, draft)
   -- `draft.pane`: typed in the answers whatever the style, as a chat is;
   -- and from the answers themselves, where a docked box would hide the
   -- end of them.
-  local in_pane = vim.b.relay_answers == true
+  local in_pane = vim.b.relay_answers == true or vim.b.relay_agents == true
   if draft and (config.prompt.style == "answers" or draft.pane or in_pane) then
     local origin = vim.api.nvim_get_current_win()
     return require("relay.answer").draft({
@@ -373,8 +373,10 @@ local function settle(th, go, fresh)
     return go()
   end
   -- Asked as it was sent from the prompt, the user typing there: back
-  -- to it once answered, as the question took the cursor.
+  -- to it once answered, as the question took the cursor; from over
+  -- the list of agents, to the pane, as any message sent there.
   local typing = vim.fn.mode() == "i"
+  local listed = require("relay.answer").listing()
   require("relay.permission").stop_typing()
   require("common.confirm").ask("Resume the last conversation?", function(choice)
     if choice == 2 then
@@ -386,7 +388,15 @@ local function settle(th, go, fresh)
       require("relay.answer").new();
       (fresh or go)()
     end
-    if typing then
+    if typing and listed and choice then
+      vim.schedule(function()
+        vim.cmd("stopinsert")
+        local pane = require("relay.answer").pane()
+        if pane ~= -1 then
+          vim.api.nvim_set_current_win(pane)
+        end
+      end)
+    elseif typing then
       vim.schedule(require("relay.answer").resume)
     end
   end, {

@@ -81,6 +81,11 @@ vim.api.nvim_create_user_command("RelayConversations", function()
   require("relay.answer").pick()
 end, { desc = "relay: list the conversations" })
 
+-- The agents listed in the answers pane, or back to the conversation.
+vim.api.nvim_create_user_command("RelayAgents", function()
+  require("relay.agents").toggle()
+end, { desc = "relay: list the agents in the answers pane" })
+
 -- Back into the prompt over the answers, else a new one.
 vim.api.nvim_create_user_command("RelayPrompt", function()
   require("relay").prompt()

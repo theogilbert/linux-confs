@@ -105,15 +105,32 @@ the pane shows: |:RelayAsk|, |:RelayEdit|, |:RelayChat| and replies
 alike. A new one (|:RelayNew|, `/new`, `gn` in the answers) is started
 apart from the others and shown in their place, a fork of the one shown
 (|:RelayFork|, `/fork`, `gb`) goes on from what was said in it, and
-several can work at once. `]a` and `[a` in the answers show the next and previous one, `gl`
+several can work at once. `]a` and `[a` in the answers show the next and previous one, `<leader>rl`
 (|:RelayConversations|) lists them as `/resume` does: by how long ago
 each was last answered and its name, its title or else what was asked
 first, `!` before one waiting on you and `…` before one working, with a
 preview of the one under the cursor. The pane's header (its window bar) names them too, each by its
-number, the one shown highlighted, `…` after one working and `!` after
+number and the start of its name (24 characters for the one shown, 12
+for the others), the one shown highlighted, `…` after one working and `!` after
 one waiting on you; where the names do not fit, the others go by their
 numbers alone. Colours: `RelayHeader`, `RelayHeaderCurrent`,
 `RelayHeaderOther`, `RelayHeaderWorking`, `RelayHeaderWaiting`.
+
+                                                              *relay-agents*
+|:RelayAgents| lists the agents in the pane itself, in place of the
+conversation: a line each, with its number and name and how long ago it
+last answered, a spinner before one working and `!` before one waiting
+on you. The one highlighted is the current one, which `j`, `k`, `<Up>`
+and `<Down>` change: what is asked goes to it, and the list stays up
+meanwhile. Its first and last prompts are at the bottom of the pane,
+under a rule, up to three lines of each, coloured as in the answers and
+in bold until answered. `i` (or `r`, `a`, `o`) types a message to it,
+each agent keeping what was typed for it unsent, `<CR>` shows its
+conversation, `gn` starts a new one, `<S-Tab>` changes its mode, `Q`
+ends it, `q` closes the pane and `g?` lists the keys. Colours:
+`RelayAgentCurrent`, `RelayAgentWorking`, `RelayAgentWaiting`,
+`RelayAgentAge`, `RelayAgentPrompt`, `RelayAgentLabel`,
+`RelayAgentRule`.
 
 An answer stopped (`<C-c>`, |:RelayCancel|) keeps what it had said,
 under `relay: cancelled`, the question and all of it in a grey with
@@ -228,7 +245,15 @@ when Neovim exits; a reply after that resends the thread to a new one.
                         pane. `ctrl-x` in it (|relay-keys.close_listed|)
                         ends the one under the cursor, after asking, and
                         lists the rest again. Key:
-                        `<leader>rl`; `gl` in the answers.
+                        `<leader>rl`.
+
+                                                               *:RelayAgents*
+:RelayAgents            Lists the agents in the answers pane, in place
+                        of the conversation, to go over them and type
+                        to the one under the cursor (|relay-agents|);
+                        where they are listed already, back to the
+                        conversation. Key: `<leader>rA`; `gl` in the
+                        answers.
 
                                                                  *:RelayFork*
 :RelayFork [message]    Forks the conversation shown: a copy of it,
@@ -810,7 +835,14 @@ ask.permissions         The mode a conversation starts in: what else the
                         means, "Type something else…" last. `1`-`9` or
                         `<CR>` picks; where several may be, `1`-`9` or
                         `<Space>` ticks and `<CR>` sends; `q` dismisses
-                        it, which claude is told. The turn waits on it,
+                        it, which claude is told. An answer of your own
+                        is typed in a box docked at the bottom of the
+                        window, the form still in sight; `<Esc>` there
+                        goes back to the form. `]q` and `[q`
+                        (`keys.next_question`, `keys.prev_question`) go
+                        between several questions, to look ahead or
+                        change an answer; they are sent once all are
+                        answered. The turn waits on it,
                         so nothing queued is sent before it is
                         answered. With `session.builtin` set, list
                         `AskUserQuestion` in it for claude to have it.
@@ -962,12 +994,19 @@ keys.new, keys.conversations
                         Global keys, normal mode: |:RelayNew| and
                         |:RelayConversations|. Defaults `<leader>rn` and
                         `<leader>rl`.
+keys.agents             Global key, normal mode: |:RelayAgents|.
+                        Default `<leader>rA`.
 keys.next_conversation, keys.prev_conversation, keys.list_conversations,
 keys.new_conversation, keys.fork_conversation
                         In the answers buffer: show the next and
-                        previous conversation, list them, start a new
+                        previous conversation, list the agents
+                        (|:RelayAgents|), start a new
                         one, fork the one shown (|relay-conversations|).
                         Defaults `]a`, `[a`, `gl`, `gn` and `gb`.
+keys.next_question, keys.prev_question
+                        In the form of an agent's questions: show the
+                        next and the previous one. Defaults `]q` and
+                        `[q`.
 keys.close_listed                             *relay-keys.close_listed*
                         In the list of conversations: end the one under
                         the cursor, after asking, as `Q` in the answers

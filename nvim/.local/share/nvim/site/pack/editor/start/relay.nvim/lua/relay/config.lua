@@ -350,13 +350,20 @@ return {
     -- conversations listed, to show one.
     new = "<leader>rn",
     conversations = "<leader>rl",
+    -- Normal mode: the agents listed in the answers pane, what is typed
+    -- in the prompt going to the one under the cursor.
+    agents = "<leader>rA",
     -- In the answers buffer: the next and previous conversation, the
-    -- list of them, a new one, and a fork of the one shown.
+    -- list of agents (as `agents`), a new one, and a fork of the one
+    -- shown.
     next_conversation = "]a",
     prev_conversation = "[a",
     list_conversations = "gl",
     new_conversation = "gn",
     fork_conversation = "gb",
+    -- In the form of an agent's questions: the next and previous one.
+    next_question = "]q",
+    prev_question = "[q",
     -- In the list of conversations (fzf-lua only, in its notation): end
     -- the one under the cursor, after asking.
     close_listed = "ctrl-x",

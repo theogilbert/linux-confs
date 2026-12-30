@@ -221,18 +221,18 @@ local function draw(t, mr, code, iid, href)
         quit()
         open_review(iid, note)
       end,
-      "open the review it is in, on it",
+      "open the review at this comment",
     },
     {
       k.browser,
       function()
         follow.browse(href)
       end,
-      "open it on GitLab",
+      "open the comment in the browser",
     },
-    { k.follow, follow.here, "follow what is under the cursor" },
-    { k.quit, quit, "close" },
-    { "<Esc>", quit, "close" },
+    { k.follow, follow.here, "follow the link or reference under the cursor" },
+    { k.quit, quit, "close the window" },
+    { "<Esc>", quit, "close the window" },
   }, k.help, " linked comment ")
 end
 
@@ -276,7 +276,7 @@ function M.describe(iid, root)
             close()
             require("nemeton").open(iid)
           end,
-          "open the review of it",
+          "open the review of this merge request",
         },
         {
           k.browser,
@@ -285,9 +285,9 @@ function M.describe(iid, root)
               follow.browse(mr.web_url)
             end
           end,
-          "open it on GitLab",
+          "open the merge request in the browser",
         },
-        { k.follow, follow.here, "follow what is under the cursor" },
+        { k.follow, follow.here, "follow the link or reference under the cursor" },
       },
     })
     local float = M.win

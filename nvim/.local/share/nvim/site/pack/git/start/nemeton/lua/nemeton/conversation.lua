@@ -314,8 +314,8 @@ function M.open()
   local bindings = {
     -- What the word under the cursor points at -- a link, a commit, the
     -- person a comment is calling on. See `comments.follow`.
-    { k.follow, follow.here, "follow what is under the cursor" },
-    { k.who, who.show, "who reacted, when, what commit, where a link goes" },
+    { k.follow, follow.here, "follow the link or reference under the cursor" },
+    { k.who, who.show, "show details: reactions, exact time, commit or link target" },
     -- `q` puts the cursor back where it was; the keys below that
     -- close this window are on their way somewhere and must not.
     {
@@ -324,7 +324,7 @@ function M.open()
         M.close()
         back()
       end,
-      "close",
+      "close the window",
     },
     -- Not `instead`: the window closes only once the thread turns out
     -- to have somewhere to go, and a thread on the merge request
@@ -334,9 +334,9 @@ function M.open()
       function()
         session.goto_thread(thread_at(), M.close)
       end,
-      "go to the code this is about",
+      "go to the code of this thread",
     },
-    { k.reply, instead(edit.reply), "reply to the thread here" },
+    { k.reply, instead(edit.reply), "reply to the thread under the cursor" },
     -- The comment under the cursor, not one picked out of a list: this
     -- window draws the whole conversation, so the reader is already
     -- pointing at the one they mean.
@@ -354,7 +354,7 @@ function M.open()
       end),
       "delete the comment under the cursor",
     },
-    { k.issue, instead(edit.issue), "file an issue to follow the thread up, resolving it" },
+    { k.issue, instead(edit.issue), "create a follow-up issue and resolve the thread" },
     -- Not `instead`: nothing is opened, and the window stays up to
     -- copy the next one from.
     {
@@ -373,7 +373,7 @@ function M.open()
           render()
         end)
       end,
-      "refetch",
+      "refresh from GitLab",
     },
   }
   require("nemeton.detail").bind(M.buf, bindings, k.help, " every thread ")

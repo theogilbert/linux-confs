@@ -286,7 +286,7 @@ local function show()
           open(todo)
         end
       end,
-      "open it: here if it is of this repository, on GitLab if not",
+      "open the to-do (in the browser if from another project)",
     },
     {
       k.body,
@@ -296,7 +296,7 @@ local function show()
           detail.float(vim.split(todo.body, "\n"), (" %s "):format(M.reference(todo)))
         end
       end,
-      "what it says: the comment that named you, the title asked about",
+      "show the text of the to-do",
     },
     -- Taken off the list at once rather than on a refetch: the forge
     -- has said it is done, and a row that stays until the next round
@@ -324,7 +324,7 @@ local function show()
           vim.api.nvim_win_set_cursor(M.win, { math.max(math.min(at, #rows), 1), 0 })
         end)
       end,
-      "mark the one under the cursor done",
+      "mark the to-do as done",
     },
     {
       k.filter,
@@ -340,7 +340,7 @@ local function show()
         draw()
         vim.api.nvim_win_set_cursor(M.win, { 1, 0 })
       end,
-      "show one kind: review, mentions, assigned, build, other, all",
+      "cycle the filter: review, mentions, assigned, build, other, all",
     },
     {
       k.browser,
@@ -350,16 +350,16 @@ local function show()
           follow.browse(todo.target_url)
         end
       end,
-      "open it on GitLab",
+      "open the to-do in the browser",
     },
-    { k.refresh, load, "refetch" },
+    { k.refresh, load, "refresh from GitLab" },
     {
       k.quit,
       function()
         M.close()
         back()
       end,
-      "close",
+      "close the list",
     },
   }
   detail.bind(M.buf, bindings, k.help, " to-do ")

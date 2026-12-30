@@ -1237,50 +1237,50 @@ local function show()
           open(e)
         end
       end,
-      "open it: here if it is of this repository, on GitLab if not",
+      "open the merge request (in the browser if from another project)",
     },
     {
       k.next,
       function()
         step(vim.v.count1)
       end,
-      "the next merge request",
+      "go to the next merge request",
     },
     {
       k.prev,
       function()
         step(-vim.v.count1)
       end,
-      "the one before",
+      "go to the previous merge request",
     },
     {
       k.search,
       M.search,
-      "search: its number, group/proj, title, author, open closed draft unsent, why, status",
+      "search merge requests",
     },
     {
       k.filter,
       choose_filter,
-      "what it shows, ticked in a float: review, assigned, @you, commented; open, closed",
+      "filter by your involvement and by state",
     },
     {
       k.sort,
       choose_sort,
-      "sort by when it last moved, was last pointed at you, or was opened",
+      "change the sort order",
     },
     {
       k.description,
       function()
         M.toggle_preview("description")
       end,
-      "what the row under the cursor says it is for, in a pane under the list",
+      "toggle the description pane",
     },
     {
       k.activity,
       function()
         M.toggle_preview("activity")
       end,
-      "everything that has happened to it, newest first, in the same pane",
+      "toggle the activity pane",
     },
     {
       k.scroll_down,
@@ -1304,7 +1304,7 @@ local function show()
           follow.browse(e.mr.web_url)
         end
       end,
-      "open it on GitLab",
+      "open the merge request in the browser",
     },
     {
       k.refresh,
@@ -1314,7 +1314,7 @@ local function show()
           refresh_one(e)
         end
       end,
-      "ask again about the row under the cursor",
+      "refresh the merge request under the cursor",
     },
     {
       k.refresh_all,
@@ -1322,7 +1322,7 @@ local function show()
         activities = {}
         load()
       end,
-      "ask again about every row",
+      "refresh all merge requests",
     },
     {
       k.quit,
@@ -1330,7 +1330,7 @@ local function show()
         M.close()
         back()
       end,
-      "close",
+      "close the list",
     },
   }
   detail.bind(M.buf, bindings, k.help, " merge requests ")

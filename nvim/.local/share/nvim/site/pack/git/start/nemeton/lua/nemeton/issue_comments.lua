@@ -236,14 +236,14 @@ local function bind(buf, entry)
       function()
         M.add(entry, "note")
       end,
-      "a comment on the issue",
+      "new comment",
     },
     {
       k.thread,
       function()
         M.add(entry, "thread")
       end,
-      "a thread on the issue",
+      "new thread",
     },
     {
       k.edit,
@@ -266,8 +266,8 @@ local function bind(buf, entry)
       end),
       "react to the comment under the cursor",
     },
-    { k.follow, follow.here, "follow what is under the cursor" },
-    { k.who, who.show, "who reacted, when, what commit, where a link goes" },
+    { k.follow, follow.here, "follow the link or reference under the cursor" },
+    { k.who, who.show, "show details: reactions, exact time, commit or link target" },
     {
       k.link,
       on_thread(function(t, note)
@@ -275,13 +275,13 @@ local function bind(buf, entry)
       end),
       "copy a link to the comment under the cursor",
     },
-    { k.refresh, again, "refetch" },
+    { k.refresh, again, "refresh from GitLab" },
     {
       k.quit,
       function()
         M.close(entry)
       end,
-      "close the pane",
+      "close the comments pane",
     },
   }
   detail.bind(buf, bindings, k.help, (" #%d · comments "):format(entry.subject.iid))

@@ -128,7 +128,7 @@ function M.open()
           -- window says about approvals is what GitLab says about them.
           require("nemeton").approve(nil, M.redraw)
         end,
-        "approve, or take the approval back",
+        "approve, or revoke your approval",
       },
       {
         k.publish,
@@ -145,36 +145,36 @@ function M.open()
             M.redraw()
           end)
         end,
-        "send every comment kept unsent",
+        "publish all draft comments",
       },
       {
         k.comments,
         instead(back, function(again)
           require("nemeton.notes").open(nil, again)
         end),
-        "every thread on the merge request, whole",
+        "show all comments",
       },
       {
         k.activity,
         instead(back, function(again)
           require("nemeton.activity").open(again)
         end),
-        "everything that has happened to it, newest first",
+        "show the activity",
       },
-      { k.pipeline, jobs, "what CI did, job by job" },
+      { k.pipeline, jobs, "show the CI jobs" },
       {
         k.merge,
         function()
           require("nemeton").merge(M.redraw)
         end,
-        "merge when the pipeline succeeds, after asking",
+        "merge when the pipeline succeeds, or cancel that (asks first)",
       },
       {
         k.close,
         function()
           require("nemeton").close_or_reopen(M.redraw)
         end,
-        "close it, or reopen it, after asking",
+        "close or reopen the merge request (asks first)",
       },
       {
         k.edit,
@@ -183,7 +183,7 @@ function M.open()
           -- the forge has taken the change.
           require("nemeton").update(M.redraw, again)
         end),
-        "change its title, draft, target, labels, reviewers or description",
+        "edit the merge request",
       },
       {
         k.browser,
@@ -192,7 +192,7 @@ function M.open()
             follow.browse(mr.web_url)
           end
         end,
-        "open it on GitLab",
+        "open the merge request in the browser",
       },
       {
         k.refresh,
@@ -207,7 +207,7 @@ function M.open()
           session.refresh_approvals(redraw)
           session.refresh_changes(redraw)
         end,
-        "refetch",
+        "refresh from GitLab",
       },
       {
         k.follow,
@@ -221,9 +221,13 @@ function M.open()
           end
           follow.here()
         end,
-        "follow the link, sha, reference or pipeline under the cursor",
+        "follow the link, commit, reference or pipeline under the cursor",
       },
-      { k.who, require("nemeton.who").show, "where the link under the cursor goes" },
+      {
+        k.who,
+        require("nemeton.who").show,
+        "show details of the link or CI status under the cursor",
+      },
     },
   })
   follow.set(M.buf, refs, M.close)

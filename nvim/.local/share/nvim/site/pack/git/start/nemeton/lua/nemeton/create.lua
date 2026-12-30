@@ -735,10 +735,10 @@ local function window(mr, done, closed)
           edit[name]()
         end
       end,
-      "change the field under the cursor",
+      "edit the field under the cursor",
     },
-    { k.submit, submit, mr and "send what was changed" or "open the merge request" },
-    { k.refresh, facts, "ask CI and git again" },
+    { k.submit, submit, mr and "save the changes" or "create the merge request" },
+    { k.refresh, facts, "refresh the pipeline and diff information" },
     -- Only for a merge request that does not exist yet. Changing one
     -- that does, `q` is the throwing away: what is kept is on the forge,
     -- and a form of unsent changes waiting under `e` is a form that
@@ -752,7 +752,7 @@ local function window(mr, done, closed)
         facts()
         branches()
       end,
-      "throw away what has been typed",
+      "reset the form",
     },
     -- `q` keeps a new one. Everything in this window is still here on
     -- the next keypress of `+`, which is the point of it being a window.
@@ -772,7 +772,7 @@ local function window(mr, done, closed)
           closed()
         end
       end,
-      mr and "close it, throwing the changes away" or "close it, keeping what is typed",
+      mr and "close and discard the changes" or "close and keep the form for later",
     },
   }
   detail.bind(M.buf, bindings, k.help, mr and (" !%d "):format(mr.iid) or " new merge request ")

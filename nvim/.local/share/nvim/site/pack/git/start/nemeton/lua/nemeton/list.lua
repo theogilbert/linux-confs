@@ -983,14 +983,14 @@ local function open_window()
         end,
       })
     end,
-    "check this one out and load its comments",
+    "check out the merge request and start the review",
   })
   for _, pane in ipairs({
-    { keys.commits, "commits", "the commits on this merge request" },
-    { keys.description, "description", "what this merge request is for" },
-    { keys.jobs, "jobs", "what CI made of this merge request, job by job" },
-    { keys.comments, "comments", "every comment on this merge request" },
-    { keys.activity, "activity", "everything that has happened to it, newest first" },
+    { keys.commits, "commits", "toggle the commits pane" },
+    { keys.description, "description", "toggle the description pane" },
+    { keys.jobs, "jobs", "toggle the CI jobs pane" },
+    { keys.comments, "comments", "toggle the comments pane" },
+    { keys.activity, "activity", "toggle the activity pane" },
   }) do
     table.insert(bindings, {
       pane[1],
@@ -1006,25 +1006,25 @@ local function open_window()
       function()
         M.scroll_preview(true)
       end,
-      "scroll the pane under the list down",
+      "scroll the pane down",
     },
     {
       keys.scroll_up,
       function()
         M.scroll_preview(false)
       end,
-      "scroll it back up",
+      "scroll the pane up",
     },
-    { keys.state, choose_state, "open, merged, closed, or all of them, in a float" },
-    { keys.more, M.more, "another page of them" },
+    { keys.state, choose_state, "filter by state: open, merged or closed" },
+    { keys.more, M.more, "load more merge requests" },
     {
       keys.create,
       function()
         require("nemeton").create()
       end,
-      "open a merge request for this branch",
+      "new merge request for the current branch",
     },
-    { keys.merge, merge, "merge it when its pipeline succeeds, or take that back, after asking" },
+    { keys.merge, merge, "merge when the pipeline succeeds, or cancel that (asks first)" },
     {
       keys.browser,
       function()
@@ -1033,14 +1033,14 @@ local function open_window()
           follow.browse(mr.web_url)
         end
       end,
-      "open on GitLab",
+      "open the merge request in the browser",
     },
     {
       keys.refresh,
       function()
         M.open()
       end,
-      "refetch",
+      "refresh from GitLab",
     },
     {
       keys.quit,

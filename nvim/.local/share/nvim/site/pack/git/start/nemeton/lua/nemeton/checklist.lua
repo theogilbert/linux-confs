@@ -193,21 +193,21 @@ function M.open(opts)
       function()
         tick(at_cursor())
       end,
-      "tick the line under the cursor, or untick it",
+      "toggle the option under the cursor",
     },
     {
       k.all,
       function()
         every_box(true)
       end,
-      "tick every box",
+      "select all options",
     },
     {
       k.none,
       function()
         every_box(false)
       end,
-      "untick every box",
+      "deselect all options",
     },
     {
       k.reset,
@@ -215,9 +215,9 @@ function M.open(opts)
         p.on = vim.deepcopy(p.was)
         changed()
       end,
-      "back to what was ticked when this opened",
+      "restore the initial selection",
     },
-    { k.quit, close, "close" },
+    { k.quit, close, "close the window" },
   }
   require("nemeton.detail").bind(M.buf, bindings, k.help, " " .. opts.title .. " ")
   for _, key in ipairs({ k.toggle, k.toggle_alt }) do

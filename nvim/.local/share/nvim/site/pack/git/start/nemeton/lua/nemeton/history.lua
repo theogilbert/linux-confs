@@ -267,23 +267,23 @@ local function show(i)
         function()
           show(at + 1)
         end,
-        "the commit before this one",
+        "show the previous (older) commit",
       },
       {
         k.newer,
         function()
           show(at - 1)
         end,
-        "the commit after this one",
+        "show the next (newer) commit",
       },
       {
         k.browser,
         function()
           browse(commits[at])
         end,
-        "open this commit on GitLab",
+        "open the commit in the browser",
       },
-      { k.quit, close_patch, "close this patch" },
+      { k.quit, close_patch, "close the patch" },
     }
     detail.bind(M.patch, bindings, k.help, " the patch ")
   else
@@ -368,21 +368,21 @@ function M.open(bufnr, first, last)
         M.close()
         back()
       end,
-      "close",
+      "close the history",
     },
     {
       k.show,
       function()
         show(vim.api.nvim_win_get_cursor(M.win)[1])
       end,
-      "what this commit did to the file",
+      "show the changes made by the commit",
     },
     {
       k.browser,
       function()
         browse(under_cursor())
       end,
-      "open the commit under the cursor on GitLab",
+      "open the commit in the browser",
     },
   }
   detail.bind(M.buf, bindings, k.help, " history ")

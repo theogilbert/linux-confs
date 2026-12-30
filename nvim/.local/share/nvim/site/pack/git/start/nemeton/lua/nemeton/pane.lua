@@ -812,14 +812,14 @@ function M.open(at)
       function()
         session.goto_thread(thread_at(), to_source)
       end,
-      "go to the code this is about",
+      "go to the code of this thread",
     },
-    { k.reply, on_thread(edit.reply), "reply to the thread here" },
+    { k.reply, on_thread(edit.reply), "reply to the thread under the cursor" },
     -- The one verb here that is about the thread rather than about a
     -- comment in it: an argument is settled as a whole.
-    { k.resolve, on_thread(edit.resolve), "resolve the thread, or reopen it" },
+    { k.resolve, on_thread(edit.resolve), "resolve or reopen the thread" },
     -- ...or hand it on: the forge's "create issue to resolve thread".
-    { k.issue, on_thread(edit.issue), "file an issue to follow the thread up, resolving it" },
+    { k.issue, on_thread(edit.issue), "create a follow-up issue and resolve the thread" },
     -- The comment under the cursor, not one picked out of a list: this
     -- window draws the whole conversation, so the reader is already
     -- pointing at the one they mean, and a picker offered to somebody
@@ -841,8 +841,8 @@ function M.open(at)
       end),
       "delete the comment under the cursor",
     },
-    { k.follow, follow.here, "follow what is under the cursor" },
-    { k.who, who.show, "who reacted, when, what commit, where a link goes" },
+    { k.follow, follow.here, "follow the link or reference under the cursor" },
+    { k.who, who.show, "show details: reactions, exact time, commit or link target" },
     -- On the comment under the cursor, like the two above it: the
     -- whole conversation is drawn here, so the reader is already
     -- pointing at the one they mean.
@@ -872,8 +872,8 @@ function M.open(at)
   -- opened from -- which shows it, on the way -- and the reading stays
   -- where the reader is.
   for _, walk in ipairs({
-    { config.keys.session.next, 1, "the next thread owed an answer" },
-    { config.keys.session.prev, -1, "the previous one" },
+    { config.keys.session.next, 1, "go to the next thread" },
+    { config.keys.session.prev, -1, "go to the previous thread" },
   }) do
     table.insert(bindings, {
       walk[1],
@@ -893,19 +893,19 @@ function M.open(at)
     {
       k.filter,
       choose_walk,
-      "what the walk stops at: the merge request's own conversations, resolved ones",
+      "choose which threads next and previous stop at",
     },
     {
       k.refresh,
       function()
         session.refresh()
       end,
-      "refetch",
+      "refresh from GitLab",
     },
     -- Not `M.close`: the pane is what "expanded" means while it is on,
     -- so the key that puts it away is the key that folds the
     -- conversations back into the gutter.
-    { k.quit, session.toggle_expanded, "put the conversations away" },
+    { k.quit, session.toggle_expanded, "close the thread pane" },
   })
   require("nemeton.detail").bind(M.buf, bindings, k.help, " the conversation ")
 

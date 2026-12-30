@@ -496,7 +496,7 @@ function M.open(job)
   end
 
   local bindings = {
-    { k.quit, close, "close this log" },
+    { k.quit, close, "close the log" },
     -- A running job has more of it every second, and this is the one
     -- window here whose subject is still being written.
     {
@@ -504,7 +504,7 @@ function M.open(job)
       function()
         load()
       end,
-      "refetch the log",
+      "refresh the log",
     },
     -- From the log, because the log is where you learn the failure was
     -- the runner's and not the code's. The tab follows the run it
@@ -523,7 +523,7 @@ function M.open(job)
           load()
         end)
       end,
-      "run this job again, after asking",
+      "retry the job (asks first)",
     },
     {
       k.browser,
@@ -532,7 +532,7 @@ function M.open(job)
           follow.browse(job.web_url)
         end
       end,
-      "open this job on GitLab",
+      "open the job in the browser",
     },
   }
   detail.bind(M.buf, bindings, k.help, " log ")

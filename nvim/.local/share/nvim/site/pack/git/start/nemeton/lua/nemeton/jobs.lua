@@ -128,9 +128,9 @@ function M.open(back)
         M.close()
         back()
       end,
-      "close",
+      "close the list",
     },
-    { k.refresh, load, "refetch" },
+    { k.refresh, load, "refresh from GitLab" },
     -- In a tab, and this window is left standing in the one it was
     -- opened from: a log is read against the list of jobs it came out
     -- of, and closing the tab is how you get back to it.
@@ -142,7 +142,7 @@ function M.open(back)
           require("nemeton.trace").open(job)
         end
       end,
-      "what this job printed",
+      "show the job's log",
     },
     -- Asked about first, as everything here that spends somebody's
     -- runner is; and the list fetched again after, because the job
@@ -158,7 +158,7 @@ function M.open(back)
           load()
         end)
       end,
-      "run the job under the cursor again, after asking",
+      "retry the job (asks first)",
     },
     {
       k.browser,
@@ -169,7 +169,7 @@ function M.open(back)
           follow.browse(url)
         end
       end,
-      "open the job under the cursor on GitLab",
+      "open the job in the browser",
     },
   }
   detail.bind(M.buf, bindings, k.help, " jobs ")

@@ -482,8 +482,8 @@ function M.open(focus, back)
   local bindings = {
     -- What the word under the cursor points at -- a link, a commit, the
     -- person a comment is calling on. See `comments.follow`.
-    { k.follow, follow.here, "follow what is under the cursor" },
-    { k.who, who.show, "who reacted, when, what commit, where a link goes" },
+    { k.follow, follow.here, "follow the link or reference under the cursor" },
+    { k.who, who.show, "show details: reactions, exact time, commit or link target" },
     -- `q` puts the cursor back where it was; the keys below that
     -- close this window are on their way somewhere and must not.
     {
@@ -492,7 +492,7 @@ function M.open(focus, back)
         M.close()
         back()
       end,
-      "close",
+      "close the window",
     },
     -- Into the code for a thread on a line, and into the pane for one
     -- on none: half of what this window lists has no code to be read
@@ -513,24 +513,24 @@ function M.open(focus, back)
         M.close()
         require("nemeton.pane").read(thread)
       end,
-      "read this, beside the code or in the pane",
+      "open the thread, beside its code if it has any",
     },
     {
       k.add,
       function()
         M.add("note")
       end,
-      "a comment on the merge request",
+      "new comment on the merge request",
     },
     {
       k.thread,
       function()
         M.add("thread")
       end,
-      "a thread on the merge request",
+      "new thread on the merge request",
     },
-    { k.reply, M.reply, "reply to the thread here" },
-    { k.edit, M.edit, "edit a comment in the thread here" },
+    { k.reply, M.reply, "reply to the thread under the cursor" },
+    { k.edit, M.edit, "edit the comment under the cursor" },
     {
       k.delete,
       function()
@@ -543,7 +543,7 @@ function M.open(focus, back)
           require("nemeton.edit").delete(thread, render, note_at())
         end
       end,
-      "delete a comment in the thread here",
+      "delete the comment under the cursor",
     },
     -- Closed first, as for a reply: the form is a float of its own,
     -- and this one under it is in the way of the issue it opens on.
@@ -556,7 +556,7 @@ function M.open(focus, back)
           require("nemeton.edit").issue(thread)
         end
       end,
-      "file an issue to follow the thread up, resolving it",
+      "create a follow-up issue and resolve the thread",
     },
     {
       k.link,
@@ -574,7 +574,7 @@ function M.open(focus, back)
           render()
         end)
       end,
-      "refetch",
+      "refresh from GitLab",
     },
   }
   require("nemeton.detail").bind(M.buf, bindings, k.help, " comments ")

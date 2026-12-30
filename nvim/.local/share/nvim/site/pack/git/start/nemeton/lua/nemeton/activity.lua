@@ -459,7 +459,7 @@ function M.open(back)
         M.close()
         back()
       end,
-      "close",
+      "close the activity list",
     },
     {
       k.browser,
@@ -473,7 +473,7 @@ function M.open(back)
           follow.browse(url)
         end
       end,
-      "open it on GitLab",
+      "open the event in the browser",
     },
     { k.follow, follow.here, "follow the link, sha or reference under the cursor" },
     -- The commit or the address under the cursor where there is one,
@@ -492,9 +492,9 @@ function M.open(back)
           hover.popup(e, lines, hls)
         end
       end,
-      "the event under the cursor whole, or the commit, link or time",
+      "show the full event, or details of the commit, link or time",
     },
-    { k.refresh, load, "refetch" },
+    { k.refresh, load, "refresh from GitLab" },
   }
   detail.bind(M.buf, bindings, k.help, " activity ")
 

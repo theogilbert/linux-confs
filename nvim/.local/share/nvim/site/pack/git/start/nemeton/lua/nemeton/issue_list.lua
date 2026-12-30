@@ -428,16 +428,16 @@ end
 -- left column is coloured by the search's own reading of it, so the
 -- float cannot draw a filter the box would not.
 local SYNTAX = {
-  { "proxy socket", "every word, anywhere in the same issue" },
-  { '"keep alive"', "a phrase, whole" },
-  { "-retry", "without the word" },
-  { "label:bug", "a label" },
-  { 'label:"needs docs"', "one with a space in it" },
-  { "-label:wip", "without it; any filter takes a -" },
-  { "assignee:@me", "assigned to you; none, any, or a name" },
-  { "author:alice", "written by alice, or @me" },
-  { "state:closed", "over the list's state; opened, all" },
-  { "#12", "that issue, whatever its state" },
+  { "proxy socket", "issues containing all of these words" },
+  { '"keep alive"', "issues containing this exact phrase" },
+  { "-retry", "issues not containing this word" },
+  { "label:bug", "issues with this label" },
+  { 'label:"needs docs"', "quote a label that contains spaces" },
+  { "-label:wip", "exclude a label; - negates any filter" },
+  { "assignee:@me", "assigned to you; or a username, none, any" },
+  { "author:alice", "created by alice; or @me" },
+  { "state:closed", "closed issues; or opened, all" },
+  { "#12", "issue number 12, open or closed" },
 }
 
 --- What a search can say, in a float over the box.
@@ -464,10 +464,10 @@ function M.syntax()
   end
   table.insert(chunks, { { "" } })
   table.insert(chunks, {
-    { " Every word must be in the issue: the title, a label, the", "NemetonMeta" },
+    { " Words are searched in titles, labels, descriptions and", "NemetonMeta" },
   })
   table.insert(chunks, {
-    { " description or a comment. Smartcase. |nemeton-issues-search|", "NemetonMeta" },
+    { " comments. Smartcase. See |nemeton-issues-search|", "NemetonMeta" },
   })
   local lines, hls = threads.flatten(chunks, 0)
   local width = 0
@@ -587,7 +587,7 @@ function M.search()
         function()
           require("nemeton.prompt").over(M.syntax)
         end,
-        "what a search can say",
+        "show the search syntax",
       },
     },
     at = { row = math.max(row - 3, 0), col = g.col, width = g.width },
@@ -665,13 +665,13 @@ local function bind()
     end
   end
   local bindings = {
-    { k.select, open_as(nil), "open it" },
-    { k.tab, open_as("tab"), "open it in a tab" },
-    { k.split, open_as("split"), "open it in a split, its comments under it" },
-    { k.vsplit, open_as("vsplit"), "open it in a split beside" },
-    { k.search, M.search, "search: words, phrases, label: assignee: author: state:" },
-    { k.description, M.toggle_preview, "what it says, under the list" },
-    { k.state, choose_state, "open ones, closed ones, or both, ticked in a float" },
+    { k.select, open_as(nil), "open the issue" },
+    { k.tab, open_as("tab"), "open the issue in a new tab" },
+    { k.split, open_as("split"), "open the issue in a horizontal split" },
+    { k.vsplit, open_as("vsplit"), "open the issue in a vertical split" },
+    { k.search, M.search, "search issues" },
+    { k.description, M.toggle_preview, "toggle the description pane" },
+    { k.state, choose_state, "filter by state: open, closed or both" },
     {
       k.create,
       function()
@@ -679,7 +679,7 @@ local function bind()
         back()
         require("nemeton.issue_create").open()
       end,
-      "file one",
+      "new issue",
     },
     {
       k.browser,
@@ -689,14 +689,14 @@ local function bind()
           follow.browse(i.web_url)
         end
       end,
-      "open on GitLab",
+      "open the issue in the browser",
     },
     {
       k.refresh,
       function()
         sync(true)
       end,
-      "ask the forge what changed, every comment compared",
+      "refresh from GitLab, comments included",
     },
     {
       k.quit,

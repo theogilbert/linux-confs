@@ -653,42 +653,42 @@ local function bind(entry)
       function()
         require("nemeton.issue_comments").toggle(entry)
       end,
-      "what has been said under it, in a pane beside it",
+      "toggle the comments pane",
     },
     {
       k.describe,
       function()
         M.describe(entry)
       end,
-      "rewrite its description",
+      "edit the description",
     },
     {
       k.retitle,
       function()
         M.retitle(entry)
       end,
-      "give it a new title",
+      "edit the title",
     },
     {
       k.labels,
       function()
         M.labels(entry)
       end,
-      "its labels, ticked on and off",
+      "edit the labels",
     },
     {
       k.assignees,
       function()
         M.assignees(entry)
       end,
-      "who it is assigned to",
+      "edit the assignees",
     },
     {
       k.close,
       function()
         M.close_or_reopen(entry)
       end,
-      "close it, or reopen it, after asking",
+      "close or reopen the issue (asks first)",
     },
     {
       k.browser,
@@ -697,27 +697,27 @@ local function bind(entry)
           follow.browse(entry.view.web_url)
         end
       end,
-      "open it on GitLab",
+      "open the issue in the browser",
     },
     {
       k.refresh,
       function()
         M.refresh(entry)
       end,
-      "refetch",
+      "refresh from GitLab",
     },
     {
       k.follow,
       follow.here,
       "follow the link under the cursor",
     },
-    { k.who, require("nemeton.who").show, "what the #12 or !7 under the cursor is called" },
+    { k.who, require("nemeton.who").show, "show the title of the #12 or !7 under the cursor" },
     {
       k.quit,
       function()
         close(entry)
       end,
-      "close it, and its comments",
+      "close the window and its comments pane",
     },
   }
   detail.bind(entry.buf, bindings, k.help, (" #%d "):format(entry.subject.iid))

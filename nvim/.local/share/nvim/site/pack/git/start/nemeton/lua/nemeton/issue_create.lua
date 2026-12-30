@@ -293,9 +293,9 @@ function M.open(opts)
           edit[name]()
         end
       end,
-      "change the field under the cursor",
+      "edit the field under the cursor",
     },
-    { k.submit, submit, "file the issue" },
+    { k.submit, submit, "create the issue" },
     {
       k.discard,
       function()
@@ -303,7 +303,7 @@ function M.open(opts)
         state.form = form(slot)
         draw()
       end,
-      "throw away what has been typed",
+      "reset the form",
     },
     {
       k.quit,
@@ -311,7 +311,7 @@ function M.open(opts)
         M.close()
         back()
       end,
-      "close it, keeping what is typed",
+      "close and keep the form for later",
     },
   }
   detail.bind(M.buf, bindings, k.help, " new issue ")

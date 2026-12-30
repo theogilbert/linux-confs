@@ -319,7 +319,7 @@ function M.open(opts)
     {
       k.keep,
       submit,
-      posts and "post this comment" or "keep this comment for the review",
+      posts and "post the comment" or "save the comment as a draft",
       mode = { "n", "i" },
     },
   }
@@ -327,7 +327,7 @@ function M.open(opts)
     table.insert(bindings, {
       k.post,
       finish(second),
-      posts and "keep this comment for the review instead" or "post this comment now",
+      posts and "save the comment as a draft instead" or "post the comment now",
       mode = { "n", "i" },
     })
   end
@@ -341,11 +341,15 @@ function M.open(opts)
       function()
         insert_block(window, buf, require("nemeton.threads").suggestion_body(opts.suggest))
       end,
-      "suggest a change to these lines (insert mode)",
+      "insert a suggestion block (insert mode)",
       mode = "i",
     })
   end
-  table.insert(bindings, { k.cancel, close, "discard this comment" })
+  table.insert(bindings, {
+    k.cancel,
+    close,
+    root and "close and keep the text for later" or "close and discard the text",
+  })
   require("nemeton.detail").bind(buf, bindings, k.help, " composer keys ")
 
   -- `:w` too -- writing is what the muscle memory does in a buffer that

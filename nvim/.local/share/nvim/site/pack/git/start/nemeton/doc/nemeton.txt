@@ -459,21 +459,21 @@ a question -- an open merge request. On one that is merged or closed
 they are history, the three columns are empty, and the queue is drawn
 without asking the forge anything.
 
-    <CR>            check this one out and load its threads
-    c               the commits of the row under the cursor
-    d               what it says it is for
-    p               what CI made of it, job by job
-    a               everything that has happened to it, newest first --
-                    the activity window's rows |nemeton-activity-window|
-    s               opened, merged, closed: any of them, ticked in a float
+    <CR>            check out the merge request and start the review
+    c               toggle the commits pane
+    d               toggle the description pane
+    p               toggle the CI jobs pane
+    a               toggle the activity pane, newest first: the
+                    activity window's rows |nemeton-activity-window|
+    s               filter by state: open, merged or closed
                     |nemeton-checklist-window|
-    ]               another page of them, under the ones on the screen
-    +               open one of your own, for the branch you are on
-    m               merge it without opening it, after asking; again to
-                    take back one waiting on its pipeline
-    r               refetch
-    o               open it on GitLab
-    q               close
+    ]               load more merge requests
+    +               new merge request for the current branch
+    m               merge when the pipeline succeeds, or cancel that
+                    (asks first)
+    r               refresh from GitLab
+    o               open the merge request in the browser
+    q               close the list
     g?              all of the above, in a float
 
 `m` asks the forge how the merge request stands before it asks you, since
@@ -658,24 +658,25 @@ page draws it and as a comment is: a link as its words, a code span
 without its backticks, emphasis as weight, a table ruled
 |nemeton-markdown|.
 
-    x               approve it, or take the approval back
-    gs              send every comment kept unsent
-    t               every thread on it, whole
-    a               everything that has happened to it
+    x               approve, or revoke your approval
+    gs              publish all draft comments
+    t               show all comments
+    a               show the activity
                     |nemeton-activity-window|
-    p               what CI did, job by job
-    m               merge it, after asking; again to take that back
-    c               close it, or reopen it, after asking
-    e               change its title, draft, target, labels,
+    p               show the CI jobs
+    m               merge when the pipeline succeeds, or cancel that
+                    (asks first)
+    c               close or reopen the merge request (asks first)
+    e               edit its title, draft, target, labels,
                     reviewers or description |nemeton-create-window|
-    o               open it on GitLab
-    r               refetch it: its pipeline, approvals and diff
-    <C-]>           follow the link, sha or reference under the
+    o               open the merge request in the browser
+    r               refresh its pipeline, approvals and diff
+    <C-]>           follow the link, commit or reference under the
                     cursor in the description |nemeton-follow|; on
                     the CI status, what `p` does
-    K               where the link under the cursor goes; on the CI
-                    status, its stages and jobs
-    q               close
+    K               show the target of the link under the cursor; on
+                    the CI status, its stages and jobs
+    q               close the window
     g?              all of the above, in a float
 
 `t`, `a`, `p` and `e` open their window in place of this one, and `q` in it
@@ -724,18 +725,19 @@ THE ISSUES                                             *nemeton-issues-window*
 float where the merge request queue is, with its keys where the two do
 the same thing:
 
-    <CR>            open it, where `issues.open` says |nemeton-issue-window|
-    <C-t>           open it in a tab
-    <C-x>           open it in a horizontal split, its comments under it
-    <C-v>           open it in a vertical split, its comments beside it
-    /               search, narrowing the list as you type
-    d               what it says, under the list
-    s               open ones, closed ones, or both, ticked in a float
+    <CR>            open the issue, where `issues.open` says
+                    |nemeton-issue-window|
+    <C-t>           open the issue in a new tab
+    <C-x>           open the issue in a horizontal split, comments below
+    <C-v>           open the issue in a vertical split, comments beside
+    /               search issues, narrowing the list as you type
+    d               toggle the description pane, under the list
+    s               filter by state: open, closed or both
                     |nemeton-checklist-window|
-    +               file one |nemeton-issue-create-window|
-    o               open it on GitLab
-    r               ask the forge what changed, every comment compared
-    q               close
+    +               new issue |nemeton-issue-create-window|
+    o               open the issue in the browser
+    r               refresh from GitLab, comments included
+    q               close the list
     g?              all of the above, in a float
 
 One row an issue: its number, its title, who has it -- the first
@@ -759,15 +761,17 @@ there `g?` (`keys.issue_list.search_help`) shows the table below in a
 float; `q` closes that, and the cursor is back in the box. The words are the forge's filter
 bar's, so a filter learned there works here:
 
-    proxy socket        every word, anywhere in the same issue
-    "keep alive"        a phrase, whole
-    -retry              without the word
-    label:bug           a label; `label:"needs docs"` for one with a space
-    -label:wip          without it
-    assignee:@me        assigned to you; `assignee:none`, `assignee:any`
-    author:alice        written by alice, or `author:@me`
-    state:closed        overrides the list's state; `state:all`
-    #12                 that issue, whatever its state
+    proxy socket        issues containing all of these words
+    "keep alive"        issues containing this exact phrase
+    -retry              issues not containing this word
+    label:bug           issues with this label; quote one that contains
+                        spaces: `label:"needs docs"`
+    -label:wip          exclude a label; `-` negates any filter
+    assignee:@me        assigned to you; or a username, `none`, `any`
+    author:alice        created by alice; or `author:@me`
+    state:closed        closed issues, whatever `s` is set to; or
+                        `state:opened`, `state:all`
+    #12                 issue number 12, open or closed
 
 A word is looked for in the title, the labels, the description and every
 comment, smartcase -- regardless of case unless it has a capital in it
@@ -797,18 +801,19 @@ setting (`glab config set host ...`) -- and the title names the forge
 it asked. A row is the kind of to-do, what it is about
 (`group/proj!12`), its title, who, and how long ago.
 
-    <CR>            open it: a merge request or an issue of the
+    <CR>            open the to-do: a merge request or an issue of the
                     repository you are in opens here, the way the queue
                     and the issue list open one; anything else on GitLab
-    p               what it says -- on a mention, the comment that named
-                    you -- in a float
-    d               mark it done
-    f               one kind at a time: review, mentions, assigned,
+    p               show the text of the to-do in a float: on a mention,
+                    the comment that named you
+    d               mark the to-do as done
+    f               cycle the filter: review, mentions, assigned,
                     build, other, and all again -- skipping the kinds
                     with nothing in them
-    o               open it on GitLab, at the comment where there is one
-    r               ask again
-    q               close
+    o               open the to-do in the browser, at the comment
+                    where there is one
+    r               refresh from GitLab
+    q               close the list
     g?              these keys
 
 The kinds are GitLab's `action_name`s, grouped: review is a review or
@@ -874,30 +879,29 @@ then and asks only for your unsent comments on this repository's -- `r` asks aga
 all of them. A first opening whose calls did not all land asks again
 the next time.
 
-    <CR>            open it: one of the repository you are in opens
-                    here, anything else on GitLab
-    j k             the next merge request, and the one before, however
+    <CR>            open the merge request: one of the repository you
+                    are in opens here, anything else on GitLab
+    j k             go to the next or previous merge request, however
                     many lines each is on
-    i               narrow the rows as you type, see below
-    f               what it shows, ticked in a float: which ways in,
-                    and open, closed or both |nemeton-checklist-window|
-    s               sort it: by when it last moved, when it was last
-                    pointed at you, or when it was opened; newest or
-                    oldest first |nemeton-checklist-window|
-    d               what the row under the cursor says it is for, in a
-                    pane under the list that follows the cursor; `d`
-                    again closes it
-    a               everything that has happened to it, newest first, in
-                    the same pane: the activity window's rows
+    i               search merge requests as you type, see below
+    f               filter by your involvement, and by state: open,
+                    closed or both |nemeton-checklist-window|
+    s               change the sort order: by when it last moved, when it
+                    was last pointed at you, or when it was opened;
+                    newest or oldest first |nemeton-checklist-window|
+    d               toggle the description pane, under the list; it
+                    follows the cursor
+    a               toggle the activity pane, newest first, in the same
+                    place: the activity window's rows
                     |nemeton-activity-window|, whichever project it is
                     of; `a` again closes it, `d` turns it over
     <C-d> <C-u>     scroll that pane, from the list
-    o               open it on GitLab
-    r               ask again about the row under the cursor: the merge
+    o               open the merge request in the browser
+    r               refresh the row under the cursor: the merge
                     request, your part in it, your unsent comments and
                     its activity; the rest of the list is left as it is
-    R               ask again about every row
-    q               close
+    R               refresh all merge requests
+    q               close the list
     g?              these keys
 
 It is several calls, drawn as each lands; the title ends in `…` until
@@ -940,13 +944,13 @@ is ticked on its own; one of a group -- newest first, oldest first --
 lets the rest of its group go. Every tick is applied as it is made, to
 the window behind it.
 
-    <Space>, <CR>   tick the line under the cursor, or untick it; in
+    <Space>, <CR>   toggle the option under the cursor; in
                     visual mode, every box selected -- all ticked if
                     any was not, all let go otherwise
-    >               tick every box
-    <               untick every box
-    r               back to what was ticked when it opened
-    q, <Esc>        close
+    >               select all options
+    <               deselect all options
+    r               restore the initial selection
+    q, <Esc>        close the window
     g?              these keys
 
 AN ISSUE OF YOUR OWN                             *nemeton-issue-create-window*
@@ -958,10 +962,10 @@ cursor sits on and `<CR>` changes, the title in a prompt, the labels
 and the assignees on a line with the rest searched as they are typed
 |nemeton-names-prompt|, the description in the composer.
 
-    <CR>            change the field under the cursor
-    <C-s>           file it
-    X               throw away what has been typed
-    q               close it; what is typed is here again next time
+    <CR>            edit the field under the cursor
+    <C-s>           create the issue
+    X               reset the form
+    q               close and keep the form for later
     g?              all of the above, in a float
 
 What the forge answers with is the issue that was filed, so that is
@@ -999,17 +1003,17 @@ requests about it, and how many comments are under it -- and then the
 description, drawn as the merge request's is. The keys are the merge request window's
 wherever the two do the same thing:
 
-    c               its comments, in a pane beside it; again to close
-    e               rewrite its description, in the composer
-    R               give it a new title
-    l               its labels |nemeton-names-prompt|
-    a               who it is assigned to, the same way
-    x               close it, or reopen it, after asking
-    o               open it on GitLab
-    r               refetch it
+    c               toggle the comments pane
+    e               edit the description, in the composer
+    R               edit the title
+    l               edit the labels |nemeton-names-prompt|
+    a               edit the assignees, the same way
+    x               close or reopen the issue (asks first)
+    o               open the issue in the browser
+    r               refresh from GitLab
     <C-]>           follow the link under the cursor in the description
                     |nemeton-follow|
-    K               what the `#12` or `!7` under the cursor is called
+    K               show the title of the `#12` or `!7` under the cursor
     q               close the tab, back to the one it was opened from;
                     or the split and its comments, back to the window
     g?              all of the above, in a float
@@ -1019,16 +1023,18 @@ placed and sized as the review's pane is (`comments.expand`,
 `pane_width`, `pane_height`), every thread whole, with the comments
 window's keys acting on the comment under the cursor:
 
-    r               reply to the thread here
-    a               a comment on the issue, on its own
-    t               a thread on the issue, that people can answer
+    r               reply to the thread under the cursor
+    a               new comment, on its own
+    t               new thread, that people can answer
     e               edit the comment under the cursor
-    d               delete it, after asking
+    d               delete the comment under the cursor (asks first)
     +               react to it, or take a reaction back
-    K               who reacted, when, what commit, where a link goes
-    <C-]>           follow what is under the cursor |nemeton-follow|
+    K               show details: reactions, exact time, commit or link
+                    target
+    <C-]>           follow the link or reference under the cursor
+                    |nemeton-follow|
     <leader>mL      a link to the comment under the cursor, copied
-    R               refetch
+    R               refresh from GitLab
     q               close the pane; the issue stays
     g?              all of the above, in a float
 
@@ -1060,19 +1066,21 @@ THE COMMENTS                                            *nemeton-notes-window*
 the merge request, in one place: the ones on code, by file and line,
 then the ones that are about no line at all.
 
-    <CR>            read it: beside its code, or in the pane
-    r               reply to it
-    a               write a comment on the merge request
-    t               start a thread, one that can be resolved
+    <CR>            open the thread, beside its code if it has any
+    r               reply to the thread under the cursor
+    a               new comment on the merge request
+    t               new thread, one that can be resolved
     e               edit the comment under the cursor
-    d               delete it, after asking
-    I               file an issue to follow the thread up, resolving
-                    it, as the pane's `I` does
-    <C-]>           follow what is under the cursor |nemeton-follow|
-    K               who reacted, when, what commit, where a link goes
+    d               delete the comment under the cursor (asks first)
+    I               create a follow-up issue and resolve the thread, as
+                    the pane's `I` does
+    <C-]>           follow the link or reference under the cursor
+                    |nemeton-follow|
+    K               show details: reactions, exact time, commit or link
+                    target
     <leader>mL      a link to it, on the clipboard
-    R               refetch
-    q               close
+    R               refresh from GitLab
+    q               close the window
     g?              all of the above, in a float
 
 The same keys as the every-thread window below, because it is the same
@@ -1118,17 +1126,19 @@ EVERY THREAD                                     *nemeton-conversation-window*
 
 `:Nemeton conversation`. All of it, to read rather than to walk.
 
-    <CR>            go to the code this thread is about
-    r               reply
+    <CR>            go to the code of this thread
+    r               reply to the thread under the cursor
     e               edit the comment under the cursor
-    d               delete it, after asking
-    I               file an issue to follow the thread up, resolving
-                    it, as the pane's `I` does
-    <C-]>           follow what is under the cursor |nemeton-follow|
-    K               who reacted, when, what commit, where a link goes
+    d               delete the comment under the cursor (asks first)
+    I               create a follow-up issue and resolve the thread, as
+                    the pane's `I` does
+    <C-]>           follow the link or reference under the cursor
+                    |nemeton-follow|
+    K               show details: reactions, exact time, commit or link
+                    target
     <leader>mL      a link to the comment under the cursor, copied
-    R               refetch
-    q               close
+    R               refresh from GitLab
+    q               close the window
     g?              all of the above, in a float
 
 THE PANE                                                 *nemeton-pane-window*
@@ -1226,28 +1236,30 @@ The heads inside the block are trimmed the same way -- the commit, then
 the date, and the name of who said it only when dropping both was not
 enough.
 
-    <CR>            go to the code this thread is about
-    r               reply
+    <CR>            go to the code of this thread
+    r               reply to the thread under the cursor
     e               edit the comment under the cursor
-    d               delete it, after asking
-    x               resolve the thread, or reopen it
-    I               file an issue to follow the thread up, in the issue
-                    form filled the way GitLab's "create issue to
+    d               delete the comment under the cursor (asks first)
+    x               resolve or reopen the thread
+    I               create a follow-up issue, in the issue form
+                    filled the way GitLab's "create issue to
                     resolve thread" fills it -- titled after the merge
                     request, the opening comment quoted and linked --
                     and resolve the thread as it is filed
-    <C-]>           follow what is under the cursor |nemeton-follow|
+    <C-]>           follow the link or reference under the cursor
+                    |nemeton-follow|
     +               react to the comment under the cursor
-    K               who reacted, when, what commit, where a link goes
+    K               show details: reactions, exact time, commit or link
+                    target
     <leader>mL      a link to the comment under the cursor, copied
-    f               what ]r stops at, ticked in a float: the merge
+    f               choose which threads ]r and [r stop at: the merge
                     request's own conversations, resolved ones, only
                     the ones you started -- the
                     header says which ("]r open", "]r all · code"),
                     and whether what is waiting on you goes first
-    R               refetch
-    q               fold the conversations away
-    ]r  [r          the next thread owed an answer, and the previous
+    R               refresh from GitLab
+    q               close the thread pane
+    ]r  [r          go to the next or previous thread
     g?              all of the above, in a float
 
 `<CR>` lands the way `]r` lands |nemeton-mappings-session|: on the
@@ -1407,15 +1419,15 @@ where what it says starts, past the ages and the names.
     <C-]>           follow the sha of a pushed commit, or a link or a
                     reference in what was said, as in a comment
                     |nemeton-follow|
-    K               the event under the cursor whole: when to the
+    K               show the full event under the cursor: when to the
                     second, where, and all of what was said, every
                     commit of a push, the title's words that went and
                     came, or a diff of the description against the
                     version before it -- and on a sha the commit, on a
                     link its address, on the age the time to the
                     second |nemeton-reactions|
-    o               open the one under the cursor on GitLab
-    r               refetch
+    o               open the event in the browser
+    r               refresh from GitLab
     q               back to the merge request's window
     g?              all of the above, in a float
 
@@ -1440,11 +1452,11 @@ pipeline, its stage, its status and how long it took. The head pipeline
 is asked for again each time, so a push since the review opened shows
 the build it started.
 
-    <CR>            what the job under the cursor printed
-    R               run it again, after asking
-    o               open the job under the cursor on GitLab
-    r               refetch
-    q               close
+    <CR>            show the job's log
+    R               retry the job (asks first)
+    o               open the job in the browser
+    r               refresh from GitLab
+    q               close the list
     g?              all of the above, in a float
 
 A JOB'S LOG                                               *nemeton-log-window*
@@ -1461,9 +1473,10 @@ front of you, and the heading follows the job's status until it stops.
 A cursor at the end stays at the end as the log grows; one anywhere
 else is left where it is.
 
-    R               refetch -- a running job has more of it every second
-    <C-r>           run the job again, after asking, and follow the new run
-    o               open the job on GitLab
+    R               refresh the log -- a running job has more of it
+                    every second
+    <C-r>           retry the job (asks first), and follow the new run
+    o               open the job in the browser
     q               close the tab
     g?              all of the above, in a float
 
@@ -1490,9 +1503,9 @@ reviewer asks about the line the merge request did not change, and
 open: the history is the checkout's, and the forge's copy of it would
 be a round trip to read what is already on the disk.
 
-    <CR>            what the commit under the cursor did to the file
-    o               open the commit under the cursor on GitLab
-    q               close
+    <CR>            show the changes made by the commit
+    o               open the commit in the browser
+    q               close the history
     g?              all of the above, in a float
 
 `<CR>` opens the patch, as a diff, in a tab of its own like a job's log
@@ -1501,9 +1514,9 @@ history (`2/17`). From inside it the history is stepped through without
 going back to the list: down the list is back in time, and the two keys
 move the way the eye would on it.
 
-    J               the commit before this one
-    K               the commit after it
-    o               open this commit on GitLab
+    J               show the previous (older) commit
+    K               show the next (newer) commit
+    o               open the commit in the browser
     q               close the tab
     g?              all of the above, in a float
 
@@ -1556,10 +1569,10 @@ is the same fact about the same branch. The count is git's,
 `<target>` where it is not, because the merge request whose diff GitLab
 would answer with does not exist yet.
 
-    <CR>            change the field under the cursor
-    <C-s>           open the merge request
-    r               ask CI and git again
-    X               throw away what has been typed
+    <CR>            edit the field under the cursor
+    <C-s>           create the merge request
+    r               refresh the pipeline and diff information
+    X               reset the form
     q               close it
     g?              all of the above, in a float
 
@@ -1752,10 +1765,9 @@ compare against. The answer from last time is kept on disk beside the
 merge request list and handed back at once; the forge is asked again once
 per session, so only a repository never asked about waits on it.
 
-    <C-s>  or  :w   keep it for the review (send it, on a reply)
-    <C-p>           post it to the merge request now (keep it, on a
-                    reply)
-    <C-b>           (insert mode) a suggestion block over the lines
+    <C-s>  or  :w   save it as a draft (post it, on a reply)
+    <C-p>           post it now (save it as a draft, on a reply)
+    <C-b>           (insert mode) insert a suggestion block over the lines
                     this is about
     <C-x><C-o>      the people you can put an `@` in front of
     q               close it; what is in it is here again next time
@@ -2247,9 +2259,9 @@ checked out and no review opened to read it. In the float
                     |:Nemeton| open does -- and go to the thread there,
                     in a window with a file in it rather than the
                     issue's tab
-    o               open the comment on GitLab
-    <C-]>           follow what is under the cursor
-    q, <Esc>        close
+    o               open the comment in the browser
+    <C-]>           follow the link or reference under the cursor
+    q, <Esc>        close the window
     g?              all of the above, in a float
 
 An issue's description is drawn as a comment is, so `<C-]>` there

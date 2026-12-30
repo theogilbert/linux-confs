@@ -2,6 +2,48 @@
 
 What changed each week for users of this Neovim configuration and its plugins.
 
+## Week of 2026-12-28
+
+### New plugins
+
+- **Agent list** (relay): follow and message several conversations at once, from the answers pane.
+  - `<leader>rA` or `gl` in the answers shows it, in place of the conversation. `gl` used to open the conversation picker, which stays on `<leader>rl`.
+  - Each agent shows whether it is working or waiting on you, when it last answered, and how much it runs in the background (`· 3 in background`).
+  - `j` and `k`, or `1`-`9`, choose the current agent. Its first and last prompts are shown at the bottom.
+  - `i` types a message to it while the list stays up, `<CR>` opens its conversation, `gn` starts a new one and `Q` ends it.
+
+### Features
+
+- **relay**:
+  - `/btw <question>` asks Claude something on the side, even while it is working:
+    - The answer comes in a small window above the prompt, and stays out of the conversation.
+    - `/btw` alone enters that window, to scroll or copy; `<Esc>` in the answers closes it.
+  - Subagents:
+    - A subagent's tool calls and report are folded under its own line in the answers.
+    - Permission questions say which subagent is asking.
+    - With no answer being written, `<C-c>` stops what runs in the background.
+  - When Claude asks you questions:
+    - `]q` and `[q` go between them, to look ahead or change an answer. They are sent once all are answered.
+    - "Type something else…" opens a box at the bottom, with the question still in sight. `<Esc>` goes back to the options.
+  - Conversation names are shortened in the header, so more of them fit.
+- **nemeton**:
+  - `]r` and `[r` now go to the next and previous thread. `]m` and `[m` are back to moving between methods during a review.
+  - In the thread pane, `f` has a new "Only the ones I started" box, to go through your own threads only.
+  - `<leader>ma` can comment on a single commit of the merge request, from a file shown at that commit by uatis (e.g. `:UatisShow`).
+  - The involved list:
+    - Each merge request takes several lines, so its title is no longer cut. `j` and `k` go from one to the next.
+    - It shows how many comments you have not sent yet, e.g. `2 unsent`.
+    - Reopening it is immediate: it keeps its content for the session.
+    - `r` now refreshes only the merge request under the cursor, and `R` all of them.
+  - The key help (`g?`) is worded more plainly in every window.
+
+### Bug fixes
+
+- **relay**: when a subagent left in the background finishes, what Claude says next is shown as its own section, instead of being lost or taken for the answer to your next message. Permissions it asks for meanwhile are put to you instead of refused.
+- **nemeton**:
+  - Threads are placed on the right line when the merge request removes lines starting with `--`, such as Lua or SQL comments.
+  - A request to GitLab that comes back empty is tried again, instead of leaving its data missing.
+
 ## Week of 2026-12-21
 
 ### Features

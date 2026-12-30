@@ -184,8 +184,55 @@ function Session:context(ev)
   end
 end
 
+--- `question` answered aside (claude's own `/btw`): from the
+--- conversation as it stands, a turn running or not, and with no part
+--- in either. `history` is `{ question, answer }` for each asked aside
+--- before. `on_done(err, text)` once, unless stopped with the function
+--- returned.
+function Session:side(question, history, on_done)
+  self.requests = self.requests + 1
+  local id = "relay-" .. self.requests
+  self.sides[id] = on_done
+  self:write({
+    type = "control_request",
+    request_id = id,
+    request = {
+      subtype = "side_question",
+      question = question,
+      history = #history > 0 and vim.tbl_map(function(h)
+        return { question = h.question, response = h.answer }
+      end, history) or nil,
+    },
+  })
+  return function()
+    if self.sides[id] then
+      self.sides[id] = nil
+      self:write({ type = "control_cancel_request", request_id = id })
+    end
+  end
+end
+
+-- What claude answers a control request of relay's with: only a side
+-- question's is waited for.
+function Session:responded(r)
+  local on_done = self.sides[r.request_id]
+  if not on_done then
+    return
+  end
+  self.sides[r.request_id] = nil
+  local said = type(r.response) == "table" and r.response.response
+  if r.subtype == "success" and type(said) == "string" then
+    on_done(nil, said)
+  else
+    on_done(type(r.error) == "string" and r.error or "no answer")
+  end
+end
+
 -- One event off stdout, while a turn is running.
 function Session:event(ev)
+  if ev.type == "control_response" then
+    return self:responded(type(ev.response) == "table" and ev.response or {})
+  end
   -- A message sent mid-turn that the turn ended without: claude answers
   -- it as a turn of its own, whose events wait for relay to give it
   -- one (`send` with `written`).
@@ -587,6 +634,11 @@ function Session:gone(why)
   for _, id in ipairs(vim.tbl_keys(self.tasks)) do
     self:task_over(id, { status = "stopped" })
   end
+  local sides = self.sides
+  self.sides = {}
+  for _, on_done in pairs(sides) do
+    on_done(why)
+  end
 end
 
 function Session:close()
@@ -615,6 +667,8 @@ function M.start(cmd, opts)
     steers = {},
     stderr = {},
     granted = {},
+    -- The side questions not answered yet, by their request's id.
+    sides = {},
     -- The tasks running, by their id, how many of them in the
     -- background, and what those over since the last turn were for.
     tasks = {},

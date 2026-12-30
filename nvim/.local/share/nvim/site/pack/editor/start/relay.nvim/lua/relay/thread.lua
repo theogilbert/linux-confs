@@ -352,30 +352,36 @@ function Thread:lists(name)
   return self:alive() and vim.tbl_contains(self.agent.info.commands or {}, name)
 end
 
--- The side question in `text` relay answers itself: `/btw` where the
--- agent has none.
-function Thread:aside_of(text)
-  local q = text:match("^%s*/btw%s+(.-)%s*$")
-  if q and not self:lists("btw") then
-    return q
+--- A side question (`/btw`), answered from the conversation so far and
+--- kept out of it: never sent again, nor saved. By the agent, where it
+--- is running and can (claude), else by a one-off request without tools
+--- (`relay.backend`). Asked while an answer is still coming, too.
+--- `before` is `{ question, answer }` for each asked aside before.
+--- `on_done(err, text)` once, unless stopped with the function returned.
+function Thread:aside(question, before, on_done)
+  local stop
+  local function one_off()
+    local turns = vim.list_extend(vim.list_extend({}, self.turns), before)
+    stop =
+      require("relay.backend").run(prompt.btw(self.ctx, turns, question), on_done, { quiet = true })
   end
-end
-
--- `/btw` where the agent has none (copilot over ACP): a side question
--- answered by a one-off request (`relay.backend`, no tools) with the
--- conversation so far, and kept out of it -- never sent again, nor
--- saved. Asked while an answer is still coming, too.
-function Thread:aside(question, section)
-  table.insert(self.sections, section)
-  self.last = section
-  require("relay.backend").run(prompt.btw(self.ctx, self.turns, question), function(err, text)
-    if err then
-      section.fail(err)
-    else
-      section.done(text)
+  local agent = self.agent
+  if self:alive() and agent.side then
+    stop = agent:side(question, before, function(err, text)
+      -- A claude too old for it, or that cannot now.
+      if err and agent:alive() then
+        return one_off()
+      end
+      on_done(err, text)
+    end)
+  else
+    one_off()
+  end
+  return function()
+    if stop then
+      stop()
     end
-  end)
-  return true
+  end
 end
 
 function Thread:model(name, section)
@@ -659,10 +665,6 @@ function Thread:ask(question, section, attach, display, opts)
   local model = question:match("^%s*/model%s*(.-)%s*$")
   if model and self:can_pick_model() then
     return self:model(model, section)
-  end
-  local aside = self:aside_of(question)
-  if aside then
-    return self:aside(aside, section)
   end
   -- Typed while the agent waits on the user to allow a tool or an
   -- edit: the answer to it, a refusal with the message as why, which

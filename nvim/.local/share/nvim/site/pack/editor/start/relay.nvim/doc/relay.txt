@@ -123,16 +123,17 @@ last answered, a spinner before one working and `!` before one waiting
 on you, and after its name how many
 subagents and commands it runs in the background (`· 3 in background`),
 while it does. The one highlighted is the current one, which `j`, `k`, `<Up>`
-and `<Down>` change: what is asked goes to it, and the list stays up
-meanwhile. Its first and last prompts are at the bottom of the pane,
+and `<Down>` change, and `1` to `9` by its number: what is asked goes to
+it, and the list stays up meanwhile. Its first and last prompts are at the bottom of the pane,
 under a rule, up to three lines of each, coloured as in the answers and
 in bold until answered. `i` (or `r`, `a`, `o`) types a message to it,
 each agent keeping what was typed for it unsent, `<CR>` shows its
 conversation, `gn` starts a new one, `<S-Tab>` changes its mode, `Q`
 ends it, `q` closes the pane and `g?` lists the keys. Colours:
 `RelayAgentCurrent`, `RelayAgentWorking`, `RelayAgentWaiting`,
-`RelayAgentAge`, `RelayAgentPrompt`, `RelayAgentLabel`,
-`RelayAgentRule`.
+`RelayAgentNumber`, `RelayAgentFork` (the `⑂` of a fork),
+`RelayAgentTasks` (what runs in the background), `RelayAgentAge`,
+`RelayAgentPrompt`, `RelayAgentLabel`, `RelayAgentRule`.
 
 An answer stopped (`<C-c>`, |:RelayCancel|) keeps what it had said,
 under `relay: cancelled`, the question and all of it in a grey with
@@ -372,13 +373,21 @@ where it says (`3x`), or `/model <name>` straight to one.
 `/sandbox [mode]` to claude is relay's (|:RelaySandbox|): claude's own
 needs its terminal.
 
-`/btw <question>` goes to an agent that lists it; otherwise relay
-answers it itself (copilot over ACP): a one-off request to the
-backend's `cmd`, without tools, with the conversation so far. The
-answer is kept out of the conversation, never resent nor saved, and set
-apart from it (`btw · apart from the conversation` under the question,
-the background `RelayAside`). It can be asked while an answer is
-still coming.
+                                                                  *relay-btw*
+`/btw <question>` asks something aside, as in Claude Code: the answer
+comes in a small window docked between the answers and the prompt, and
+neither is part of the conversation, sent again or saved. It can be
+asked while an answer is still coming, which goes on undisturbed.
+`<Esc>` in the answers closes it (and gives it up while it is coming),
+as `q` does in it; `/btw` alone goes into it, to scroll or copy. Another
+`/btw` takes its place, the agent told of the ones before until it is
+closed. Each conversation has its own. claude answers from the
+conversation itself; for an agent that cannot (copilot over ACP), or one
+not running, relay makes a one-off request to the backend's `cmd`,
+without tools, with the conversation so far. An agent that lists `/btw`
+itself is sent it. Colours: `RelayAside`, `RelayAsideBorder`,
+`RelayAsideTitle`, `RelayAsideQuestion`, `RelayAsideWaiting`,
+`RelayAsideError`.
 
 A message sent to a conversation while it is still answering (a reply,
 |:RelayAsk|, |:RelayEdit|, |:RelaySend|) is queued: it shows under the

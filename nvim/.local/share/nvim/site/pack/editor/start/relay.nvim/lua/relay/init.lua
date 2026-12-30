@@ -95,8 +95,8 @@ local ongoing, post, propose
 -- Relay's own slash commands, as its commands are, wherever typed:
 -- `/resume [id]` (`:RelayResume`), `/new [message]` (`:RelayNew`) and
 -- `/close` (`:RelayClose`), `/fork [message]` (`:RelayFork`), `/rename
--- [name]` (`:RelayRename`), `/sandbox [mode]` (`:RelaySandbox`). What
--- runs the one typed, or nil.
+-- [name]` (`:RelayRename`), `/sandbox [mode]` (`:RelaySandbox`), and
+-- `/btw <question>`. What runs the one typed, or nil.
 local function own_command(typed)
   local id = typed:match("^%s*/resume%s*(%S*)%s*$")
   if id then
@@ -126,6 +126,14 @@ local function own_command(typed)
   if sandbox then
     return function()
       require("relay.sandbox").pick(sandbox)
+    end
+  end
+  -- An agent that lists `/btw` is sent it.
+  local aside = typed:match("^%s*/btw%s+(.-)%s*$") or typed:match("^%s*/btw%s*$") and ""
+  local th = aside and ongoing()
+  if aside and not (th and th:lists("btw")) then
+    return function()
+      M.btw(aside)
     end
   end
   if typed:match("^%s*/close%s*$") then
@@ -331,12 +339,9 @@ function post(th, text, shown, opts)
   if opts.icon and opts.icon ~= "" then
     display = opts.icon .. " " .. display
   end
-  -- A side question relay answers apart is shown apart.
-  local aside = th:aside_of(text) ~= nil
   local section = require("relay.answer").start(display, {
     pasted = shown and require("relay.answer").pastes_of(shown, text),
-    label = aside and "btw · apart from the conversation" or opts.label,
-    aside = aside,
+    label = opts.label,
     file = opts.file,
     line = opts.line,
     origin = opts.origin,
@@ -749,8 +754,8 @@ function M.chat(first, last, message)
     -- The conversation shown goes on, whatever began it, one from
     -- before a restart once the user says so.
     local going = ongoing()
-    -- Neither `/clear` nor `/btw` picks the conversation up.
-    local idle = vim.trim(text) == "/clear" or text:match("^%s*/btw%s")
+    -- `/clear` does not pick the conversation up.
+    local idle = vim.trim(text) == "/clear"
     if going and going.restored and not idle then
       return settle(going, function()
         go(text, shown)
@@ -824,6 +829,31 @@ function M.new(message)
     return
   end
   M.chat(nil, nil, message)
+end
+
+-- `question` answered aside from the conversation shown, in a window
+-- docked above the prompt (`relay.btw`); without one, into that window.
+function M.btw(question)
+  local answer = require("relay.answer")
+  if question == "" then
+    local win = require("relay.btw").win()
+    if win then
+      -- After the prompt it was typed in has been left.
+      return vim.schedule(function()
+        if vim.api.nvim_win_is_valid(win) then
+          vim.api.nvim_set_current_win(win)
+        end
+      end)
+    end
+    return notify("/btw <question>: asked aside from the conversation")
+  end
+  require("relay.trust").ensure(function()
+    local conv = answer.current()
+    if answer.pane(0) == -1 then
+      answer.show(conv)
+    end
+    require("relay.btw").ask(conv, answer.latest_thread(), question)
+  end)
 end
 
 -- A fork of the conversation shown, to go on with apart from it, shown

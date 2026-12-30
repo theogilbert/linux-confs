@@ -53,7 +53,6 @@ local DRAW_MS, LATEST_MS = 100, 250
 local refs_ns = vim.api.nvim_create_namespace("relay.answer.refs")
 -- The icon before a prompt (`answer.icons`), in its action's colour.
 local icons_ns = vim.api.nvim_create_namespace("relay.answer.icons")
-local aside_ns = vim.api.nvim_create_namespace("relay.answer.aside")
 local ICON_GROUPS = { ask = "RelayIconAsk", edit = "RelayIconEdit" }
 
 local hl = require("common.hl")
@@ -116,9 +115,6 @@ hl.define({
   RelayChangeModified = { link = "Changed" },
   RelayChangeDeleted = { link = "Removed" },
   RelayChangeReverted = { link = "Comment" },
-  -- A side question (`/btw`) and its answer, apart from the
-  -- conversation.
-  RelayAside = { link = "ColorColumn" },
   -- How long an answer took, under it; what the account has left, in
   -- the winbar.
   RelayFooter = { link = "Comment" },
@@ -626,6 +622,7 @@ local function make()
     extra = {
       { key = "zo zc za", desc = "open, close, toggle the tool call or thinking under the cursor" },
       { key = "zR zM", desc = "open, close them all" },
+      { key = "<Esc>", desc = "close the answer to a /btw" },
     },
   }
   -- The reply key and the insert keys on one line: `r or i a o I A O`.
@@ -2226,8 +2223,18 @@ function M.bar()
   return vim.api.nvim_buf_get_lines(bar.buf, 0, -1, false), bar.buf
 end
 
--- The rows at the bottom of `pane` that the bar and the question typed
--- cover.
+-- The bar, and over it the answer to a side question (`relay.btw`).
+-- The rows of each.
+local function place_docked(tab)
+  local rows = place_bar(tab)
+  local pane = M.pane(tab)
+  local conv = pane ~= -1 and M.selected(tab) or nil
+  local top = pane ~= -1 and text_rows(pane) - draft_rows(tab, pane) - rows or 0
+  return rows, require("relay.btw").place(tab, pane, conv, top)
+end
+
+-- The rows at the bottom of `pane` that the bar, a side answer and the
+-- question typed cover.
 local function covered(pane)
   local tab = vim.api.nvim_win_get_tabpage(pane)
   local bar = bars[tab]
@@ -2236,7 +2243,7 @@ local function covered(pane)
       and vim.api.nvim_win_is_valid(bar.win)
       and vim.api.nvim_win_get_height(bar.win)
     or 0
-  return rows + draft_rows(tab, pane)
+  return rows + require("relay.btw").rows(tab) + draft_rows(tab, pane)
 end
 
 -- Empty lines under the last answer, as many as the bar and the
@@ -2253,13 +2260,13 @@ local function make_room(buf)
   if pane == -1 or vim.api.nvim_win_get_buf(pane) ~= buf then
     return
   end
-  local rows = place_bar(tab)
+  local rows, aside = place_docked(tab)
   local last = vim.api.nvim_buf_line_count(buf) - 1
   local text = vim.api.nvim_buf_get_lines(buf, last, last + 1, false)[1]
-  if rows > 0 and text == "" then
+  if rows > 0 and aside == 0 and text == "" then
     rows = rows - 1
   end
-  rows = rows + draft_rows(tab, pane)
+  rows = rows + aside + draft_rows(tab, pane)
   local under = {}
   for _ = 1, rows do
     table.insert(under, { { " ", "Normal" } })
@@ -2280,7 +2287,7 @@ local function room_here()
   if pane ~= -1 then
     make_room(vim.api.nvim_win_get_buf(pane))
   else
-    place_bar(vim.api.nvim_get_current_tabpage())
+    place_docked(vim.api.nvim_get_current_tabpage())
   end
 end
 local room_group = vim.api.nvim_create_augroup("relay.answer.room", { clear = true })
@@ -2339,6 +2346,24 @@ function clear_of_draft(win)
 end
 
 M.clear_of_draft = clear_of_draft
+
+--- What is docked in this tab's pane placed again, a side answer come
+--- or gone: the line the cursor is on kept above it.
+function M.dock()
+  room_here()
+  local pane = M.pane(0)
+  if pane == -1 or listing() then
+    return
+  end
+  local last = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(pane))
+  if vim.api.nvim_win_get_cursor(pane)[1] == last then
+    vim.api.nvim_win_call(pane, function()
+      vim.cmd("normal! zb")
+    end)
+  else
+    clear_of_draft(pane)
+  end
+end
 
 --- Conversation `buf` made this tab's, as the list of agents goes over
 --- them: the prompt over the list is for it.
@@ -3139,13 +3164,11 @@ end
 --   done(text)     the answer, whole, in place of what streamed
 --   tail()         the row of its last line
 --
--- `about` is `{ label, file, line, origin, waiting, thread, after,
--- aside }`:
+-- `about` is `{ label, file, line, origin, waiting, thread, after }`:
 -- the reference shown under the question (none for a reply), the file
 -- and line `<C-]>` on it goes to, the window it was asked from, what
 -- the request is, the thread it belongs to, the section it follows
--- (the end of the buffer otherwise), whether it is a side question
--- (`/btw`), set apart by its background, and whether it is a turn the
+-- (the end of the buffer otherwise), and whether it is a turn the
 -- agent began by itself (`own`), which moves no cursor but one already
 -- at the end.
 function M.start(question, about)
@@ -3749,24 +3772,6 @@ function M.start(question, about)
     return w ~= -1 and w or (vim.fn.win_findbuf(buf)[1] or -1)
   end
 
-  -- A side question's background, from the question to the end of
-  -- its answer as it stands.
-  local shaded
-  local function shade()
-    local at = about.aside and vim.api.nvim_buf_get_extmark_by_id(buf, quote_ns, quote, {})[1]
-    local row = region()
-    if not at or not row then
-      return
-    end
-    shaded = vim.api.nvim_buf_set_extmark(buf, aside_ns, at, 0, {
-      id = shaded,
-      end_row = math.min(row + count, vim.api.nvim_buf_line_count(buf)),
-      hl_group = "RelayAside",
-      hl_eol = true,
-      priority = 50,
-    })
-  end
-
   -- What `render` last put in the region, `{ lines, hls, folds }`.
   local drawn
   -- How many of `lines` are as they stand in the buffer already, with
@@ -3984,7 +3989,6 @@ function M.start(question, about)
     if not keep then
       keep_at_end(win, row)
     end
-    shade()
     cost = (vim.uv.hrtime() - started) / 1e6
   end
   render(true)
@@ -4052,7 +4056,6 @@ function M.start(question, about)
       priority = 200,
     })
     keep_at_end(win, row)
-    shade()
   end
 
   -- Shown, unless put back from before (`M.replay` shows it once).
@@ -4103,7 +4106,6 @@ function M.start(question, about)
   else
     put_status(true)
   end
-  shade()
 
   local section = {
     buf = buf,

@@ -22,6 +22,7 @@
 :RelayYank	relay.txt	/*:RelayYank*
 relay-agents	relay.txt	/*relay-agents*
 relay-bell	relay.txt	/*relay-bell*
+relay-btw	relay.txt	/*relay-btw*
 relay-changes	relay.txt	/*relay-changes*
 relay-commands	relay.txt	/*relay-commands*
 relay-contents	relay.txt	/*relay-contents*

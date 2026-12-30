@@ -17,6 +17,10 @@ require("common.hl").define({
   RelayAgentCurrent = { link = "Visual" },
   RelayAgentWorking = { link = "DiagnosticInfo" },
   RelayAgentWaiting = { link = "DiagnosticWarn" },
+  RelayAgentNumber = { link = "Number" },
+  -- The `⑂` before the name of a fork.
+  RelayAgentFork = { link = "Special" },
+  RelayAgentTasks = { link = "DiagnosticHint" },
   RelayAgentAge = { link = "Comment" },
   -- Its first and last prompts, at the bottom of the pane.
   RelayAgentPrompt = { link = "RelayQuestion" },
@@ -47,6 +51,14 @@ local function select()
   if buf then
     answer.select(buf)
     M.refresh()
+  end
+end
+
+-- The cursor on agent `i`, made the tab's; nothing where there is none.
+local function go(i)
+  if rows[i] then
+    vim.api.nvim_win_set_cursor(0, { i, 0 })
+    select()
   end
 end
 
@@ -92,6 +104,17 @@ local function draw()
     end
   end
   for i, m in ipairs(marks) do
+    local number, fork = lines[i]:match("^  %d+ ()"), lines[i]:match("^  %d+ ⑂()")
+    vim.api.nvim_buf_set_extmark(list_buf, ns, i - 1, 2, {
+      end_col = number - 2,
+      hl_group = "RelayAgentNumber",
+    })
+    if fork then
+      vim.api.nvim_buf_set_extmark(list_buf, ns, i - 1, number - 1, {
+        end_col = fork - 1,
+        hl_group = "RelayAgentFork",
+      })
+    end
     if m.mark then
       vim.api.nvim_buf_set_extmark(list_buf, ns, i - 1, 0, {
         virt_text = { m.mark },
@@ -102,7 +125,7 @@ local function draw()
     -- What it left running in the background, for as long as it runs.
     if m.tasks > 0 then
       vim.api.nvim_buf_set_extmark(list_buf, ns, i - 1, 0, {
-        virt_text = { { ("· %d in background"):format(m.tasks), "RelayAgentAge" } },
+        virt_text = { { ("· %d in background"):format(m.tasks), "RelayAgentTasks" } },
         virt_text_pos = "eol",
         hl_mode = "combine",
       })
@@ -203,7 +226,17 @@ local function make()
     },
     { keys.hide, answer.hide, "close the window, the conversations kept" },
   }
-  require("common.help").bind(buf, bindings, { title = " relay agents ", prefix = "relay: " })
+  for i = 1, 9 do
+    vim.keymap.set("n", tostring(i), function()
+      go(i)
+    end, { buffer = buf, nowait = true, silent = true, desc = "relay: go to agent " .. i })
+  end
+  require("common.help").bind(buf, bindings, {
+    title = " relay agents ",
+    prefix = "relay: ",
+    -- One row for the nine of them.
+    extra = { { key = "1 … 9", desc = "go to the agent of that number" } },
+  })
   vim.api.nvim_create_autocmd("CursorMoved", {
     buffer = buf,
     callback = function()

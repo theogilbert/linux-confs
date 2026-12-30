@@ -70,8 +70,9 @@ function M.env(name)
 end
 
 -- `on_done(err, text)` is called once, on the main loop. Returns false
--- (having called it) when the request could not start. `opts.quiet`:
--- one the user did not ask for, out of what `cancel` stops.
+-- (having called it) when the request could not start, else what stops
+-- it. `opts.quiet`: one apart from the answers, out of what `cancel`
+-- stops.
 function M.run(prompt, on_done, opts)
   local name = M.current()
   local spec = config.backends[name]
@@ -139,7 +140,10 @@ function M.run(prompt, on_done, opts)
   if not (opts and opts.quiet) then
     running[job] = true
   end
-  return true
+  return function()
+    job.cancelled = true
+    job.handle:kill(15)
+  end
 end
 
 -- Stops every request in flight; each reports "cancelled". Returns how

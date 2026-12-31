@@ -120,6 +120,7 @@ function M.load(t)
     session_id = t.session_id,
     fork_of = t.fork_of,
     forked = t.forked,
+    from = t.from,
     chat = t.chat,
     mode = t.mode or require("relay.permission").mode(),
     -- From before nvim restarted: picked up only when the user says so.
@@ -145,12 +146,45 @@ function M.fork(th)
     sections = {},
     fork_of = th.session_id,
     forked = true,
+    -- The name of the one it was, until its agent is told.
+    from = th:name(),
     chat = th.chat,
     mode = th.mode,
   }, Thread)
   require("relay.history").add(copy)
   require("relay.history").save()
   return copy
+end
+
+-- What it is called: its title, or else what was asked first; `⑂`
+-- before a fork's. Nil with nothing said in it.
+function Thread:name()
+  local id = self.session_id or self.fork_of
+  local name = self.title or id and require("relay.title").get(id)
+  if not name then
+    local first = self.sections[1]
+    local asked = first and first.question or self.entries[1] and self.entries[1].question
+    name = asked and vim.trim((asked:gsub("%s+", " "))) or ""
+  end
+  return name ~= "" and (self.forked and "⑂ " or "") .. name or nil
+end
+
+-- Has its agent go by the conversation's name, where it can: the one
+-- other agents see it by, and send it messages by.
+function Thread:rename()
+  local agent, name = self.agent, self:name()
+  if not (name and self:alive() and agent.rename) then
+    return
+  end
+  name = vim.fn.strcharpart(name, 0, 80)
+  local id = agent.info.session_id
+  if agent.named ~= name then
+    agent.named = name
+    agent:rename(name)
+  end
+  if id then
+    require("relay.title").told(id, name)
+  end
 end
 
 function Thread:alive()
@@ -260,8 +294,8 @@ end
 function Thread:open(opts)
   local agent, err = session.open(self.mode, opts)
   if agent then
-    agent.on_wake = function(finished, early)
-      return self:wake(finished, early)
+    agent.on_wake = function(finished, early, told)
+      return self:wake(finished, early, told)
     end
   end
   return agent, err
@@ -323,6 +357,7 @@ function Thread:forget(section)
   self.ctx = nil
   self.session_id = self:alive() and self.agent.info.session_id or nil
   self.fork_of = nil
+  self.from = nil
   require("relay.history").save()
   for _, s in ipairs(self.sections) do
     if s ~= section and s.remove then
@@ -491,6 +526,18 @@ function Thread:saw(ctx)
   end
 end
 
+-- A message another conversation sent, `{ from, text }`, as the answers
+-- show it: how long it is by its first line, the only one in sight
+-- until it is unfolded.
+local function incoming(m)
+  local first, rest = m.text:match("^([^\n]*)\n(.*)$")
+  if not first then
+    return ("✉ %s: %s"):format(m.from, m.text)
+  end
+  local n = select(2, rest:gsub("\n", "")) + 2
+  return ("✉ %s: %s · %d lines\n%s"):format(m.from, first, n, rest)
+end
+
 -- What a turn's agent reports, written into `section`. `state` is the
 -- turn's: `tooled` once a tool ran, `entry` what the history keeps of it
 -- once it is over, which a subagent of its may still add to.
@@ -500,6 +547,9 @@ function Thread:writes(section, state)
     on_thinking = section.think,
     on_plan = section.plan,
     on_warning = section.warn,
+    on_told = function(message)
+      section.steered(incoming(message), true)
+    end,
     on_tool = function(call)
       state.tooled = true
       section.tool(call)
@@ -598,13 +648,30 @@ end
 
 -- A turn the agent begins by itself, what it left running in the
 -- background being over: a section of its own, under what `finished`
--- was for, and not brought into sight. `early`: before the answer to
+-- was for, and not brought into sight. Or another conversation having
+-- sent it messages, `told`, which are what it is under then. `early`: before the answer to
 -- the last message, sent as it began. Returns its callbacks.
-function Thread:wake(finished, early)
+function Thread:wake(finished, early, told)
   local n = #self.sections - (early and 1 or 0)
   local before = self.sections[n]
   local what = #finished > 0 and table.concat(finished, ", ") or "background work"
   local question = "⚙ " .. what:gsub("%s+", " ")
+  local sent = ("(Your background work is over: %s)"):format(what)
+  if told and #told > 0 then
+    local shown, resent = {}, {}
+    for _, m in ipairs(told) do
+      table.insert(shown, incoming(m))
+      table.insert(
+        resent,
+        ("(A message from another conversation, %s:)\n%s"):format(m.from, m.text)
+      )
+    end
+    if #finished > 0 then
+      table.insert(shown, 1, question)
+      table.insert(resent, 1, sent)
+    end
+    question, sent = table.concat(shown, "\n"), table.concat(resent, "\n\n")
+  end
   local section = require("relay.answer").start(question, {
     thread = self,
     after = before,
@@ -638,7 +705,6 @@ function Thread:wake(finished, early)
       end
     else
       self:show(section, state, snap, err, text, meta)
-      local sent = ("(Your background work is over: %s)"):format(what)
       state.entry = self:keep(section, err, text, sent, {
         question = question,
         sent = sent,
@@ -738,6 +804,12 @@ function Thread:ask(question, section, attach, display, opts)
     message = prompt.resume(self.ctx, self.turns, question, tools, self.mode)
   end
   self.switched = nil
+  -- A fork has all that was said as its own: which of the two it is, it
+  -- can only be told.
+  local from = not command and self.from or nil
+  if from then
+    message = prompt.forked(from, self:name()) .. "\n\n" .. message
+  end
   -- How wide the answers are read: with the first message, and again
   -- once the pane has been resized.
   if not command then
@@ -759,11 +831,15 @@ function Thread:ask(question, section, attach, display, opts)
       return false, err
     end
     self.agent = agent
+    self:rename()
     if resume and agent.on_ready then
       agent:on_ready(function(err2)
         unresumed = err2 ~= nil
       end)
     end
+  end
+  if from then
+    self.from = nil
   end
   -- The project as it was before the turn, to show what it changed
   -- once it is done; looked at again only where a tool ran.
@@ -791,6 +867,9 @@ function Thread:ask(question, section, attach, display, opts)
     end,
     on_done = function(err, text, meta)
       self:over(state)
+      if err and err ~= "cancelled" then
+        self.from = from
+      end
       -- Not picked up: asked again, the conversation resent instead.
       if err and unresumed then
         self.unresumable = resume
@@ -814,6 +893,7 @@ function Thread:ask(question, section, attach, display, opts)
         self.title = nil
       end
       title.carry(before, self.session_id)
+      self:rename()
       if not err and not command and #self.entries == 0 then
         local about = section.label and section.label ~= "" and section.label
         title.ask(
@@ -821,6 +901,7 @@ function Thread:ask(question, section, attach, display, opts)
           (about and ("About " .. about .. ":\n\n") or "") .. question,
           text,
           function()
+            self:rename()
             session.changed()
           end
         )
@@ -942,10 +1023,10 @@ function Thread:steer(question, section, attach, display, opts, plain)
   end
   if self.agent.steer and self.agent:steer(message, taken) then
     opts.written = true
-    section.wait("sent, taken in at the agent's next step")
+    section.wait("sent, taken in at the agent's next step", true)
     return true
   end
-  section.wait("sent once the answer stops")
+  section.wait("sent once the answer stops", true)
   self.agent:cancel()
   return true
 end

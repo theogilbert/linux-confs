@@ -92,6 +92,11 @@ return {
           "stream-json",
           "--verbose",
           "--include-partial-messages",
+          -- What it thinks, summed up: claude leaves it out unless
+          -- asked. A setting rather than its `--thinking-display`,
+          -- which a claude too old to have it would not start with.
+          "--settings",
+          '{"showThinkingSummaries":true}',
         },
         -- Its conversations are saved by claude, as any of its own, so
         -- they can be resumed, here (`:RelayResume`) or with `claude
@@ -414,8 +419,10 @@ return {
     redo = "R",
     -- In the answers buffer: the code block under the cursor (else the
     -- answer's nearest) or a tool's command, into the unnamed
-    -- register; shown at the end of each block's opening fence.
-    copy = "gy",
+    -- register; shown at the end of each block's opening fence. And the
+    -- line of code under the cursor alone. As in render.nvim's reader.
+    copy = "gY",
+    copy_line = "gy",
     -- In the answers buffer: close its window, the conversations kept;
     -- end them all, their agents stopped and nothing kept for the next
     -- session, after asking.

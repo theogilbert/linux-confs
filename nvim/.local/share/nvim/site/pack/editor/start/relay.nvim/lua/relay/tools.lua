@@ -95,6 +95,16 @@ function M.describe(call, opts)
     local what = picked and picked:gsub(",%s*", ", ") or ('"' .. short(input.query, 60) .. '"')
     return { call = "ToolSearch  " .. what, doing = "loading tools" }
   end
+  -- claude writing to another conversation, by its name.
+  if name == "SendMessage" and type(input.to) == "string" then
+    local to = short(input.to, 40)
+    local said = type(input.message) == "string" and input.message or input.summary or ""
+    return {
+      call = ("Tell %s  %s"):format(to, short(said, 60)),
+      doing = "telling " .. to,
+      told = said ~= "" and said or nil,
+    }
+  end
   -- A tool of an MCP server the CLI is configured with:
   -- `mcp__<server>__<tool>`, said as `server · tool`.
   local server, tool = name:match("^mcp__(.-)__(.+)$")
@@ -329,6 +339,8 @@ function M.summary(name, result)
     return "edited"
   elseif name == "Write" then
     return "written"
+  elseif name == "SendMessage" then
+    return "sent"
   end
   local n = count_lines(content)
   if n > 1 then

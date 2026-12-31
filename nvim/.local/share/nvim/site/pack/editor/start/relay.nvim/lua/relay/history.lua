@@ -102,6 +102,7 @@ function M.save()
         session_id = th.session_id,
         fork_of = not th.session_id and th.fork_of or nil,
         forked = th.forked,
+        from = th.from,
         entries = th.entries,
       })
     end

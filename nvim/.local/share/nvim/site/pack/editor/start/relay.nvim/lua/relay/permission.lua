@@ -18,13 +18,15 @@
 --                  still comes here and unsaved changes are kept
 --   "plan"         claude's: it looks around and proposes, changing
 --                  nothing
---   "auto"         claude decides with its own auto mode
+--   "auto"         claude decides with its own auto mode; a call it
+--                  asked about before the switch is given back for it
+--                  to make again
 --
 -- In claude's modes what claude still asks about is put to the user as
 -- in "ask"; an agent without them asks as "ask".
 --
 -- One question at a time: the next waits until the one open is
--- answered.
+-- answered, and is decided on by the mode the conversation is in then.
 local config = require("relay.config")
 
 local M = {}
@@ -260,6 +262,20 @@ local function updated(req, c, lines)
 end
 
 local queue, current = {}, nil
+-- Those put to the user and gone out of sight, by item: a form whose
+-- conversation is no longer the one shown, still to answer once it is
+-- back, the others asked meanwhile.
+local parked = {}
+
+-- Whether `item` comes after one parked of the same conversation.
+local function behind(item)
+  for p in pairs(parked) do
+    if p.session == item.session then
+      return true
+    end
+  end
+  return false
+end
 
 -- Whether `item` is asked here: its conversation's tab is this one, or
 -- gone, or not known; or its answers, which say it waits, are shown
@@ -396,9 +412,22 @@ local function advance()
     table.insert(queue, 1, current)
     current = nil
   end
+  if current and current.started and current.away and current.away() then
+    parked[current] = true
+    current = nil
+  end
+  if not current then
+    for item in pairs(parked) do
+      if not item.away() then
+        parked[item] = nil
+        current = item
+        break
+      end
+    end
+  end
   if not current then
     for i, item in ipairs(queue) do
-      if here(item) then
+      if here(item) and not behind(item) then
         current = table.remove(queue, i)
         break
       end
@@ -477,8 +506,8 @@ function M.deferred()
 end
 
 -- The tab of one that waits gone to, or closed from another, or its
--- answers shown in this one.
-vim.api.nvim_create_autocmd({ "TabEnter", "TabClosed", "BufWinEnter" }, {
+-- answers shown in this one, or those of a form closed.
+vim.api.nvim_create_autocmd({ "TabEnter", "TabClosed", "BufWinEnter", "WinClosed" }, {
   group = vim.api.nvim_create_augroup("relay.permission", { clear = true }),
   callback = function(args)
     if args.event == "TabEnter" or #queue > 0 then
@@ -509,6 +538,7 @@ local function tab_of(req)
 end
 
 local function done(item)
+  parked[item] = nil
   if current == item then
     current = nil
     -- The key that answered it is no reason to hold the next one.
@@ -775,6 +805,13 @@ local function ask(item, question, cb, opts)
       c.cancel()
     end
   end
+  -- Not only this refused: all the agent that asks is doing stopped,
+  -- whichever conversation is shown.
+  if buf and vim.api.nvim_buf_is_valid(buf) then
+    vim.keymap.set("n", "<C-c>", function()
+      require("relay").cancel(item.session)
+    end, { buffer = buf, nowait = true, silent = true, desc = "relay: stop the agent" })
+  end
   return win, buf
 end
 
@@ -1010,8 +1047,14 @@ local function offer_modes(req, item, answer, yes)
   })
 end
 
+-- Told to claude of a call it asked about before the switch to auto.
+local ASK_AGAIN = "Not refused: the user has just switched the conversation to auto mode, which "
+  .. "decides on tool calls itself and was not on yet when this one was made. "
+  .. "Make the same call again."
+
 --- Decides on `req` -- `{ name, kind, title, input, description, diff,
---- agent, mode, edits, turn, session }`, mode the conversation's,
+--- agent, mode, edits, turn, session }`, mode the conversation's when
+--- the call was made (`session.info.mode` the one it is in now),
 --- `edits` set in a turn `:RelayEdit` asked for, `turn` the one running,
 --- held (`relay.session`'s `hold`) only where the user is asked,
 --- `session` the agent asking -- and calls `reply(true,
@@ -1028,9 +1071,26 @@ function M.decide(req, granted, reply)
   local c = change(req)
   -- A turn `:RelayEdit` asked for is not read-only: the edit reviewed,
   -- anything else asked.
-  local mode = req.mode or M.mode()
-  if mode == "read" and req.edits then
-    mode = "ask"
+  local asked_in = req.mode or M.mode()
+  local mode = asked_in
+  -- The conversation's mode now: it may be switched while the call
+  -- waits behind other questions.
+  local function refresh()
+    mode = req.session and req.session.info and req.session.info.mode or mode
+    if mode == "read" and req.edits then
+      mode = "ask"
+    end
+  end
+  refresh()
+  -- Switched to auto since: claude's auto mode decides on a call as it
+  -- is made, so this one goes back to be made again. Not the plan put
+  -- to the user, which has no place out of plan mode.
+  local function outdated()
+    return mode == "auto" and asked_in ~= "auto" and req.name ~= "ExitPlanMode"
+  end
+  if outdated() then
+    reply(false, ASK_AGAIN)
+    return function() end
   end
   local key = grant(req)
   -- Allowed before by the user: for the conversation, or with all that
@@ -1084,13 +1144,15 @@ function M.decide(req, granted, reply)
     if answered then
       return done(item)
     end
+    refresh()
+    if outdated() then
+      return answer(false, ASK_AGAIN)
+    end
     -- By the answer to one asked before it, perhaps.
     if allowed() then
       return answer(true)
     end
     if mode == "read" then
-      -- Switched to auto, this call, which claude asked about before
-      -- its own auto mode could decide on it, is asked as in ask.
       return offer_modes(req, item, answer, function(id)
         mode = id
         item.run()
@@ -1128,8 +1190,8 @@ function M.decide(req, granted, reply)
 end
 
 --- Puts the agent's questions to the user (claude's AskUserQuestion,
---- `req.input` its input) as a form (`relay.question`), in turn with
---- the other questions, the turn held meanwhile so that nothing queued
+--- `req.input` its input) as a form (`relay.question`) docked in the
+--- answers, in turn with the other questions, the turn held meanwhile so that nothing queued
 --- is sent before it is answered. `reply(true, input)` with the input
 --- and the answers, `reply(false, why)` where the form is dismissed;
 --- whatever the mode, a question being no tool that changes anything.
@@ -1155,12 +1217,18 @@ function M.question(req, reply)
       return done(item)
     end
     M.stop_typing()
-    item.dismiss = require("relay.question").open(req.input, who(req), function(answers)
+    local question = require("relay.question")
+    local th = req.session and require("relay.history").holding(req.session)
+    local conv = th and th.answers or require("relay.answer").current()
+    item.away = function()
+      return question.away(conv)
+    end
+    item.dismiss = question.open(req.input, who(req), function(answers)
       if not answers then
         return answer(false, "The user dismissed the question without answering.")
       end
       answer(true, { questions = req.input.questions, answers = answers })
-    end)
+    end, conv)
   end
   item.withdraw = function(why)
     if answered then
@@ -1185,6 +1253,21 @@ function M.question(req, reply)
   end
 end
 
+-- What the user is asked, or is to be: put to them or not yet.
+local function asked()
+  local items = vim.list_extend(vim.tbl_keys(parked), { current })
+  return vim.list_extend(items, queue)
+end
+
+--- Withdraws all that `session`, stopped, asks of the user.
+function M.stop(session)
+  for _, item in ipairs(asked()) do
+    if item.session == session then
+      item.withdraw("The turn was stopped.")
+    end
+  end
+end
+
 --- Refuses what `session` is waiting on the user for, telling it
 --- `message` the user typed meanwhile as why: the agent reads it in
 --- the turn, as Claude Code's "tell it what to do instead". Only once
@@ -1193,7 +1276,7 @@ end
 --- anything was refused.
 function M.refuse(session, message)
   local items, seen = {}, false
-  for _, item in ipairs(vim.list_extend(current and { current } or {}, queue)) do
+  for _, item in ipairs(asked()) do
     if item.session == session then
       table.insert(items, item)
       seen = seen or item.started == true

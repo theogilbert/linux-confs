@@ -16,7 +16,8 @@
 --     main loop, `on_done(err, text, { duration, tokens })`; false
 --     (having called none) when a turn is already running. What the
 --     account has left goes to `relay.usage` as it is reported.
---   cancel()   stops the turn running, keeping the conversation
+--   cancel()   stops the turn running and what was left running in
+--              the background, keeping the conversation
 --   close()    ends the process
 --   alive()    whether it is still running
 --   busy()     whether a turn is running
@@ -41,8 +42,7 @@ local kinds = {
   acp = "relay.session.acp",
 }
 
--- Every session still open, so `:RelayCancel` and leaving the editor
--- can reach them.
+-- Every session still open, so leaving the editor can reach them.
 local open = {}
 
 -- The backend's session spec, or nil when it has none.
@@ -270,17 +270,16 @@ function M.heard(turn)
   end
 end
 
--- Stops the turns running in every session, and where none is, what it
--- left running in the background; how many there were.
-function M.cancel()
-  local n = 0
-  for s in pairs(open) do
-    if s:busy() or s.background and s:background() > 0 then
-      s:cancel()
-      n = n + 1
-    end
+-- Stops all that session `s` is doing: its turn, its subagents and what
+-- runs in the background, what it asks of the user withdrawn. Whether
+-- it was doing something.
+function M.cancel(s)
+  if not s:busy() and not (s.background and s:background() > 0) then
+    return false
   end
-  return n
+  s:cancel()
+  require("relay.permission").stop(s)
+  return true
 end
 
 --- The sessions open.

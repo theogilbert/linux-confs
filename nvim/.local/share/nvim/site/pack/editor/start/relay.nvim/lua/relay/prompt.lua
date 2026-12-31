@@ -454,6 +454,17 @@ function M.width(columns, again)
   ) .. "columns that fit it, and put long text in a list instead."
 end
 
+-- Put before the first message of a fork, whose agent has what was said
+-- as if it had been said to it: that it is one, of the conversation
+-- `from`, and its own `name`.
+function M.forked(from, name)
+  return (
+    '(This conversation is a fork, named "%s", of the conversation "%s". All that was said '
+    .. "before this message was said there, by you and to you; that conversation goes on "
+    .. "without you, and neither sees what is said in the other from here on.)"
+  ):format(name or "fork", from)
+end
+
 -- Put before the next message when the user has switched mode since
 -- the last: what the agent may do now.
 function M.switched(mode, tools)

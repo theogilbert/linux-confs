@@ -51,7 +51,9 @@ function Session:can_use_tool(id, r)
     description = r.description,
     agent = "claude",
     task = name,
-    mode = self.info.mode,
+    -- As it was when the call was made: of several made at once claude
+    -- asks about one after the other, a mode switched in between.
+    mode = self.called[r.tool_use_id or ""] or self.info.mode,
     edits = turn.edits,
     turn = turn,
     session = self,
@@ -75,7 +77,7 @@ end
 
 --- How many tasks (subagents, commands) it runs in the background.
 function Session:background()
-  return self:alive() and self.running or 0
+  return self:alive() and #self.running or 0
 end
 
 -- A task over, as `info` (`{ status, report, tools, duration }`) says:
@@ -95,7 +97,14 @@ end
 -- over, and those left running in the background.
 function Session:task(ev)
   if ev.subtype == "background_tasks_changed" then
-    self.running = type(ev.tasks) == "table" and #ev.tasks or 0
+    self.running = {}
+    for _, t in ipairs(type(ev.tasks) == "table" and ev.tasks or {}) do
+      table.insert(self.running, t.task_id)
+    end
+    -- One started as the turn was being stopped.
+    if self.turn and self.turn.cancelled then
+      self:stop_tasks()
+    end
     require("relay.session").changed()
   elseif ev.subtype == "task_started" and ev.task_id and type(ev.tool_use_id) == "string" then
     local owner = self.owners[ev.tool_use_id] or self.turn
@@ -138,12 +147,15 @@ end
 -- The model's reply begun in the main conversation. Claude goes on by
 -- itself when a task in the background is over: a message of the
 -- user's is echoed before its reply, so a reply to none is a turn of
--- claude's own, which `on_wake(finished, early)` gives callbacks for,
+-- claude's own, which `on_wake(finished, early, told)` gives callbacks for,
 -- `finished` what the tasks over since were for. `early`: a message was
 -- sent as it began, whose turn waits for this one.
+-- So it does when another conversation has sent it a message, `told`
+-- (`{ from, text }` each, see `Session:event`).
 function Session:reply_begun()
   local turn = self.turn
-  if turn and (turn.own or turn.taken or turn.cancelled or not self.tasked) then
+  local moved = self.tasked or #self.told > 0
+  if turn and (turn.own or turn.taken or turn.cancelled or not moved) then
     self.finished = {}
     return
   end
@@ -152,8 +164,28 @@ function Session:reply_begun()
   end
   local finished = self.finished
   self.finished = {}
+  local told = self.told
+  self.told = {}
   self.waiting, self.turn = turn, nil
-  self:begin(self.on_wake(finished, turn ~= nil)).own = true
+  self:begin(self.on_wake(finished, turn ~= nil, told)).own = true
+end
+
+-- The message another claude session sent (its `SendMessage`) where `ev`
+-- is one taken in, `{ from, text }`: `from` the name of that session.
+local function from_peer(ev)
+  if ev.type ~= "user" or type(ev.origin) ~= "table" or ev.origin.kind ~= "peer" then
+    return nil
+  end
+  local said = require("relay.image").text_of((ev.message or {}).content) or ""
+  local function plain(s)
+    return (s:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&amp;", "&"))
+  end
+  local tag, text = said:match("<cross%-session%-message([^>]*)>(.-)</cross%-session%-message>")
+  local name = tag and tag:match('from%-name="([^"]*)"')
+  return {
+    from = name and name ~= "" and plain(name) or "another session",
+    text = vim.trim(plain(text or said)),
+  }
 end
 
 -- How much of the model's context the conversation fills, from a
@@ -240,6 +272,17 @@ function Session:event(ev)
     table.insert(self.carry, ev)
     return
   end
+  -- Taken into the turn running, or what claude goes on by itself with.
+  local peer = from_peer(ev)
+  if peer then
+    local running = self.turn
+    if not (running and (running.own or running.taken)) then
+      table.insert(self.told, peer)
+    elseif running.on_told then
+      running.on_told(peer)
+    end
+    return
+  end
   -- The call of the subagent it comes from; nil for claude itself.
   local parent = type(ev.parent_tool_use_id) == "string" and ev.parent_tool_use_id or nil
   if ev.type == "stream_event" and not parent and (ev.event or {}).type == "message_start" then
@@ -299,6 +342,22 @@ function Session:event(ev)
   end
   if ev.type == "system" then
     self:task(ev)
+  end
+  local blocks = type(ev.message) == "table" and ev.message.content
+  for _, c in ipairs(type(blocks) == "table" and blocks or {}) do
+    if type(c) == "table" and c.type == "tool_use" and c.id then
+      -- Those of one message are all decided on by the mode it was
+      -- begun in, the ones written after a switch too.
+      local id, by = ev.message.id, parent or ""
+      local begun = self.messages[by]
+      if not (begun and id and begun.id == id) then
+        begun = { id = id, mode = self.info.mode }
+        self.messages[by] = begun
+      end
+      self.called[c.id] = begun.mode
+    elseif type(c) == "table" and c.type == "tool_result" and c.tool_use_id then
+      self.called[c.tool_use_id] = nil
+    end
   end
   -- A subagent's calls are told to the turn that started it, over or
   -- not.
@@ -539,6 +598,7 @@ function Session:begin(cbs)
     asking = {},
     on_text = cbs.on_text,
     on_thinking = cbs.on_thinking,
+    on_told = cbs.on_told,
     on_tool = cbs.on_tool,
     on_tool_done = cbs.on_tool_done,
     on_held = cbs.on_held and function(yes)
@@ -558,7 +618,7 @@ function Session:begin(cbs)
   local turn = self.turn
   turn.expire = vim.schedule_wrap(function()
     if self.turn == turn then
-      self:cancel()
+      self:interrupt()
       turn.cancelled = false
       -- What is still to come of it is no turn of claude's own.
       self.dropped = true
@@ -569,22 +629,41 @@ function Session:begin(cbs)
   return turn
 end
 
--- Claude's interrupt: the turn ends in an error result and the process
--- stays, with what was said so far. With no turn running, it stops the
--- tasks in the background.
-function Session:cancel()
-  if not self.turn and self:background() == 0 then
-    return
-  end
-  if self.turn then
-    self.turn.cancelled = true
-  end
+-- A request of relay's to claude, whose answer is not waited for.
+function Session:request(request)
   self.requests = self.requests + 1
   self:write({
     type = "control_request",
     request_id = "relay-" .. self.requests,
-    request = { subtype = "interrupt" },
+    request = request,
   })
+end
+
+-- Claude's interrupt: the turn ends in an error result and the process
+-- stays, with what was said so far. Its subagents are stopped with it,
+-- a command left in the background is not.
+function Session:interrupt()
+  if self.turn then
+    self.turn.cancelled = true
+  end
+  self:request({ subtype = "interrupt" })
+end
+
+-- Stops each task in the background, a subagent's own too.
+function Session:stop_tasks()
+  for _, id in ipairs(self.running) do
+    self:request({ subtype = "stop_task", task_id = id })
+  end
+end
+
+-- All it is doing stopped: the turn, the subagents and what they or
+-- claude left running in the background.
+function Session:cancel()
+  if not self.turn and self:background() == 0 then
+    return
+  end
+  self:interrupt()
+  self:stop_tasks()
 end
 
 function Session:alive()
@@ -610,14 +689,15 @@ function Session:set_mode(id)
     return false
   end
   self.info.mode = id
-  self.requests = self.requests + 1
-  self:write({
-    type = "control_request",
-    request_id = "relay-" .. self.requests,
-    request = { subtype = "set_permission_mode", mode = CLAUDE_MODES[id] },
-  })
+  self:request({ subtype = "set_permission_mode", mode = CLAUDE_MODES[id] })
   require("relay.session").changed()
   return true
+end
+
+-- The name it goes by among the sessions running, which another one
+-- sends it a message by.
+function Session:rename(name)
+  self:request({ subtype = "rename_session", title = name })
 end
 
 function Session:busy()
@@ -627,7 +707,7 @@ end
 -- The process gone, for `why`: with it the turn, the one waiting for it
 -- and the tasks.
 function Session:gone(why)
-  self.running = 0
+  self.running = {}
   while self.turn do
     self:finish(why)
   end
@@ -669,13 +749,20 @@ function M.start(cmd, opts)
     granted = {},
     -- The side questions not answered yet, by their request's id.
     sides = {},
-    -- The tasks running, by their id, how many of them in the
+    -- The tasks running, by their id, the ids of those in the
     -- background, and what those over since the last turn were for.
     tasks = {},
-    running = 0,
+    running = {},
     finished = {},
+    -- What other sessions have sent it since the last turn.
+    told = {},
     -- The turn each subagent was started in, by its call's id.
     owners = {},
+    -- The mode each call not over yet was made in, by its id, and the
+    -- last message with calls in it, `{ id, mode }`, by the subagent's
+    -- call it is of ("" for claude's own).
+    called = {},
+    messages = {},
     info = { agent = opts.agent or "claude", model = opts.model, mode = opts.mode or "read" },
   }, Session)
   local pending = ""

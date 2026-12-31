@@ -158,7 +158,7 @@ end
 --- title }`, `first` what was asked first, `title` the few words naming
 --- it where there are some: the user's, relay's, Claude Code's.
 function M.list()
-  local named = require("relay.title").all()
+  local named, told = require("relay.title").all(), require("relay.title").named()
   local out = {}
   for _, file in ipairs(vim.fn.glob(M.dir() .. "/*.jsonl", false, true)) do
     local stat = vim.uv.fs_stat(file)
@@ -184,7 +184,8 @@ function M.list()
         id = id,
         time = stat and stat.mtime.sec or 0,
         first = first,
-        title = custom or named[id] or ai,
+        -- One relay gave it is not the user's.
+        title = custom ~= told[id] and custom or named[id] or ai,
       })
     end
   end

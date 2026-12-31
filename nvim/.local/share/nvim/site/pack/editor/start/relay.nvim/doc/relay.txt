@@ -116,6 +116,19 @@ one waiting on you; where the names do not fit, the others go by their
 numbers alone. Colours: `RelayHeader`, `RelayHeaderCurrent`,
 `RelayHeaderOther`, `RelayHeaderWorking`, `RelayHeaderWaiting`.
 
+                                                            *relay-messages*
+Each claude goes by the name of its conversation, `⑂ ` and all, so one
+can be asked to tell another something: "tell the ⑂ cache design fork
+what you found" has it use its own `SendMessage`, asked about as any
+tool is. A fork is told with its first message that it is one; the
+conversation it came from is told nothing. A fork can be written to once
+it has been sent a first message, its claude not running before that,
+and two conversations of one name are told apart by it only once one is
+renamed (|:RelayRename|). What comes from another conversation is shown
+as `✉ <its name>: <the message>`, in the answer being written, or over
+the one it starts; one of several lines is folded to its first (`zo`,
+`za`), as is the whole of what is sent under its `Tell` call.
+
                                                               *relay-agents*
 |:RelayAgents| lists the agents in the pane itself, in place of the
 conversation: a line each, with its number and name and how long ago it
@@ -144,8 +157,9 @@ do the answers.
 Each tool call (the call, what it gave, the first 20 lines of its
 output, each cut at 500 characters) and what the agent thought
 before answering (`∴ Thinking`,
-`RelayThinking`, where the agent says) are folds, closed to their first
-line. `zo`, `zc`, `za` open and close the one under the cursor, `zR` and
+`RelayThinking`, where the agent says; claude gives a summary of it,
+asked for with `showThinkingSummaries` in `backends.claude.session.cmd`)
+are folds, closed to their first line. `zo`, `zc`, `za` open and close the one under the cursor, `zR` and
 `zM` all of them; one opened while the answer is written stays open.
 An edit's fold shows what it changed instead: the lines taken out and
 put in, `RelayDiffDelete` and `RelayDiffAdd` behind them, the code
@@ -165,8 +179,14 @@ written once the answer is over: the conversation stays marked as
 working, and what it asks is put to you as ever. When it is over claude
 goes on by itself, in a section of its own headed `⚙` and what the
 subagent was for, which does not take the cursor; a command left in the
-background is told of the same way. With no answer being written,
-`<C-c>` (|:RelayCancel|) stops what runs in the background.
+background is told of the same way.
+
+`<C-c>` (|:RelayCancel|) stops everything the agent is doing, whether an
+answer is being written or not: the answer, its subagents, and the
+commands they or claude left running in the background. What it was
+asking you is withdrawn. It does so from a question about a tool or
+claude's own form too, where `q` only refuses that one.
+The other conversations go on.
 
                                                                 *relay-plan*
 The agent's plan is a checklist in the answer, not the tool calls that
@@ -200,7 +220,9 @@ the history. Colours: `RelayChanges`, `RelayChangeAdded`,
 `RelayChangeModified`, `RelayChangeDeleted`, `RelayChangeReverted`.
 
 While an answer streams, the window follows it down until the cursor is
-moved off its last line, and again once it is back on it (`G`). Under a finished answer, a dim line says what it took:
+moved off its last line or the window scrolled up, and again once back at
+the end (`G`, or scrolled down to it with the wheel). Under a finished
+answer, a dim line says what it took:
 `✻ 12s · 2 tools · 340 tokens` (`RelayFooter`).
 
                                                                *relay-usage*
@@ -283,7 +305,9 @@ its conversation's buffer is wiped and when Neovim exits; a reply after that res
                         `/fork [message]` in a prompt and `gb` in the
                         answers do the same, as does `<M-f>` in any
                         prompt (|relay-keys.fork|) for what is typed
-                        there; its name begins `⑂ `.
+                        there; its name begins `⑂ `. The fork is told
+                        with its first message that it is one, and of
+                        which conversation (|relay-messages|).
 
                                                                *:RelayRename*
 :RelayRename [name]     Names the conversation shown `name`, in place
@@ -391,8 +415,9 @@ itself is sent it. Colours: `RelayAside`, `RelayAsideBorder`,
 
 A message sent to a conversation while it is still answering (a reply,
 |:RelayAsk|, |:RelayEdit|, |:RelaySend|) is queued: it shows under the
-answer as `queued`, what the agent is doing said under it at the end of
-the pane, and goes once the answer is done or stopped, in
+answer, dim and in italics (`RelayQuestionQueued`), over a line that says
+`queued` (`RelayQueued`, linked to `DiagnosticWarn`), what the agent is
+doing said under it at the end of the pane, and goes once the answer is done or stopped, in
 the order sent. Each one sends the
 conversation again, so it costs.
 
@@ -506,9 +531,9 @@ session, and it is taken out of the answers, leaving a
                         answers' status line names the backend.
 
                                                                 *:RelayCancel*
-:RelayCancel            Stops every request in flight, and in a
-                        conversation with none, what claude runs in the
-                        background.
+:RelayCancel            Stops all the agent of the conversation shown is
+                        doing, its subagents and background commands
+                        included; the other conversations go on.
 
 ==============================================================================
 3. THE REVIEW                                                   *relay-review*
@@ -744,8 +769,10 @@ ask.permissions         The mode a conversation starts in: what else the
                         relay asks whether to switch the conversation
                         to `"ask"` (or, with claude, `"acceptEdits"` or
                         `"auto"`) and decides on the call as there if
-                        so (put to you after a switch to `"auto"`),
-                        refuses it if not; in a turn |:RelayEdit|
+                        so (after a switch to `"auto"`, claude is told to
+                        make it again, for its auto mode to decide),
+                        refuses it if not. Calls waiting behind another
+                        question follow the mode switched to; in a turn |:RelayEdit|
                         started, it is asked as in `"ask"`. With
                         claude's sandbox on auto-allow (|:RelaySandbox|),
                         its sandboxed commands run unasked here too. `"ask"`:
@@ -857,15 +884,27 @@ ask.permissions         The mode a conversation starts in: what else the
                         `$RELAY_ACP_LOG` set to a file, every message
                         to and from an ACP agent is appended to it.
                         A question claude has for you (its
-                        AskUserQuestion tool) comes up as a form, in
-                        any mode: its options numbered with what each
+                        AskUserQuestion tool) comes up as a form
+                        docked at the bottom of the answers pane, in
+                        place of the prompt (what was typed there is
+                        kept), in any mode: its options numbered with
+                        what each
                         means, "Type something else…" last. `1`-`9` or
                         `<CR>` picks; where several may be, `1`-`9` or
                         `<Space>` ticks and `<CR>` sends; `q` dismisses
                         it, which claude is told. An answer of your own
-                        is typed in a box docked at the bottom of the
-                        window, the form still in sight; `<Esc>` there
-                        goes back to the form. `]q` and `[q`
+                        is typed in a box docked under the form, still
+                        in sight; `<Esc>` there goes back to the form.
+                        `<Esc>` in the form leaves it for the answers,
+                        and the keys that start typing (`i`,
+                        `<leader>ri`) go back to it. `g?` lists its
+                        keys (`<C-o>g?` while typing an answer). With
+                        another
+                        conversation shown, or the pane closed, it is
+                        put away until its own is back, and the other
+                        conversations' questions are asked meanwhile.
+                        Colours: `RelayForm`, `RelayFormBorder`,
+                        `RelayFormTitle`, `RelayFormHint`. `]q` and `[q`
                         (`keys.next_question`, `keys.prev_question`) go
                         between several questions, to look ahead or
                         change an answer; they are sent once all are
@@ -1048,11 +1087,14 @@ keys.copy               In the answers buffer: copy the code block under
                         line, the whole command it ran. To `"` and `+`
                         where there is a clipboard. Each block's first
                         line ends with a hint of the key
-                        (`RelayCopyHint`). Default `gy`. `K` on a
+                        (`RelayCopyHint`). Default `gY`. `K` on a
                         tool's line shows the whole command in a float,
                         coloured and broken where it chains another, as
                         the question whether it may run shows it;
                         pressed again, into it, `q` back.
+keys.copy_line          In the answers buffer: copy only the line of
+                        code under the cursor, or on a tool's line its
+                        command. Default `gy`.
 keys.reply              In the answers buffer: reply to the answer under
                         the cursor, in its thread (|relay-reply|). In
                         the review: send a comment on an agent's edit
@@ -1109,6 +1151,19 @@ keys.submit, keys.newline
                         submit or newline key named the same wins.
                         `g?` in the prompt out of typing (`<C-o>g?`
                         while typing) lists its keys as they are set.
+                                                        *relay-prompt-paths*
+                        A path is completed as it is typed, once it has
+                        a `/` in it: `src/`, `../`, `~/` and `/etc/`
+                        each bring up a menu of the files there, those
+                        of the project's directory for a relative one.
+                        `<Tab>` brings it up for a word without one,
+                        and goes through it as `<S-Tab>` does back; `/`
+                        typed after a directory goes on into it. Only
+                        the name is put in, nothing of the file sent.
+                        This menu and that of the `/` commands are
+                        nvim-cmp's where it is installed, with its look
+                        and your keys for it (`<CR>` on an item takes it
+                        rather than send), else nvim's own.
 keys.normal                                       *relay-keys.normal*
                         In the prompt, in insert mode: out of typing.
                         Over the answers, back to them as `<Esc>`

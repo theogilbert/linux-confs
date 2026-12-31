@@ -38,7 +38,9 @@ relay-keys.normal	relay.txt	/*relay-keys.normal*
 relay-keys.revert	relay.txt	/*relay-keys.revert*
 relay-keys.steer	relay.txt	/*relay-keys.steer*
 relay-mcp	relay.txt	/*relay-mcp*
+relay-messages	relay.txt	/*relay-messages*
 relay-plan	relay.txt	/*relay-plan*
+relay-prompt-paths	relay.txt	/*relay-prompt-paths*
 relay-reply	relay.txt	/*relay-reply*
 relay-resume	relay.txt	/*relay-resume*
 relay-review	relay.txt	/*relay-review*

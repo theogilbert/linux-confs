@@ -27,6 +27,21 @@ function M.set(id, title)
   require("common.store").write(path(), all)
 end
 
+--- The names agents were given (`Thread:rename`), by conversation id:
+--- claude keeps its own as one the user gave it.
+function M.named()
+  return M.all().told or {}
+end
+
+function M.told(id, name)
+  local all = M.all()
+  all.told = all.told or {}
+  if all.told[id] ~= name then
+    all.told[id] = name
+    require("common.store").write(path(), all)
+  end
+end
+
 local ASK = "Sum up in a title of 4 to 8 words what the conversation below is about, for "
   .. "a list of conversations to pick from: name its subject (the file, function, feature or "
   .. "error), not the kind of question asked. Reply with the title only: no quotes, no full "

@@ -88,6 +88,18 @@ local function command_items(line)
   return found, 1
 end
 
+-- The menu of a prompt on `line`, the cursor's: the slash commands on
+-- the first, and the files a path before the cursor may go on with.
+local function menu_items(line)
+  if vim.api.nvim_win_get_cursor(0)[1] == 1 then
+    local found, from = command_items(line)
+    if #found > 0 then
+      return found, from
+    end
+  end
+  return require("relay.paths").here(line)
+end
+
 -- Defined further down: the conversation going, and a message to it;
 -- a one-shot edit asked for and reviewed.
 local ongoing, post, propose
@@ -148,6 +160,20 @@ end
 -- lose an instruction. `:q` drops it.
 local kept = nil
 
+-- What the conversation shown in this tab is doing stopped, or what
+-- `agent` (a session) is; whether there was anything.
+local function stop(agent)
+  local cancel = require("relay.session").cancel
+  if agent then
+    return cancel(agent)
+  end
+  local answer = require("relay.answer")
+  local conv = answer.selected(0)
+  local th = conv and answer.latest_thread()
+  local stopped = backend.cancel(conv) > 0
+  return th ~= nil and th.agent ~= nil and cancel(th.agent) or stopped
+end
+
 local function with_input(text, label, fn, draft)
   local given = fn
   -- `how.fork`: sent in fork mode, to a fork of the conversation shown,
@@ -207,7 +233,7 @@ local function with_input(text, label, fn, draft)
       end,
       -- `<C-c>`: an answer being written stopped, true if there was one.
       stop = function()
-        return backend.cancel() + require("relay.session").cancel() > 0
+        return stop()
       end,
       -- `keys.steer` with nothing typed: what is queued, sent now.
       send_queued = function()
@@ -224,7 +250,7 @@ local function with_input(text, label, fn, draft)
       submit = config.keys.submit,
       newline = config.keys.newline,
       normal = config.keys.normal,
-      items = command_items,
+      items = menu_items,
       paste = paste_options(),
     }, fn)
   end
@@ -238,12 +264,14 @@ local function with_input(text, label, fn, draft)
   local dismissed = false
   local text_before = kept
   kept = nil
+  local by_cmp = require("relay.menu").has_cmp()
   prompt_ui.open({
     title = label,
     text = text_before,
     multiline = true,
-    -- `/` at the start offers the agent's slash commands.
-    items = command_items,
+    -- `/` at the start offers the agent's slash commands, a path its
+    -- files.
+    items = not by_cmp and menu_items or nil,
     live = true,
     menu = false,
     -- Docked across the bottom of the code window, or a float.
@@ -274,6 +302,10 @@ local function with_input(text, label, fn, draft)
     return
   end
   require("relay.image").bind(buf)
+  if by_cmp then
+    require("relay.menu").attach(buf, menu_items)
+  end
+  require("relay.paths").bind(buf)
   -- Dismissed, what was typed kept: answered as `dismissed`, so that a
   -- long paste comes back whole rather than as its placeholder.
   local function dismiss()
@@ -691,7 +723,7 @@ function M.ask(first, last, question)
       else
         section.done(reply)
       end
-    end)
+    end, { conv = section.buf })
   end, { label = label:gsub("^ask · ", ""), after = going and going.last })
 end
 
@@ -1194,9 +1226,10 @@ function M.send_queued()
   end
 end
 
-function M.cancel()
-  local n = backend.cancel() + require("relay.session").cancel()
-  if n == 0 then
+-- Stops all the agent of this tab's conversation is doing, or that of
+-- `agent` (a session) where given; the other conversations go on.
+function M.cancel(agent)
+  if not stop(agent) then
     notify("nothing to cancel")
   end
 end

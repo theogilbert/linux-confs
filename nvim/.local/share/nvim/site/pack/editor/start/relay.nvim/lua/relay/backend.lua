@@ -72,7 +72,7 @@ end
 -- `on_done(err, text)` is called once, on the main loop. Returns false
 -- (having called it) when the request could not start, else what stops
 -- it. `opts.quiet`: one apart from the answers, out of what `cancel`
--- stops.
+-- stops; `opts.conv`: the conversation (its buffer) it is asked in.
 function M.run(prompt, on_done, opts)
   local name = M.current()
   local spec = config.backends[name]
@@ -96,7 +96,7 @@ function M.run(prompt, on_done, opts)
     return false
   end
 
-  local job = {}
+  local job = { conv = opts and opts.conv }
   local function finish(res)
     running[job] = nil
     if job.cancelled then
@@ -146,14 +146,17 @@ function M.run(prompt, on_done, opts)
   end
 end
 
--- Stops every request in flight; each reports "cancelled". Returns how
--- many there were.
-function M.cancel()
+-- Stops every request in flight, or with `conv` all but those asked in
+-- another conversation; each reports "cancelled". Returns how many
+-- there were.
+function M.cancel(conv)
   local n = 0
   for job in pairs(running) do
-    job.cancelled = true
-    job.handle:kill(15)
-    n = n + 1
+    if not conv or not job.conv or job.conv == conv then
+      job.cancelled = true
+      job.handle:kill(15)
+      n = n + 1
+    end
   end
   return n
 end

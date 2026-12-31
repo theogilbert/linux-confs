@@ -56,7 +56,9 @@
 -- Each line carries `row`, the line of the source its block began on,
 -- and a heading's first line `heading`, its words -- which is what a
 -- reader needs to put the cursor back and to follow `#a-heading`. A
--- line of a fence's box carries `code`, its borders being a table's.
+-- line of a fence's box carries `code`, its borders being a table's, and
+-- `fence`, `{ lines, at }`: the code as it was typed, which the box pads,
+-- untabs and may fold, and which line of it this is (nil on a border).
 
 local M = {}
 
@@ -573,6 +575,7 @@ function M.blocks(blocks, opts)
       end
     end
 
+    local at
     local function put(...)
       local line = front(lead)
       if inset ~= "" then
@@ -580,6 +583,7 @@ function M.blocks(blocks, opts)
       end
       vim.list_extend(line, { ... })
       line.code = true
+      line.fence = { lines = lines, at = at }
       emit(line)
       return line
     end
@@ -589,7 +593,7 @@ function M.blocks(blocks, opts)
     local rest = width + 2 - width_of(title)
     put({ RULE.top[1] .. title .. ("─"):rep(rest) .. RULE.top[3], groups.meta })
     for k, pieces in ipairs(laid) do
-      row = first + k
+      row, at = first + k, k
       for _, piece in ipairs(pieces) do
         local line = put({ "│", groups.meta }, { " ", hl })
         for _, run in ipairs(piece.runs) do
@@ -601,7 +605,7 @@ function M.blocks(blocks, opts)
       end
     end
     -- Closed even where the fence is not yet, on the last line it has.
-    row = first + #lines + (block.close and 1 or 0)
+    row, at = first + #lines + (block.close and 1 or 0), nil
     put({ RULE.bottom[1] .. ("─"):rep(width + 2) .. RULE.bottom[3], groups.meta })
   end
 

@@ -18,6 +18,11 @@ return {
     -- In the reader: every key it answers, in a float. Needs
     -- common.nvim on the runtime path.
     help = "g?",
+    -- In a markdown reader, on a fence: the line of code under the
+    -- cursor copied, and the whole block. As typed, without the box
+    -- that `yy` would take along.
+    yank_line = "gy",
+    yank_block = "gY",
     -- In a table reader (csv, tsv): the next column whole into view,
     -- the previous one, hide the column under the cursor, and the
     -- picker that shows, hides and orders them all. On a markdown

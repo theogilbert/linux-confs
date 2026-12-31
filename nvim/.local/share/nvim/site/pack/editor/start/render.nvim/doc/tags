@@ -1,5 +1,6 @@
 :Render	render.txt	/*:Render*
 User_RenderDrawn	render.txt	/*User_RenderDrawn*
+render-code	render.txt	/*render-code*
 render-colours	render.txt	/*render-colours*
 render-contents	render.txt	/*render-contents*
 render-csv	render.txt	/*render-csv*

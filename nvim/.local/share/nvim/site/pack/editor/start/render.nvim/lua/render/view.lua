@@ -880,19 +880,24 @@ local function to_heading(win, anchor)
   return true
 end
 
---- Puts a link's target where `p` puts it: the unnamed register, and
---- the clipboard where there is one -- and, with common.nvim, the
+--- Puts `text` where `p` finds it: the unnamed register, and the
+--- clipboard where there is one -- and, with common.nvim, the
 --- terminal's own by OSC 52 where there is none (an editor over ssh).
-function M.copy(link)
+function M.yank(text)
   local ok, yank = pcall(require, "common.yank")
   if ok then
-    yank.copy(link.href)
+    yank.copy(text)
   else
-    vim.fn.setreg('"', link.href)
+    vim.fn.setreg('"', text)
     if vim.fn.has("clipboard") == 1 then
-      pcall(vim.fn.setreg, "+", link.href)
+      pcall(vim.fn.setreg, "+", text)
     end
   end
+end
+
+--- Copies a link's target (`M.yank`).
+function M.copy(link)
+  M.yank(link.href)
   vim.notify(("render: copied %s"):format(link.href), vim.log.levels.INFO)
 end
 

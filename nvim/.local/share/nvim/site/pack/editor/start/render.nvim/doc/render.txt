@@ -86,6 +86,12 @@ more. `x` hides the column under the cursor, `c` picks, hides and orders
 them all; the choice is the reader's, kept across edits to the file.
 These readers need common.nvim on the runtime path.
 
+                                                                 *render-code*
+With the cursor in a markdown fence, `gy` copies the line of code it is on
+and `gY` the whole block: as typed in the file, without the box drawn
+around it, and to the same registers a link's target goes to
+(|render-links|).
+
 ==============================================================================
 3. LINKS                                                        *render-links*
 
@@ -150,6 +156,12 @@ keys.help       `"g?"`          In the reader: every key it answers, in a
                                 float. Drawn by common.nvim, which has to
                                 be on the runtime path; without it there
                                 is no help. `false` unbinds it.
+keys.yank_line  `"gy"`          In a markdown reader: copy the line of
+                                code under the cursor (|render-code|).
+                                `false` unbinds it.
+keys.yank_block `"gY"`          In a markdown reader: copy the whole code
+                                block under the cursor. `false` unbinds
+                                it.
 keys.column_next `"L"`          In a table reader: the next column whole
                                 into view. On a markdown table: the
                                 cursor to the next cell, scrolled whole

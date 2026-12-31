@@ -50,10 +50,11 @@ function M.render(lines, opts)
     end or nil,
   })
   if opts.state then
-    -- The lines that are a fence's box: ruled as a table is, and not one.
+    -- The lines that are a fence's box, and the code each is of: ruled as
+    -- a table is, and not one.
     local code = {}
     for i, line in ipairs(out) do
-      code[i] = line.code
+      code[i] = line.fence
     end
     opts.state.code = code
   end
@@ -145,8 +146,24 @@ function M.cell(win, dir)
   return true
 end
 
+--- Copies the code the cursor is in: its line, or with `whole` all of
+--- the fence. As it was typed, without the box, and linewise, as `yy`
+--- would from the file.
+local function yank(ctx, whole)
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  local fence = ctx.state.code and ctx.state.code[row]
+  local lines = fence and (whole and fence.lines or { fence.lines[fence.at] }) or {}
+  if #lines == 0 then
+    vim.notify("render: no code under the cursor", vim.log.levels.INFO)
+    return
+  end
+  require("render.view").yank(table.concat(lines, "\n") .. "\n")
+  local what = #lines == 1 and "1 line" or ("%d lines"):format(#lines)
+  vim.notify(("render: copied %s of code"):format(what), vim.log.levels.INFO)
+end
+
 --- `H` and `L` from cell to cell on a table, and what they always were
---- off one.
+--- off one; `gy` and `gY` for the code in a fence.
 function M.keys(ctx)
   local k = config.keys
   local function step(dir, key)
@@ -167,6 +184,20 @@ function M.keys(ctx)
   return {
     { k.column_next, step(1, k.column_next), "next cell of a table" },
     { k.column_prev, step(-1, k.column_prev), "previous cell of a table" },
+    {
+      k.yank_line,
+      function()
+        yank(ctx, false)
+      end,
+      "copy the line of code under the cursor",
+    },
+    {
+      k.yank_block,
+      function()
+        yank(ctx, true)
+      end,
+      "copy the whole code block",
+    },
   }
 end
 

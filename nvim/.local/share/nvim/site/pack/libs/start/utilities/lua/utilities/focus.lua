@@ -88,6 +88,10 @@ end
 ---Dim everything in the current buffer outside the scope under the cursor.
 function M.update()
     local buf = vim.api.nvim_get_current_buf()
+    -- a conversation with an agent has no function to focus on
+    if vim.b[buf].relay_answers then
+        return
+    end
     local cursor = vim.api.nvim_win_get_cursor(0)
     local start_row, end_row = M.scope_range(buf, cursor[1] - 1, cursor[2])
     local key = start_row and (start_row .. ":" .. end_row) or "none"

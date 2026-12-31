@@ -77,6 +77,15 @@ describe("focus", function()
         assert.are.same({ { 0, 4 }, { 7, 11 } }, dimmed())
     end)
 
+    it("dims nothing in the relay answers pane", function()
+        vim.b[buf].relay_answers = true
+        vim.api.nvim_win_set_cursor(0, { 4, 4 })
+
+        focus.enable()
+
+        assert.are.same({}, dimmed())
+    end)
+
     it("does not parse injected languages", function()
         vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "# Title", "", "Some `code` here." })
         vim.bo[buf].filetype = "markdown"

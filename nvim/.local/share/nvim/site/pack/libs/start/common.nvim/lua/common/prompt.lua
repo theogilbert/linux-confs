@@ -379,20 +379,26 @@ function M.open(opts, cb)
       right_gravity = false,
     })
   end
+  local fit
   if whole then
     vim.wo[M.win].linebreak = true
     -- As tall as the text, wrapped lines counted, up to the height --
     -- docked, growing upwards from the bottom of its window.
-    local room = dock and vim.api.nvim_win_get_height(dock) - 2 or vim.o.lines - config.row - 3
-    local most = math.max(math.min(opts.height or HEIGHT, room), 1)
-    local function fit()
+    function fit()
       local win = M.win
       if not win or not vim.api.nvim_win_is_valid(win) then
         return
       end
+      local over = dock and vim.api.nvim_win_is_valid(dock)
+      local room = over and vim.api.nvim_win_get_height(dock) - 2 or vim.o.lines - config.row - 3
+      local most = math.max(math.min(opts.height or HEIGHT, room), 1)
+      -- The text wraps at the width, its window's own by now.
+      if over then
+        vim.api.nvim_win_set_width(win, vim.api.nvim_win_get_width(dock))
+      end
       local text = vim.api.nvim_win_text_height(win, {}).all
       local tall = math.max(math.min(text, most), 1)
-      if dock and vim.api.nvim_win_is_valid(dock) then
+      if over then
         vim.api.nvim_win_set_config(win, docked(tall))
       else
         vim.api.nvim_win_set_height(win, tall)
@@ -409,6 +415,23 @@ function M.open(opts, cb)
     vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
       buffer = buf,
       callback = fit,
+    })
+  end
+  -- Its window resized (the terminal made fullscreen, a split opened):
+  -- still across the bottom of it.
+  if dock then
+    local win = M.win
+    vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, {
+      callback = function()
+        if not vim.api.nvim_win_is_valid(win) or not vim.api.nvim_win_is_valid(dock) then
+          return true
+        end
+        if fit then
+          fit()
+        else
+          vim.api.nvim_win_set_config(win, docked(1))
+        end
+      end,
     })
   end
   if opts.winhighlight then

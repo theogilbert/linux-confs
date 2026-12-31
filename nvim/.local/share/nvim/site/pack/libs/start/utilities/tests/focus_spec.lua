@@ -77,6 +77,18 @@ describe("focus", function()
         assert.are.same({ { 0, 4 }, { 7, 11 } }, dimmed())
     end)
 
+    it("does not parse injected languages", function()
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "# Title", "", "Some `code` here." })
+        vim.bo[buf].filetype = "markdown"
+        vim.treesitter.stop(buf)
+        local parser = assert(vim.treesitter.get_parser(buf, "markdown"))
+        parser:invalidate(true)
+
+        focus.scope_range(buf, 2, 0)
+
+        assert.are.same({}, parser:children())
+    end)
+
     it("toggling twice removes the dimming", function()
         vim.api.nvim_win_set_cursor(0, { 4, 4 })
 

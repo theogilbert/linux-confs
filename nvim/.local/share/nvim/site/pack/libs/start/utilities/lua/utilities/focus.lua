@@ -43,7 +43,9 @@ function M.scope_range(buf, row, col)
     if not parser then
         return nil
     end
-    parser:parse({ row, row + 1 })
+    -- `get_node` skips the injected languages, so leave them unparsed: in a
+    -- long markdown buffer they are slow enough to freeze the cursor
+    parser:parse()
     local node = vim.treesitter.get_node({ bufnr = buf, pos = { row, col } })
     while node and not M.scopes[node:type()] do
         node = node:parent()

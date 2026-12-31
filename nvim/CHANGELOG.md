@@ -43,6 +43,7 @@ What changed each week for users of this Neovim configuration and its plugins.
 - **nemeton**:
   - Threads are placed on the right line when the merge request removes lines starting with `--`, such as Lua or SQL comments.
   - A request to GitLab that comes back empty is tried again, instead of leaving its data missing.
+- **Focus mode** (utilities): it no longer applies to relay's answers pane, where it could freeze the cursor, and it is lighter in other markdown files.
 
 ## Week of 2026-12-21
 
